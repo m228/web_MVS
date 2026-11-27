@@ -109,9 +109,10 @@ def test_mirror_alarm_and_signed_delta_when_one_rod_is_off():
     g = st["groups"][0]
     assert 27 <= g["delta"] <= 33 and g["alarm"] == 1 and g["bits"] == [1]
     eng2 = me.CameraEngine(cam_cfg())
-    g2 = run(eng2, 40 - 25, 320, n=12)["groups"][0]
+    st2 = run(eng2, 40 - 25, 320, n=12)
+    g2 = st2["groups"][0]
     assert -28 <= g2["delta"] <= -22 and g2["alarm"] == 1
-    w = dict(((k, a), v) for k, a, v in eng2.compute_writes(run(eng2, 40 - 25, 320, n=12)))
+    w = dict(((k, a), v) for k, a, v in eng2.compute_writes(st2))        # запись — из того же состояния (второй прогон доучил бы смещение синей)
     assert w[("holding", 12)] == (int(round(g2["delta"] * 10)) & 0xFFFF) and w[("holding", 12)] > 60000   # знаковое → дополнительный код
 
 
@@ -671,3 +672,175 @@ def test_learned_shape_survives_restart_and_is_dropped_with_another_table(tmp_pa
     assert me.CameraEngine(other, path).learners["sync"].fresh                  # таблицу сменили — старая форма не подходит
     path.write_text("мусор", encoding="utf-8")
     assert me.CameraEngine(cfg, path).learners["sync"].fresh                    # битый файл не роняет сервис
+
+
+def test_static_decoy_is_banned_while_partner_spins_and_real_rod_is_found():
+    """Неподвижная «палка» (рамка, лист) на 198°: пока парная крутится, левая не должна на ней залипать — запрещаем этот угол и ищем настоящую."""
+    eng = me.CameraEngine(cam_cfg())
+    fps, t, a = 4.0, 0.0, 40.0
+    st = None
+    for seconds, real_visible in ((45, False), (45, True)):
+        for _ in range(int(seconds * fps)):
+            frames = {(700, 270): (360 - a) % 360}
+            if real_visible:
+                frames[(250, 270)] = a % 360
+            img = rod_frame(frames)
+            r = math.radians(198)
+            dx, dy = math.sin(r), -math.cos(r)
+            cv2.line(img, (250, 270), (int(250 + 150 * dx), int(270 + 150 * dy)), RED, 3)
+            cv2.line(img, (250, 270), (int(250 - 150 * dx), int(270 - 150 * dy)), BLUE, 3)
+            st = eng.process(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), t, img) or st
+            t += 1.0 / fps
+            a += 4.7 / fps
+    left, right = zone(st, "L"), zone(st, "R")
+    assert left["moving"] is True
+    d = (left["angle"] + right["angle"] - 360 + 180) % 360 - 180
+    assert abs(d) < 8
+
+
+# ── маски в родном разрешении (v3.0.5): на кадре 2688×1520 палка в ~8 px не должна терять цвет при сжатии ──
+
+HI_W, HI_H = 2688, 1520
+VIDEO_HI = Path(r"E:\grib_dif\val_18_11_2026_09_11_29.avi")       # val_Down 18.11, без вшитой разметки
+
+
+def hi_zone(cx, cy):
+    z = me._norm_cycle({"id": "z", "name": "z", "center": [cx, cy], "radius": 600.0}, "z", "z")
+    return me.CycleRT(z, [HI_W, HI_H], (HI_W, HI_H))
+
+
+def test_native_masks_find_stick_on_full_hd_plus_frame():
+    rt = hi_zone(680, 815)
+    assert rt.k < 0.5                                              # рабочая область сжимается — именно этот путь и проверяем
+    img = np.full((HI_H, HI_W, 3), (150, 140, 60), np.uint8)       # бирюзовый корпус
+    for a in (20.0, 140.0, 300.0):
+        dx, dy = math.sin(math.radians(a)), -math.cos(math.radians(a))
+        f = img.copy()
+        cv2.line(f, (680, 815), (int(680 + 450 * dx), int(815 + 450 * dy)), RED, 8)
+        cv2.line(f, (680, 815), (int(680 - 450 * dx), int(815 - 450 * dy)), BLUE, 8)
+        rt.reset()
+        assert rt.step(f, 0.0)
+        assert abs((rt.angle - a + 180) % 360 - 180) < 3.0
+
+
+def test_native_thin_kernel_scales_with_work_scale():
+    small = me.CycleRT(me._norm_cycle({"id": "z", "name": "z", "center": [100, 100], "radius": 100.0}, "z", "z"), [W, H], (W, H))
+    big = hi_zone(680, 815)
+    assert small.k == 1.0 and small.ker.shape == (9, 9)           # маленький кадр: как раньше
+    assert big.ker.shape[0] > 9 and big.ker.shape[0] % 2 == 1      # большой: ядро растёт в 1/k раз, чтобы «тонкое» осталось тонким
+
+
+@pytest.mark.skipif(not VIDEO_HI.exists(), reason="нет записи val_Down 18.11 на этом компьютере")
+def test_real_val_down_clip_found_rate_not_worse_than_native_masks():
+    """Раньше (сжатие кадра до масок) палка находилась в 79 % / 64 % кадров, в родном разрешении — 88 % / 76 %."""
+    cap = cv2.VideoCapture(str(VIDEO_HI))
+    rts = {"rod1": hi_zone(679, 817), "rod2": hi_zone(1951, 798)}
+    found = {k: 0 for k in rts}
+    n, t = 0, 0.0
+    while n < 300:
+        ok, fr = cap.read()
+        if not ok:
+            break
+        for k, rt in rts.items():
+            found[k] += bool(rt.step(fr, t))
+        n += 1
+        t += 0.45
+    cap.release()
+    assert n >= 200
+    assert found["rod1"] / n >= 0.84
+    assert found["rod2"] / n >= 0.70
+
+
+# ── одна стрелка из двух половин (v3.0.3): src, смещение синей, одна половина вместо двух ──
+
+def half_frame(a, red=True, blue=True, blue_off=0.0):
+    """Палка на оси (250,270) под углом a красным концом; blue_off — на сколько синяя половина довёрнута от прямой."""
+    rng = np.random.default_rng(2)
+    img = np.full((H, W, 3), (60, 130, 70), np.uint8)
+    img = np.clip(img.astype(np.int16) + rng.integers(-10, 10, img.shape), 0, 255).astype(np.uint8)
+    r = math.radians(a)
+    if red:
+        cv2.line(img, (250, 270), (int(250 + 150 * math.sin(r)), int(270 - 150 * math.cos(r))), RED, 3)
+    if blue:
+        rb = math.radians(a + 180.0 + blue_off)
+        cv2.line(img, (250, 270), (int(250 + 150 * math.sin(rb)), int(270 - 150 * math.cos(rb))), BLUE, 3)
+    return img
+
+
+def one_rt(**over):
+    return me.CycleRT(me._norm_cycle({"id": "z", "name": "z", "center": [250, 270], "radius": 170.0, **over}, "z", "z"), [W, H], (W, H))
+
+
+def d_ang(a, b):
+    return (a - b + 180) % 360 - 180
+
+
+def test_both_halves_seen_source_is_both_and_angle_exact():
+    rt = one_rt()
+    for i in range(6):
+        assert rt.step(half_frame(70.0), i * 0.25)
+    assert rt.src == "both" and abs(d_ang(rt.angle, 70.0)) < 2.0
+    assert rt.lvl_r > 0.3 and rt.lvl_b > 0.3
+
+
+def test_red_missing_blue_holds_the_arrow():
+    rt = one_rt()
+    for i in range(6):
+        rt.step(half_frame(70.0), i * 0.25)
+    for i in range(6, 12):
+        assert rt.step(half_frame(70.0, red=False), i * 0.25)           # красного нет — стрелка по синей
+    assert rt.src == "blue" and abs(d_ang(rt.angle, 70.0)) < 3.0 and not rt.coast
+
+
+def test_blue_missing_red_holds_the_arrow():
+    rt = one_rt()
+    for i in range(6):
+        assert rt.step(half_frame(200.0, blue=False), i * 0.25)
+    assert rt.src == "red" and abs(d_ang(rt.angle, 200.0)) < 2.0
+
+
+def test_blue_offset_is_learned_so_single_blue_matches_red():
+    rt = one_rt()
+    for i in range(80):
+        rt.step(half_frame(40.0, blue_off=6.0), i * 0.25)                 # палка «ломаная»: синяя на 6° в стороне
+    assert abs(rt.off_b - 6.0) < 1.5
+    for i in range(80, 86):
+        rt.step(half_frame(40.0, red=False, blue_off=6.0), i * 0.25)
+    assert rt.src == "blue" and abs(d_ang(rt.angle, 40.0)) < 2.5            # без смещения было бы ~6° ошибки
+
+
+def test_halves_that_disagree_do_not_get_averaged():
+    rt = one_rt()
+    for i in range(6):
+        rt.step(half_frame(100.0), i * 0.25)
+    rt.step(half_frame(100.0, blue_off=70.0), 1.5)                         # синяя «уехала» на 70°: это не палка
+    assert rt.src in ("red", "blue") and abs(d_ang(rt.angle, 100.0)) < 3.0
+
+
+def test_state_exposes_source_of_the_arrow():
+    st = run(me.CameraEngine(cam_cfg()), 70, 320)
+    z = zone(st, "L")
+    assert z["src"] in ("both", "red", "blue") and 0.0 <= z["lvl_r"] <= 1.0 and 0.0 <= z["lvl_b"] <= 1.0 and "off_b" in z
+
+
+# ── превью детектора: что попадает в маски красной и синей половин (для подбора цветов на панели) ──
+
+def test_mask_preview_shows_masks_and_respects_trial_thresholds():
+    rt = one_rt()
+    f = half_frame(70.0)
+    img = rt.mask_preview(f)
+    assert img.ndim == 3 and img.shape[2] == 3 and img.shape[1] >= 300
+    red_px = int(((img[..., 2] > 200) & (img[..., 0] < 80)).sum())
+    blue_px = int(((img[..., 0] > 200) & (img[..., 2] < 80) & (img[..., 1] > 150)).sum())
+    assert red_px > 50 and blue_px > 50
+    none = rt.mask_preview(f, red_hsv=[0, 179, 255, 255], blue_hsv=[0, 179, 255, 255])        # невозможные пороги — масок нет
+    assert int(((none[..., 2] > 200) & (none[..., 0] < 80)).sum()) == 0
+    assert rt.cfg["red_hsv"] == me.CYCLE_RED_HSV or list(rt.cfg["red_hsv"]) == list(me.CYCLE_RED_HSV)   # настроенные пороги превью не трогает
+
+
+def test_liks_default_thresholds_unchanged_by_override_args():
+    rt = one_rt()
+    f = half_frame(70.0)[rt.y0:rt.y1, rt.x0:rt.x1]
+    a, b = rt._liks(f)
+    a2, b2 = rt._liks(f, None, None)
+    assert np.array_equal(a, a2) and np.array_equal(b, b2)

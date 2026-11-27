@@ -193,6 +193,19 @@ def test_plate_down_needs_four_checks(sm):
     assert [e["data"]["code"] for e in ev] == ["plate_down"]
 
 
+def test_m1_blackbox_alert(sm):
+    """Событие чёрного ящика М1 -> красная тревога на 30 мин, потом снимается сама."""
+    clk = Clock(10_000.0)
+    ag = sm.Agent(sources=make_sources(), clock=clk)
+    assert ag.tick(clk.t) == []
+    ag.add_m1_event("плата видит цель 1253 = 0, а ПК записал 100")
+    ev = ag.tick(clk.t + 1)
+    assert ev and ev[0]["data"]["code"] == "m1_blackbox" and ev[0]["level"] == "high" and "1253 = 0" in ev[0]["text"]
+    assert ag.tick(clk.t + 60) == [], "пока держится — не повторяется"
+    ev = ag.tick(clk.t + sm.M1_EVENT_HOLD_S + 10)
+    assert ev and ev[0]["data"]["state"] == "closed"
+
+
 def test_fault_alert(sm):
     ag = sm.Agent(sources=make_sources(state=lambda: {"stage": 7, "stage_ok": True, "fault": True, "fault_msg": "подвод не сошёлся"}),
                   clock=Clock())
@@ -526,7 +539,8 @@ def test_position_verdict(sm):
     assert sm.position_verdict(pos("подвод", ai=590), cfg)["ok"] is True, "191 мкм — ещё в допуске подвода 200"
     assert sm.position_verdict(pos("подвод", ai=620), cfg)["ok"] is False
     assert sm.position_verdict(pos("подвод", ai=506), cfg)["ok"] is True, "реальные ~107 мкм у Kir на подводе — без предупреждения"
-    assert sm.position_verdict(pos("отвод", ai=540), cfg)["ok"] is True, "на отводе допуск тоже 150"
+    assert sm.position_verdict(pos("отвод", ai=540), cfg)["ok"] is True, "на отводе допуск тоже 200"
+    assert sm.position_verdict(pos("отвод", ai=590), cfg)["ok"] is True, "191 мкм — в допуске отвода 200 (было 150)"
     assert sm.position_verdict(pos("отвод", ai=600), cfg)["ok"] is False
     to = sm.position_verdict(pos("подвод", timeout=True), cfg)
     assert to["ok"] is False and "не доехал" in to["why"]
@@ -536,7 +550,7 @@ def test_position_verdict(sm):
 
 def test_position_config_has_defaults_and_is_clamped(sm):
     cfg = sm.load_config()
-    assert (cfg["gap_far_um"], cfg["gap_near_um"], cfg["drift_um"], cfg["overdue_h"], cfg["bad_streak"]) == (150, 200, 100, 24, 2)
+    assert (cfg["gap_far_um"], cfg["gap_near_um"], cfg["drift_um"], cfg["overdue_h"], cfg["bad_streak"]) == (200, 200, 200, 24, 2), "везде 200"
     sm.CONFIG_PATH.write_text(json.dumps({"gap_near_um": 1, "bad_streak": 99, "overdue_h": "x"}), encoding="utf-8")
     cfg = sm.load_config()
     assert cfg["gap_near_um"] == 10 and cfg["bad_streak"] == 10 and cfg["overdue_h"] == 24
@@ -609,6 +623,33 @@ def test_cv_fail_needs_two_checks_in_a_row(sm):
     assert ag.tick(91.0) == []
     cv["state"] = "ok"
     assert ag.tick(121.0) == [], "сбой на одну проверку — без тревоги и без «снято»"
+
+
+def test_cv_fail_from_previous_boil_is_not_alarm(sm):
+    """Усп 12.11 19:45: «не стримит» залип с прошлой варки, новая варка вошла в зону — тревоги нет, пока новая проба не повторит отказ."""
+    cv = {"state": "no_frames", "message": "нет кадров пробы: камера не отдала кадр", "t": 50.0}
+    st = {"stage": 2, "stage_ok": False, "cyclic": True}
+    ag = sm.Agent(sources=make_sources(cv=lambda: dict(cv), state=lambda: dict(st)), clock=Clock())
+    assert ag.tick(100.0) == []                       # между варками
+    st.update(stage=3, stage_ok=True)
+    assert ag.tick(200.0) == [] and ag.tick(215.0) == [], "старый отказ — не тревога"
+    cv["t"] = 220.0                                   # первая проба новой варки тоже без кадров
+    assert ag.tick(230.0) == []
+    ev = ag.tick(245.0)
+    assert [(e["data"]["code"], e["text"]) for e in ev] == [("cv_fail", "Проба не разобрана: нет кадров пробы: камера не отдала кадр")]
+
+
+def test_cv_fail_not_streaming_checks_camera_now(sm):
+    """«Камера не стримит»: тревога, только пока камера и правда не стримит; текст без «Проба не разобрана: проба не разобрана»."""
+    cv = {"state": "no_camera", "message": "проба не разобрана: камера не стримит", "t": 10.0}
+    cam = {"serial": "S1", "streaming": False}
+    ag = sm.Agent(sources=make_sources(cv=lambda: dict(cv), camera=lambda: dict(cam)), clock=Clock())
+    ag.tick(15.0)
+    ev = ag.tick(30.0)
+    assert [(e["data"]["code"], e["text"]) for e in ev] == [("cv_fail", "Проба не разобрана: камера не стримит")]
+    cam["streaming"] = True                           # страницу открыли, поток пошёл — следующая проба возьмёт кадр
+    ev = ag.tick(45.0)
+    assert [(e["data"]["code"], e["data"]["state"]) for e in ev] == [("cv_fail", "closed")]
 
 
 def test_retract_and_approach_are_counted_separately(sm):
@@ -720,7 +761,7 @@ def test_autocal_failed_is_red_at_once(sm):
 
 def test_autocal_drift_yellow_then_red_on_second_calibration(sm):
     now = time.time()
-    last = {"v": {"ts": iso(now - 600), "result": "готово", "diff_before": 150, "diff_after": 3}}
+    last = {"v": {"ts": iso(now - 600), "result": "готово", "diff_before": 250, "diff_after": 3}}
 
     def state():
         return autocal_state(last=last["v"])()
@@ -728,9 +769,9 @@ def test_autocal_drift_yellow_then_red_on_second_calibration(sm):
     ag.clock = Clock(now)
     ev = ac_ev(ag.tick(now))
     assert [(e["data"]["code"], e["level"]) for e in ev] == [("autocal_drift", "medium")]
-    assert "150 мкм" in ev[0]["text"] and ag._kick.is_set(), "«ноль уполз» — жёлтое, уходит сразу"
+    assert "250 мкм" in ev[0]["text"] and ag._kick.is_set(), "«ноль уполз» — жёлтое, уходит сразу"
     assert ac_ev(ag.tick(now + 15)) == [], "та же калибровка не считается дважды"
-    last["v"] = {"ts": iso(now + 3600), "result": "готово", "diff_before": -130, "diff_after": 2}
+    last["v"] = {"ts": iso(now + 3600), "result": "готово", "diff_before": -230, "diff_after": 2}
     ev = ac_ev(ag.tick(now + 3700))
     assert [(e["data"]["code"], e["level"]) for e in ev] == [("autocal_drift", "high")], "второй раз подряд — красная"
     last["v"] = {"ts": iso(now + 7200), "result": "готово", "diff_before": 12, "diff_after": 1}
@@ -846,17 +887,21 @@ def test_kir_real_gap_on_approach_raises_nothing(sm):
     ag.add_positions(pos("подвод", target=500, calc=500, enc=500, ai=614.2))   # реальные пробы Kir 01.11: датчик выше энкодера на 102–147 мкм
     ag.add_positions(pos("подвод", target=530, calc=530, enc=530, ai=677.0))   # худшая из виденных (147)
     ag.add_positions(pos("отвод", target=20000, calc=20001, enc=20002, ai=20110))
-    assert ag.tick(ag.clock()) == [] and ag.active == {}, "в допуске (отвод 150, подвод 200) — ни жёлтого, ни красного"
+    assert ag.tick(ag.clock()) == [] and ag.active == {}, "в допуске 200 — ни жёлтого, ни красного"
 
 
 def test_old_default_tolerances_in_file_are_replaced_by_new_defaults(sm):
     # 2.0.42–2.0.43 сами записали 100/50 в monitor.json при «Сохранить» — это не выбор человека
     sm.CONFIG_PATH.write_text(json.dumps({"plant": "kir", "gap_far_um": 100, "gap_near_um": 50, "drift_um": 100}), encoding="utf-8")
     cfg = sm.load_config()
-    assert (cfg["gap_far_um"], cfg["gap_near_um"]) == (150, 200) and cfg["plant"] == "kir"
+    assert (cfg["gap_far_um"], cfg["gap_near_um"], cfg["drift_um"]) == (200, 200, 200) and cfg["plant"] == "kir"
     sm.CONFIG_PATH.write_text(json.dumps({"gap_far_um": 100, "gap_near_um": 250}), encoding="utf-8")
     cfg = sm.load_config()
     assert (cfg["gap_far_um"], cfg["gap_near_um"]) == (100, 250), "значения, заданные руками, остаются"
+    sm.CONFIG_PATH.write_text(json.dumps({"gap_far_um": 150, "gap_near_um": 200, "drift_um": 100, "bad_streak": 3}), encoding="utf-8")
+    cfg = sm.load_config()
+    assert (cfg["gap_far_um"], cfg["gap_near_um"], cfg["drift_um"], cfg["bad_streak"]) == (200, 200, 200, 3), \
+        "прежние умолчания 150/200/100 в файле заменяются новыми (200), остальное остаётся"
 
 
 def test_save_config_does_not_write_default_thresholds(sm):

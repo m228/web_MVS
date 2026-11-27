@@ -29,10 +29,28 @@ function levelClass(level) {
   return level === 'critical' || level === 'high' ? 'is-bad' : (level === 'medium' ? 'is-warn' : 'is-info');
 }
 
-function renderLink(send, cfg) {
+// сам просит токен у приёмника (enroll_client): что видно на странице, пока токена нет
+const ENROLL_TEXT = {
+  searching: 'ищу сервер мониторинга…',
+  pending: 'заявка отправлена — жду, пока примут в панели',
+  rejected: 'заявку отклонили в панели',
+};
+// ответ кнопки «Отправить заявку на сервер»
+const ENROLL_RESULT = {
+  pending: 'Заявка отправлена — жду, пока её примут в панели сервера',
+  done: 'Готово: токен получен, регистрация завершена',
+  rejected: 'Заявку отклонили в панели сервера',
+  no_key: 'В этой сборке нет ключа регистрации: обнови приложение или вставь токен вручную',
+  searching: 'Сервер мониторинга не отвечает',
+  has_token: 'Токен уже есть — регистрация не нужна',
+};
+
+function renderLink(send, cfg, enroll) {
   const el = $('monLink');
   let cls = 'mon-chip', text;
-  if (!send.configured) { text = cfg.enabled ? 'нет адреса или токена' : 'отправка выключена'; }
+  const wait = enroll && enroll.auto ? ENROLL_TEXT[enroll.state] : '';
+  if (wait) { cls += enroll.state === 'rejected' ? ' is-bad' : ' is-warn'; text = wait; }
+  else if (!send.configured) { text = cfg.enabled ? 'нет адреса или токена' : 'отправка выключена'; }
   else if (send.ok === true) { cls += ' is-ok'; text = 'на связи · ' + ago(send.last_ok_t); }
   else if (send.ok === false) { cls += ' is-bad'; text = 'нет связи с сервером'; }
   else { cls += ' is-warn'; text = 'ждёт первой отправки'; }
@@ -40,6 +58,7 @@ function renderLink(send, cfg) {
   el.textContent = text;
 
   const info = [];
+  if (wait && enroll.error) info.push(enroll.error);
   if (send.ok === false && send.error) info.push(send.error);
   if (send.pending > 0) info.push('в очереди ' + send.pending + ' событ.');
   const box = $('monSendInfo');
@@ -85,8 +104,9 @@ async function load() {
   }
   $('monText').textContent = state.snapshot.text;
   renderAlerts(state.alerts || []);
-  renderLink(state.send, state.config);
+  renderLink(state.send, state.config, state.enroll);
   renderLog(state);
+  $('monEnroll').classList.toggle('hidden', !!state.config.token_set);     // заявка нужна, только пока токена нет
   if (!formFilled) fillForm(state.config);
 }
 
@@ -133,10 +153,35 @@ async function testLink() {
   setMsg($('monSendInfo').textContent.includes(err) ? '' : err, true);
 }
 
+async function enrollNow() {
+  const btn = $('monEnroll');
+  // название завода из поля выше уходит в заявку и появится в панели сервера; без него был бы только сетевой номер ПК (DESKTOP-…)
+  if (!$('monPlant').value.trim()) {
+    setMsg('Впиши название завода в поле «Завод» — под ним клиент появится в панели сервера', true);
+    $('monPlant').focus();
+    return;
+  }
+  btn.disabled = true;
+  setMsg('Отправляю заявку…');
+  try {
+    if (!(await save())) return;                      // сохраняем форму: заявка берёт название из настроек
+    const res = await (await fetch('/api/sysmon/enroll_now', { method: 'POST' })).json();
+    const text = ENROLL_RESULT[res.state] || res.error || 'Нет ответа от приложения';
+    setMsg(res.state === 'searching' && res.error ? text + ': ' + res.error : text, !res.ok);
+    log.info('Заявка на регистрацию по кнопке: ' + (res.state || 'нет ответа'));
+  } catch (e) {
+    setMsg('Заявка не ушла: ' + e.message, true);
+  } finally {
+    btn.disabled = false;
+    load();
+  }
+}
+
 window.addEventListener('DOMContentLoaded', () => {
   log.info('Страница мониторинга загружена');
   $('monSave').addEventListener('click', save);
   $('monTest').addEventListener('click', testLink);
+  $('monEnroll').addEventListener('click', enrollNow);
   load();
   setInterval(() => { if (!document.hidden) load(); }, POLL_MS);
 });

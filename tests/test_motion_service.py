@@ -307,6 +307,15 @@ class FakeCap:
         return 25.0
 
 
+def _rec_text(base, name):
+    """CSV запуска записи по его метке (то, что вернул start_record) — выгрузка из базы в прежнем виде."""
+    import motion_store as ms
+    st = ms.store_for(base)
+    st.flush()
+    rid = int(name.rsplit("_r", 1)[1])
+    return st.export_run_csv(next(r for r in st.runs() if r["id"] == rid)).decode("utf-8-sig")
+
+
 def _wait(cond, timeout=8.0):
     t0 = time.time()
     while time.time() - t0 < timeout:
@@ -373,7 +382,7 @@ def _drop_and_read_bits(tmp_path, caps):
         w.stop_record()
     finally:
         w.stop()
-    rows = [r.split(";") for r in (tmp_path / "records" / name).read_text(encoding="utf-8-sig").splitlines()[1:]]
+    rows = [r.split(";") for r in _rec_text(tmp_path, name).splitlines()[1:]]
     ev = [i for i, r in enumerate(rows) if r[-1] == "событие: источник открыт"]
     assert ev, "переподключение должно попасть в запись"
     return [r[3] for r in rows[ev[0]:] if r[-1] == "ok"]
@@ -408,7 +417,7 @@ def test_worker_detects_motion_writes_plc_and_reports_snapshot(tmp_path):
         name = w.start_record()
         time.sleep(0.4)
         w.stop_record()
-        txt = (tmp_path / "records" / name).read_text(encoding="utf-8-sig")
+        txt = _rec_text(tmp_path, name)
         assert txt.splitlines()[0].startswith("time;z1_flow;z1_diff;z1_bit") and len(txt.splitlines()) > 2
     finally:
         w.stop()
@@ -422,7 +431,7 @@ def test_record_has_status_column_and_connection_events(tmp_path):
         w._note_conn(False, "поток оборвался")                     # как при обрыве RTSP: кадров нет, но событие в файле остаётся
         time.sleep(0.5)
         w.stop_record()
-        lines = (tmp_path / "records" / name).read_text(encoding="utf-8-sig").splitlines()
+        lines = _rec_text(tmp_path, name).splitlines()
         assert lines[0].endswith(";alive;status")
         assert any(l.endswith(";0;картинка застыла") for l in lines[1:]), "причина по каждой строке сбоя"
         ev = [l.split(";") for l in lines if l.endswith("событие: поток оборвался")]
@@ -458,26 +467,38 @@ def test_worker_stats_avg_min_max_per_zone_only_good_frames(tmp_path):
         w.stop()
 
 
+def _rec_store(tmp_path, t0, cam="cam_1", zones=("z1",)):
+    import motion_store as ms
+    st = ms.MotionStore(tmp_path / "motion.db")
+    return st, st.rec_start(cam, list(zones), set(), t0)
+
+
+def _z(flow, diff, bit):
+    return {"z1": {"flow": flow, "diff": diff, "bit": bit}}
+
+
 def test_records_summary_zone_values_names_and_rotating_share(tmp_path):
     import motion_records as mr
     t0 = time.mktime((2026, 10, 30, 19, 0, 0, 0, 0, -1))
-    path = tmp_path / "cam_1_20261030_190000.csv"
-    stamp = lambda i: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0 + i)) + ".000"
-    rows = ["time;z1_flow;z1_diff;z1_bit;alive;status"]
-    rows += ["%s;1.0;2.0;1;1;ok" % stamp(0), "%s;3.0;6.0;1;1;ok" % stamp(1), "%s;0.2;0.4;0;1;ok" % stamp(2),
-             "%s;9.0;99.0;1;0;картинка застыла" % stamp(3), "%s;;;;;событие: поток оборвался" % stamp(4)]
-    path.write_text("\n".join(rows) + "\n", encoding="utf-8-sig")
-    zs = mr.zone_stats(path)["z1"]
+    st, _ = _rec_store(tmp_path, t0)
+    st.rec_add("cam_1", t0, 1, "ok", _z(1.0, 2.0, 1))
+    st.rec_add("cam_1", t0 + 1, 1, "ok", _z(3.0, 6.0, 1))
+    st.rec_add("cam_1", t0 + 2, 1, "ok", _z(0.2, 0.4, 0))
+    st.rec_add("cam_1", t0 + 3, 0, "картинка застыла", _z(9.0, 99.0, 1))
+    st.rec_add("cam_1", t0 + 4, None, "событие: поток оборвался", {})
+    run = st.runs()[0]
+    zs = st.run_zone_stats(run)["z1"]
     assert zs["n"] == 3, "строки со сбоем и события не считаются"
     assert zs["flow"] == pytest.approx((1.4, 0.2, 3.0)) and zs["diff"] == pytest.approx((2.8, 0.4, 6.0))
     assert zs["bit"] == pytest.approx(2 / 3)
-    txt = mr.summary_text([path], {"cam_1": {"name": "Лента", "zones": {"z1": "Шнек"}}})
+    txt = mr.summary_text(st, [run], {"cam_1": {"name": "Лента", "zones": {"z1": "Шнек"}}})
     assert "Шнек (z1): diff ср 2.80 мин 0.40 макс 6.00 · flow ср 1.40 мин 0.20 макс 3.00 · крутится 67 %" in txt
-    assert "z1: diff" in mr.summary_text([path]), "без имён — по id"
+    assert "z1: diff" in mr.summary_text(st, [run]), "без имён — по id"
+    st.close()
 
 
 def test_recording_survives_service_restart_and_summary_shows_break(tmp_path, monkeypatch):
-    """Включённая запись (все камеры и одной камеры) после перезапуска сервиса (обновление) продолжается сама в новом файле;
+    """Включённая запись (все камеры и одной камеры) после перезапуска сервиса (обновление) продолжается сама новым запуском;
     выключили вручную — после перезапуска не пишется; перерыв между файлами виден в сводке."""
     import motion_records as mr
     srv = _load_server()
@@ -503,7 +524,7 @@ def test_recording_survives_service_restart_and_summary_shows_break(tmp_path, mo
         m1.shutdown()
     assert json.loads((data / "recording.json").read_text())["all"] is True, "включённая запись запомнена на диске"
 
-    time.sleep(1.2)                                           # новый сервис — новый файл (имя с секундами)
+    time.sleep(1.2)                                           # новый сервис — новый запуск записи
     m2 = boot()
     try:
         assert _wait(lambda: m2.workers["w"].state()["recording"], 5), "после перезапуска запись пошла сама"
@@ -529,45 +550,50 @@ def test_recording_survives_service_restart_and_summary_shows_break(tmp_path, mo
     finally:
         m4.shutdown()
 
-    files = sorted((data / "records").glob("w_*.csv"))
-    assert len(files) >= 3
-    assert {mr.camera_of(p) for p in files} == {"w"}
+    import motion_store as ms
+    st = ms.MotionStore(data / "motion.db")
+    runs = st.runs()
+    assert len(runs) >= 3 and {r["cam"] for r in runs} == {"w"}
     monkeypatch.setattr(mr, "GAP_MIN_S", 0.5)                 # в тесте перезапуски идут секунду-две
-    txt = mr.summary_text(files)
-    assert "Перерывы между файлами записи" in txt and "  w: " in txt
-
-
-def _rec_row(t0, dt, alive, status, zones=1):
-    ts = t0 + dt
-    cells = ["", "", ""] * zones if alive is None else ["0.5", "0.4", "1"] * zones
-    return ";".join([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) + ".%03d" % int(ts % 1 * 1000)] + cells + ["" if alive is None else str(alive), status])
+    txt = mr.summary_text(st, runs)
+    assert "Перерывы между запусками записи" in txt and "  w: " in txt
+    st.close()
 
 
 def test_records_summary_finds_frozen_gap_and_events_and_zip(tmp_path):
     import io
     import zipfile
     import motion_records as mr
-    rec = tmp_path / "records"
-    rec.mkdir()
     t0 = time.mktime((2026, 10, 30, 19, 0, 0, 0, 0, -1))
-    rows = [_rec_row(t0, i, 1, "ok") for i in range(10)]
-    rows += [_rec_row(t0, i, 0, "картинка застыла") for i in range(10, 15)]
-    rows += [_rec_row(t0, i, 1, "ok") for i in range(15, 25)]
-    rows += [_rec_row(t0, 24.5, None, "событие: поток оборвался")]
-    rows += [_rec_row(t0, i, 1, "ok") for i in range(45, 50)]                # 20 с без единой строки — пропуск
-    path = rec / "cam_1_20261030_190000.csv"
-    path.write_text("\n".join(["time;z1_flow;z1_diff;z1_bit;alive;status"] + rows + ["2026-10-30 19:00:5"]) + "\n", encoding="utf-8-sig")
-    a = mr.analyze(mr.read_rows(path))
+    st, _ = _rec_store(tmp_path, t0)
+    for i in range(10):
+        st.rec_add("cam_1", t0 + i, 1, "ok", _z(0.5, 0.4, 1))
+    for i in range(10, 15):
+        st.rec_add("cam_1", t0 + i, 0, "картинка застыла", _z(0.5, 0.4, 1))
+    for i in range(15, 25):
+        st.rec_add("cam_1", t0 + i, 1, "ok", _z(0.5, 0.4, 1))
+    st.rec_add("cam_1", t0 + 24.5, None, "событие: поток оборвался", {})
+    for i in range(45, 50):                                                    # 20 с без единой строки — пропуск
+        st.rec_add("cam_1", t0 + i, 1, "ok", _z(0.5, 0.4, 1))
+    st.rec_stop(st.runs()[0]["id"], t0 + 50)
+    run2 = st.rec_start("cam_2", ["z1"], set(), t0)
+    for i in range(30):
+        st.rec_add("cam_2", t0 + i, 1, "ok", _z(0.5, 0.4, 1))
+    runs = st.runs()
+    r1 = next(r for r in runs if r["cam"] == "cam_1")
+    a = mr.analyze(st.run_rows(r1))
     assert a["rows"] == 30 and [(round(e - s), what) for s, e, what in a["bad"]] == [(5, "картинка застыла"), (21, "нет данных (кадров и строк не было)")]
     assert a["events"][0][1] == "поток оборвался"
-    txt = mr.summary_text([path])
+    txt = mr.summary_text(st, runs)
     assert "Сбои были: cam_1 (2)" in txt and "картинка застыла" in txt and "поток оборвался" in txt
-    (rec / "cam_2_20261030_190000.csv").write_text("time;z1_flow;z1_diff;z1_bit;alive;status\n" + "\n".join(_rec_row(t0, i, 1, "ok") for i in range(30)) + "\n", encoding="utf-8-sig")
-    assert "cam_2 — файл" in mr.summary_text(sorted(rec.glob("*.csv"))) and "в норме: 100.0 %" in mr.summary_text(sorted(rec.glob("*.csv")))
-    z = mr.build_zip(rec, now=time.time())
+    assert "cam_2 — запись с" in txt and "в норме: 100.0 %" in txt
+    st.close()
+    z = mr.build_zip(tmp_path, now=t0 + 3600)
     with zipfile.ZipFile(io.BytesIO(z)) as zf:
         assert sorted(zf.namelist()) == ["cam_1_20261030_190000.csv", "cam_2_20261030_190000.csv", "summary.txt"]
-    assert mr.build_zip(rec, days=1, now=time.time() + 5 * 86400) is None, "старше days — в архив не идут"
+        first = zf.read("cam_1_20261030_190000.csv").decode("utf-8-sig").splitlines()
+        assert first[0] == "time;z1_flow;z1_diff;z1_bit;alive;status" and first[1].endswith(";0.5;0.4;1;1;ok") and any("поток оборвался" in r for r in first)
+    assert mr.build_zip(tmp_path, days=1, now=t0 + 5 * 86400) is None, "запуски старше days в архив не идут"
     assert mr.build_zip(tmp_path / "нет_такой") is None
 
 
@@ -578,6 +604,23 @@ def test_worker_frozen_camera_gives_zeros_and_status_zero(tmp_path):
         st = w.state()["result"]
         assert st["reason"] == "картинка застыла" and all(z["bit"] == 0 for z in st["zones"])
         assert _wait(lambda: clients and ("holding", 9, 0, 1) in clients[0].log), "в ПЛК ушёл status=0"
+    finally:
+        w.stop()
+
+
+def test_worker_reopens_stream_when_picture_stays_frozen(tmp_path, monkeypatch):
+    """Залипший захват (grab() успешен, кадр один и тот же) сам не оживает — поток переоткрывается и камера возвращается в норму."""
+    monkeypatch.setattr(mcam, "FREEZE_REOPEN_S", 0.0)
+    frames = make_frames(40)
+    opened = []
+
+    def factory(url, tr):
+        opened.append(1)
+        return FakeCap(frames, frozen=len(opened) == 1)        # первое открытие «залипло», второе живое
+    w, _ = _worker(tmp_path, frames, cap_factory=factory, url="rtsp://h/cam", reconnect_delay_s=0.5, freeze_timeout_s=1)
+    try:
+        assert _wait(lambda: len(opened) >= 2, 15), "после долгой заморозки поток открыт заново"
+        assert _wait(lambda: (w.state()["result"] or {}).get("alive") is True, 15)
     finally:
         w.stop()
 
@@ -739,6 +782,8 @@ def test_server_end_to_end_with_video_file(tmp_path):
             return [z["bit"] for z in r["zones"]] if r else None
         assert _wait(lambda: bits() == [1, 0], 15), bits()
         assert _wait(lambda: (0, 1) in writes and (1, 0) in writes, 5), writes[-6:]
+        pf = _http(port, "/state")[1]["perf"]                  # панель КЗ берёт замеры кадра из того же /state
+        assert pf["belt:frame"]["n"] > 0 and pf["belt:zones"]["of"] == 2 and pf["belt:zones"]["load"] is not None
 
         code, jpg, hdr = _http(port, "/cameras/belt/snapshot?w=200")
         assert code == 200 and jpg[:2] == b"\xff\xd8" and {k.lower(): v for k, v in hdr.items()}["x-frame-w"] == str(W)
@@ -747,12 +792,12 @@ def test_server_end_to_end_with_video_file(tmp_path):
         code, hist, _ = _http(port, "/cameras/belt/history?n=20")
         assert code == 200 and set(hist["zones"]) == {"l1", "l2"}
         code, rec, _ = _http(port, "/cameras/belt/record", {"on": True})
-        assert code == 200 and rec["recording"].endswith(".csv")
+        assert code == 200 and rec["recording"]
         assert _http(port, "/cameras/belt/record", {"on": False})[1]["recording"] is None
 
         # запись сразу по всем камерам, правка настроек не рвёт её, архив = CSV + summary.txt
         code, ra, _ = _http(port, "/record", {"on": True})
-        assert code == 200 and list(ra["recording"]) == ["belt"] and ra["recording"]["belt"].endswith(".csv")
+        assert code == 200 and list(ra["recording"]) == ["belt"] and ra["recording"]["belt"]
         cfg2 = json.loads(json.dumps(cfg))
         cfg2["cameras"][0]["name"] = "Лента 2"
         assert _http(port, "/config", cfg2, "PUT")[0] == 200
@@ -1050,7 +1095,7 @@ def test_record_gets_fill_columns_only_for_zones_with_fill(tmp_path):
         name = w.start_record()
         time.sleep(0.6)
         w.stop_record()
-        lines = (tmp_path / "records" / name).read_text(encoding="utf-8-sig").splitlines()
+        lines = _rec_text(tmp_path, name).splitlines()
     finally:
         w.stop()
     head = lines[0].split(";")
@@ -1099,6 +1144,67 @@ def test_fill_rel_decides_pulp_with_thresholds_and_zone_at_frame_edge_still_work
     assert st["zones"][1]["rel"] >= 0, "окно у края кадра: полоса вокруг обрезается, расчёт не падает"
 
 
+def bright_cfg(**kw):
+    """Две зоны только по яркости на тех же половинах кадра: левая светлая крупа (камень), правая серая стенка (металл)."""
+    z = dict(motion=False, fill_metric="lum", fill_smooth=3, fill_frames=3, fill_on=118.0, fill_off=102.0)
+    z.update(kw)
+    return me.normalize_camera({"id": "c", "zones": [
+        dict({"id": "z1", "points": LEFT, "out": {"kind": "holding", "address": 4, "value": "state"}}, **z),
+        dict({"id": "z2", "points": RIGHT, "out": {"kind": "coil", "address": 5}}, **z)]})
+
+
+def test_bright_zone_defaults_and_validation():
+    z = me.normalize_camera({"id": "c", "zones": [{"id": "z1", "points": LEFT}]})["zones"][0]
+    assert z["motion"] is True, "старые зоны: движение считается"
+    assert me.normalize_camera({"id": "c", "zones": [z]})["zones"][0]["motion"] is True
+    with pytest.raises(ValueError, match="признак яркости"):
+        me.normalize_camera({"id": "c", "zones": [{"id": "z1", "points": LEFT, "motion": False}]})
+    z = bright_cfg()["zones"][0]
+    assert me.normalize_camera({"id": "c", "zones": [z]})["zones"][0]["motion"] is False, "настройка переживает повторное чтение"
+
+
+def test_bright_zone_bit_follows_brightness_not_motion_and_skips_motion_math(monkeypatch):
+    """Крупа едет или стоит — бит один и тот же: решает только яркость. diff / flow не считаются вовсе."""
+    def boom(*a, **k):
+        raise AssertionError("у зоны без движения diff / flow не считаются")
+    monkeypatch.setattr(me, "diff_metric", boom)
+    monkeypatch.setattr(me, "flow_metric", boom)
+    for move in (False, True):
+        eng, st = run_engine(bright_cfg(), grain_frames(30, move_left=move))
+        z1, z2 = st["zones"]
+        assert (z1["bit"], z1["fill"], z1["state"], z1["motion"]) == (1, 1, 1, False), (move, z1)
+        assert (z2["bit"], z2["fill"], z2["state"]) == (0, 0, 0), (move, z2)
+        assert z1["diff"] == z1["flow"] == 0.0 and z1["value"] == pytest.approx(z1["lum"], abs=0.01)
+        assert eng.compute_writes(st) == [("holding", 4, 1), ("coil", 5, 0)]
+    dead = eng.dead_state(2000.0, "нет кадров")
+    assert [(z["bit"], z["state"]) for z in dead["zones"]] == [(0, 0), (0, 0)], "камера мёртвая — 0"
+
+
+def test_bright_zone_inverted_and_without_thresholds():
+    _, st = run_engine(bright_cfg(fill_invert=True), grain_frames(30))
+    assert [z["bit"] for z in st["zones"]] == [0, 1], "«есть» при низкой яркости — правая, тёмная"
+    eng, st = run_engine(bright_cfg(fill_on=0, fill_off=0), grain_frames(30))
+    assert [(z["bit"], z["fill"], z["state"]) for z in st["zones"]] == [(0, None, None), (0, None, None)], "пороги не заданы — решения нет"
+    assert eng.compute_writes(st) == [("holding", 4, 0), ("coil", 5, 0)]
+
+
+def test_bright_zone_goes_to_scenarios_but_not_to_stop_reports(tmp_path):
+    """Сценарий берёт бит яркости любым сигналом; журнал камер и мониторинг остановок такую зону «лентой» не считают."""
+    import motion_scenarios as sc
+    import cam_monitor
+    import motion_sync
+    _, st = run_engine(bright_cfg(), grain_frames(30))
+    states = {"c": {"result": st}}
+    srcs = [{"camera": "c", "zone": "z1"}, {"camera": "c", "zone": "z2"}]
+    assert sc.source_bits(srcs, states, "pulp") == sc.source_bits(srcs, states, "move") == [1, 0]
+    assert cam_monitor.Monitor._cv_active({"enabled": True, "result": st}) == {}
+    cfg = {"cameras": [{"id": "c", "zones": [{"id": "a", "metric": "diff", "on": 4, "off": 2},
+                                             {"id": "b", "metric": "diff", "on": 4, "off": 2, "motion": False, "fill_metric": "lum"}]}]}
+    path = tmp_path / "motion_config.json"
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    assert list(motion_sync.load_zones(path)["c"]["zones"]) == ["a"]
+
+
 def test_scenario_signal_pulp_sums_windows_with_pulp_and_move_ors_motion():
     """Шахта: один сценарий считает окна с жомом (уровень 0..3), другой — есть ли движение в окнах."""
     import motion_scenarios as sc
@@ -1136,6 +1242,39 @@ def test_scenario_normalize_keeps_group_sources_and_drops_missing_or_mirror():
                                "scenarios": [{"id": "s1", "rule": "sum", "sources": [{"camera": "a", "group": "g1"}, {"camera": "a", "group": "g1"},
                                                                                        {"camera": "a", "group": "g9"}, {"camera": "a", "zone": "z1"}]}]})
     assert cfg["scenarios"][0]["sources"] == [{"camera": "a", "group": "g1"}, {"camera": "a", "zone": "z1"}]
+
+
+def test_soft_clarity_edit_keeps_worker_but_geometry_edit_restarts_it(tmp_path):
+    """Пороги, окна, метка и имя стакана меняются на ходу (камера не переподключается, движение не считается заново);
+    центр, радиус и прочее — перезапуск камеры, как раньше."""
+    import copy
+    srv = _load_server()
+    raw = {"id": "w", "name": "Сок", "url": "fake", "hw_accel": "off", "proc_fps": 20, "freeze_timeout_s": 1, "zones": [
+        {"id": "j1", "name": "Стакан 1", "type": "clarity", "center": [100, 100], "radius": 20, "mv_on": True, "scale": 2}]}
+    m = srv.Manager(tmp_path / "data", capture_factory=lambda u, t: FakeCap(make_frames(400)))
+    m.start()
+    try:
+        m.apply({"cameras": [raw]})
+        w1 = m.workers["w"]
+        assert _wait(w1.is_alive, 5)
+        soft = copy.deepcopy(raw)
+        soft["zones"][0].update(mv_hi=2.0, mv_lo=1.0, t_turb=30, t_dirty=70, mv_hold_s=5, label="clear", name="Сок 1")
+        m.apply({"cameras": [soft]})
+        assert m.workers["w"] is w1, "мягкая правка не перезапускает камеру"
+        z = w1.cfg["zones"][0]
+        assert (z["mv_hi"], z["mv_lo"], z["t_turb"], z["t_dirty"], z["mv_hold_s"], z["label"], z["name"]) == (2.0, 1.0, 30, 70, 5, "clear", "Сок 1")
+        assert m.cfg["cameras"][0]["zones"][0]["mv_hi"] == 2.0
+        hard = copy.deepcopy(soft)
+        hard["zones"][0]["center"] = [120, 100]
+        m.apply({"cameras": [hard]})
+        assert m.workers["w"] is not w1, "центр круга — перезапуск"
+        hard2 = copy.deepcopy(hard)
+        hard2["zones"][0]["mv_on"] = False
+        w2 = m.workers["w"]
+        m.apply({"cameras": [hard2]})
+        assert m.workers["w"] is not w2, "переключатель определения по движению — перезапуск"
+    finally:
+        m.shutdown()
 
 
 def test_scenario_level_rule_takes_highest_active_source_in_order():

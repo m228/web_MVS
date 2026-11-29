@@ -4830,6 +4830,9 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .md-ord__row i { font-style: normal; color: var(--muted); font-size: 11px; text-align: right; }
 .md-ord__row .md-x { padding: 1px 0; min-height: 0; width: 28px; }
 .md-ord__row .md-x:disabled { opacity: .35; cursor: default; }
+.md-ord__row.is-gone { grid-template-columns: 22px minmax(0, 1fr) auto 28px 28px 28px; border-color: var(--warning); border-style: dashed; }
+.md-ord__row.is-gone > span, .md-ord__row.is-gone > i, .md-sc-warn, .md-sr__tag--gone { color: var(--warning); }
+.md-seg label.is-off { opacity: .4; cursor: default; }
 .md-sr__val > b.md-sr__val--list { font-size: 15px; letter-spacing: .02em; }
 .md-openall, .md-zr__col label.md-lbl { flex-direction: row; align-items: center; gap: 5px; }
 .md-openall input[type=checkbox], .md-zr__col input[type=checkbox] { width: 15px; height: 15px; margin: 0; flex: none; }

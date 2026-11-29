@@ -57,7 +57,8 @@ const MD = {
   rev: 0,
   saveLabel: '',
   saveCls: '',
-  editGrp: null,        // { cam, i } — редактируемая группа (i = -1 — новая)
+  editGrp: null,        // { uid, cam, gid, order, draft } — открытый редактор вычисления (gid '' — новое); order и draft — набранное, но не сохранённое
+  geSeq: 0,             // номер открытия редактора вычисления: только он входит в ключ перерисовки панели
   trendBusy: false,
   trendDirty: false,
   win: mdLoadWin(),
@@ -267,7 +268,7 @@ function renderMotionDock() {
   const camKey = all
     ? cams.map((c) => c.id + (c.enabled ? '1' : '0') + c.zones.length + '/' + (c.groups || []).length + (mdSndGroup(c) ? 's' : '')).join(',')
     : (cam ? [cam.enabled ? 1 : 0, cam.zones.length, (cam.groups || []).length, mdSndGroup(cam) ? 's' : ''].join('/') : 'x');
-  const key = [mode, source ? source.serial : '', MD.tab, MV.online, camKey, JSON.stringify(MD.editGrp),
+  const key = [mode, source ? source.serial : '', MD.tab, MV.online, camKey, MD.editGrp ? MD.editGrp.uid : 0,   // набор в редакторе панель не перерисовывает
     ((MV.cfg && MV.cfg.scenarios) || []).length, state.cameras.length, cams.length,
     MD.tab === 'plc' ? mdPlcWritesRows().map((r) => r.name + r.to).join(',') : ''].join('|');
 
@@ -300,7 +301,7 @@ function renderMotionDock() {
   if (MD.tab === 'plc') {
     body.innerHTML = mdPlcHtml();
     mdBindPlc();
-    if (MD.editGrp) mdSyncGroupEditor();
+    if (MD.editGrp) { mdGeRestore(); mdSyncGroupEditor(); }
   } else if (MD.tab === 'cams') {
     body.innerHTML = mdCamsTabHtml();
   } else if (MD.tab === 'shafts') {
@@ -622,8 +623,8 @@ function mdCamerasListHtml() {
 // ---------- вкладка «Камеры»: всё, что есть в сервисе, и используется ли оно ----------
 // Камера «используется», если её зона стоит в сценарии, пишет в ПЛК сама (вывод зоны или статуса, группа с выводом).
 function mdCamUsage(cam) {
-  const scen = ((MV.cfg && MV.cfg.scenarios) || []).filter((s) => s.sources.some((x) => x.camera === cam.id))
-    .map((s) => s.name + (s.out ? ' (' + (s.out.kind === 'coil' ? 'coil ' : 'рег. ') + s.out.address + ')' : ''));
+  const scen = ((MV.cfg && MV.cfg.scenarios) || []).filter((s) => mdScLive(s).some((x) => x.camera === cam.id))     // пустое место камеру не держит
+    .map((s) => s.name + (s.out ? ' (' + mdScOutText(s) + ')' : ''));
   const plc = [];
   cam.zones.forEach((z) => { if (z.out) plc.push(z.name + ' → ' + (z.out.kind === 'coil' ? 'coil ' : 'рег. ') + z.out.address); });
   (cam.groups || []).forEach((g) => { if (g.out) plc.push('группа ' + g.name + ' → ' + (g.out.kind === 'coils' ? 'coil ' : 'рег. ') + g.out.address); });
@@ -773,9 +774,12 @@ function mdOnZone(t, cam) {
     if (!confirm('Удалить зону «' + z.name + '»?')) return;
     mdEdit(() => {
       cam.zones.splice(i, 1);
+      const had = (cam.groups || []).map((g) => g.id);
       (cam.groups || []).forEach((g) => { g.zones = g.zones.filter((x) => x !== z.id); if (g.order) g.order = g.order.filter((x) => x !== z.id); });
       cam.groups = (cam.groups || []).filter((g) => g.type === 'kiln_sound' || (g.zones.length && (g.type !== 'mirror' || g.zones.length === 2)));   // у звука зон нет
-      (MV.cfg.scenarios || []).forEach((s) => { s.sources = s.sources.filter((x) => !(x.camera === cam.id && x.zone === z.id)); });
+      // вместе с зоной могло уйти вычисление, у которого она была одна, — его место в сценариях помечаем так же, как место зоны
+      const dead = new Set(had.filter((id) => !cam.groups.some((g) => g.id === id)));
+      mdScDropSources((x) => x.camera === cam.id && (x.zone === z.id || (!!x.group && dead.has(x.group))));
     }, true);
     return;
   }
@@ -1229,7 +1233,7 @@ function mdPlcHtml() {
   const m = (MV.cfg && MV.cfg.modbus) || { enable: false, host: '', port: 502, device_id: 1, write_period_s: 1 };
   const a = 'data-md="p"';
   const list = ((MV.cfg && MV.cfg.scenarios) || []).map((s, i) => mdScenarioHtml(s, i)).join('');
-  const scens = list ? `<div class="md-sbox">${list}</div>` : '<p class="net-hint">Сценариев нет. Сценарий берёт окна и зоны любых камер или вычисления, считает «хоть одно» / «все» / «сколько» (по наличию или по движению) и пишет ОДНО значение в регистр или coil. Только сценарии пишут в ПЛК значения зон.</p>';
+  const scens = list ? `<div class="md-sbox">${list}</div>` : '<p class="net-hint">Сценариев нет. Сценарий берёт окна и зоны любых камер или вычисления, считает «хоть одно» / «все» / «сколько» / «уровень» (по наличию или по движению) и пишет одно значение в регистр или coil; «отдельно» пишет каждое окно в свой регистр подряд. Только сценарии пишут в ПЛК значения зон.</p>';
   return `<div class="md-h md-h--row md-h--sec">Подключение</div>
     <div class="md-sbox md-plcbox ${m.enable ? 'is-on' : 'is-off'}" id="mdPlcBlock"><div class="md-sr${MD.open['plc'] ? ' is-open' : ''}">
       <div class="md-sr__head md-plcbox__head" data-zt="plc" title="Нажмите, чтобы раскрыть настройки подключения">
@@ -1258,15 +1262,40 @@ const MD_SC_RULES = [['or', 'Хоть одно'], ['and', 'Все'], ['sum', 'С
 const MD_SC_SCALES = [[10, '× 10'], [1, 'как есть']];      // формат значения уровнемера; поля нет (старый сценарий) — × 10
 const mdScScale = (s) => (s.scale === 1 ? 1 : 10);
 const mdScScaleHint = (s) => '54,3 % → ' + (mdScScale(s) === 1 ? '54' : '543') + ' · нет данных → −1 (в ПЛК тип INT)';
+// «Уровень» и «Отдельно»: место источника в списке — это номер окна или адрес регистра
+const mdScOrdered = (s) => s.rule === 'level' || s.rule === 'each';
+const mdScSrcKey = (x) => (x.group ? 'g:' + x.camera + '/' + x.group : x.camera + '/' + x.zone);
+const mdScLive = (s) => s.sources.filter((x) => !x.gone);          // gone — окно или камеру удалили, в списке осталось пустое место
+const mdScGone = (s) => s.sources.length - mdScLive(s).length;
+// «Состояние» 0 / 1 / 2 читается однозначно только по регистру на окно — сервис другие сочетания отклоняет
+const mdScStateOk = (s) => s.rule === 'each' && (!s.out || s.out.kind === 'holding');
+
+// окно или вычисление удалили: в «Уровне» и «Отдельно» место остаётся (иначе следующие окна сдвинулись бы на чужие регистры), в остальных убираем
+function mdScDropSources(hit) {
+  (MV.cfg.scenarios || []).forEach((s) => {
+    if (mdScOrdered(s)) s.sources.forEach((x) => { if (hit(x)) x.gone = true; });
+    else s.sources = s.sources.filter((x) => !hit(x));
+  });
+}
+
+// выход сценария словами: «рег. 10», у «Отдельно» с несколькими окнами — «рег. 10–12»
+function mdScOutText(s) {
+  if (!s.out) return 'не пишем';
+  const n = s.rule === 'each' ? s.sources.length : 1;
+  return (s.out.kind === 'coil' ? 'coil ' : 'рег. ') + s.out.address + (n > 1 ? '–' + (s.out.address + n - 1) : '');
+}
+
 // сценарий с этапами печи пишет код этапа как есть: «что считать» и «правило» ему не выбирают
-const mdScIsKiln = (s, cams) => s.sources.some((x) => x.group && ((cams.find((c) => c.id === x.camera) || {}).groups || []).some((g) => g.id === x.group && mdIsKilnType(g.type)));
+const mdScIsKiln = (s, cams) => mdScLive(s).some((x) => x.group && ((cams.find((c) => c.id === x.camera) || {}).groups || []).some((g) => g.id === x.group && mdIsKilnType(g.type)));
 function mdScenarioSummary(s, cams) {
   const pulp = s.signal === 'pulp', st = s.signal === 'state';
   const what = st ? { level: 'уровень снизу вверх', each: 'каждое окно отдельно' }[s.rule] || 'состояние окон 0 / 1 / 2' : {
     or: pulp ? 'хоть в одном есть' : 'хоть одно крутится', and: pulp ? 'есть во всех' : 'все крутятся', sum: pulp ? 'в скольких есть' : 'сколько крутится',
     level: pulp ? 'уровень наличия снизу вверх' : 'уровень снизу вверх', each: pulp ? 'наличие в каждом окне отдельно' : 'каждое окно отдельно' }[s.rule] || '';
-  const names = s.sources.map((x) => { const c = cams.find((q) => q.id === x.camera), z = c && (x.group ? (c.groups || []).find((q) => q.id === x.group) : c.zones.find((q) => q.id === x.zone)); return z ? z.name : null; }).filter(Boolean);
-  const tags = names.slice(0, 5).map((n) => `<span class="md-sr__tag">${escapeHtml(n)}</span>`).join('') + (names.length > 5 ? `<span class="md-sr__tag">+${names.length - 5}</span>` : '');
+  const names = mdScLive(s).map((x) => { const c = cams.find((q) => q.id === x.camera), z = c && (x.group ? (c.groups || []).find((q) => q.id === x.group) : c.zones.find((q) => q.id === x.zone)); return z ? z.name : null; }).filter(Boolean);
+  const gone = mdScGone(s);
+  const tags = names.slice(0, 5).map((n) => `<span class="md-sr__tag">${escapeHtml(n)}</span>`).join('') + (names.length > 5 ? `<span class="md-sr__tag">+${names.length - 5}</span>` : '')
+    + (gone ? `<span class="md-sr__tag md-sr__tag--gone">нет источника: ${gone}</span>` : '');
   if (s.rule === 'value') return `<span>уровнемер · ${mdScScale(s) === 1 ? 'целые %' : '% × 10'}</span>${tags || '<span class="md-sr__tag">нет источников</span>'}`;
   if (mdScIsKiln(s, cams)) return `<span>этапы печи · код этапа</span>${tags}`;
   return `<span>${pulp ? 'наличие' : st ? 'состояние' : 'движение'} · ${what}</span>${tags || '<span class="md-sr__tag">нет источников</span>'}`;
@@ -1277,18 +1306,36 @@ function mdScenarioHtml(s, i) {
   const cams = mdCfgCams();
   const sid = escapeHtml(s.id);
   const opts = mdSourceOptions();
-  const chosen = new Set(s.sources.map((x) => (x.group ? 'g:' + x.camera + '/' + x.group : x.camera + '/' + x.zone)));
-  const seg = (name, list, cur, f) => `<span class="md-seg">${list.map(([v, t]) => `<label><input type="radio" name="${name}" ${a} data-f="${f}" value="${v}"${cur === v ? ' checked' : ''} /><span>${t}</span></label>`).join('')}</span>`;
+  const chosen = new Set(mdScLive(s).map(mdScSrcKey));
+  // why(v) — почему вариант сейчас нельзя выбрать (пусто — можно)
+  const seg = (name, list, cur, f, why = () => '') => `<span class="md-seg">${list.map(([v, t]) => { const no = cur === v ? '' : why(v); return `<label${no ? ` class="is-off" title="${escapeHtml(no)}"` : ''}><input type="radio" name="${name}" ${a} data-f="${f}" value="${v}"${cur === v ? ' checked' : ''}${no ? ' disabled' : ''} /><span>${t}</span></label>`; }).join('')}</span>`;
+  const state = s.signal === 'state';
+  const whySignal = (v) => (v === 'state' && !mdScStateOk(s) ? '«Состояние» 0 / 1 / 2 — только с правилом «Отдельно» и выходом «регистр»' : '');
+  const whyRule = (v) => (state && v !== 'each' ? 'С «Состоянием» возможно только «Отдельно»: иначе 1 «стоит» и 2 «движется» смешиваются'
+    : v === 'level' && s.out && s.out.kind === 'coil' ? 'Номер уровня пишется только в регистр — смените выход' : '');
+  const noCoil = s.rule === 'value' || s.rule === 'level' || state || mdScIsKiln(s, cams);
   const src = opts.length ? opts.map((o) => { const v = escapeHtml(o.key); return `<label class="md-cp${o.group ? ' md-cp--grp' : ''}" ${o.group ? '' : `data-peek="${v}"`} title="${o.group ? 'Вычисление: берётся его значение (сумма, уровень, % наработки)' : ''}"><input type="checkbox" ${a} data-f="src" value="${v}"${chosen.has(o.key) ? ' checked' : ''} />${o.group ? '<b class="md-sig">Σ</b>' : `<i class="md-dot" id="md-sd-${escapeHtml(o.camera)}-${escapeHtml(o.zone)}"></i>`}<span>${escapeHtml(o.label)}${o.ip}</span></label>`; }).join('')
     : '<span class="net-hint">нет размеченных зон</span>';
-  const label = (x) => { const o = opts.find((q) => q.key === (x.group ? 'g:' + x.camera + '/' + x.group : x.camera + '/' + x.zone)); return o ? o.label : '—'; };
+  const label = (x) => { const o = opts.find((q) => q.key === mdScSrcKey(x)); return o ? o.label : '—'; };
   const n = s.sources.length;
-  const ord = (s.rule === 'level' || s.rule === 'each') && n > 1 ? `<div><div class="md-zr__t">${s.rule === 'level' ? 'Порядок окон: первое — низ, последнее — верх' : 'Порядок записи: каждый источник в свой регистр подряд'}</div><div class="md-ord">${s.sources.map((x, j) => {
-    const hint = s.rule === 'level' ? (j === 0 ? 'низ' : j === n - 1 ? 'верх' : '') : (s.out ? (s.out.kind === 'coil' ? 'coil ' : 'рег. ') + (s.out.address + j) : '');
-    return `<div class="md-ord__row"><b>${j + 1}</b><span>${escapeHtml(label(x))}</span><i>${hint}</i><button type="button" class="btn-secondary md-x" ${a} data-f="up" data-j="${j}"${j === 0 ? ' disabled' : ''} title="Выше в порядке">▲</button><button type="button" class="btn-secondary md-x" ${a} data-f="dn" data-j="${j}"${j === n - 1 ? ' disabled' : ''} title="Ниже в порядке">▼</button></div>`;
+  // пустое место (окно удалили) называем по камере и id: имени удалённой зоны взять уже неоткуда
+  const goneText = (x) => `нет источника (${(cams.find((c) => c.id === x.camera) || { name: x.camera }).name} · ${x.group || x.zone})`;
+  const ord = mdScOrdered(s) && (n > 1 || mdScGone(s)) ? `<div><div class="md-zr__t">${s.rule === 'level' ? 'Порядок окон: первое — низ, последнее — верх' : 'Порядок записи: каждый источник в свой регистр подряд'}</div><div class="md-ord">${s.sources.map((x, j) => {
+    const reg = s.out ? (s.out.kind === 'coil' ? 'coil ' : 'рег. ') + (s.out.address + j) : '';
+    const hint = s.rule === 'level' ? (j === 0 ? 'низ' : j === n - 1 ? 'верх' : '') : x.gone && reg ? reg + ' → 0' : reg;
+    const rm = x.gone ? `<button type="button" class="btn-secondary md-x" ${a} data-f="rmsrc" data-j="${j}" title="Убрать пустое место из сценария">✕</button>` : '';
+    return `<div class="md-ord__row${x.gone ? ' is-gone' : ''}"><b>${j + 1}</b><span>${escapeHtml(x.gone ? goneText(x) : label(x))}</span><i>${hint}</i><button type="button" class="btn-secondary md-x" ${a} data-f="up" data-j="${j}"${j === 0 ? ' disabled' : ''} title="Выше в порядке">▲</button><button type="button" class="btn-secondary md-x" ${a} data-f="dn" data-j="${j}"${j === n - 1 ? ' disabled' : ''} title="Ниже в порядке">▼</button>${rm}</div>`;
   }).join('')}</div></div>` : '';
+  // «Состояние» без порогов яркости: окно отдаёт бит движения, и 1 в регистре тогда значит «движется», а не «стоит»
+  const noThr = !state ? [] : mdScLive(s).filter((x) => {
+    const z = x.zone && ((cams.find((c) => c.id === x.camera) || {}).zones || []).find((q) => q.id === x.zone);
+    return z && z.motion !== false && ((z.fill_metric || 'off') === 'off' || !(z.fill_on > 0));
+  }).map(label);
+  const warn = (noThr.length ? `<div class="net-hint md-sc-warn">Нет порогов яркости: ${escapeHtml(noThr.join(', '))}. Вместо состояния эти окна пишут движение: 0 или 1.</div>` : '')
+    + (state && mdScLive(s).some((x) => x.group) ? '<div class="net-hint md-sc-warn">Вычисление (Σ) пишет своё значение, а не состояние 0 / 1 / 2.</div>' : '')
+    + (mdScGone(s) ? `<div class="net-hint md-sc-warn">Нет источника: ${mdScGone(s)}. Место сохранено${s.rule === 'each' ? ', в его регистр пишется 0, остальные адреса не сдвигаются' : ', окно считается неактивным, номера остальных не меняются'}.</div>` : '');
   const open = MD.open['sc-' + s.id];
-  const outTxt = s.out ? (s.out.kind === 'coil' ? 'coil ' : 'рег. ') + s.out.address : 'не пишем';
+  const outTxt = mdScOutText(s);
   return `<div class="md-sr${open ? ' is-open' : ''}" id="md-sr-${sid}" data-st="i">
     <div class="md-sr__head" data-zt="sc-${sid}" data-peek-scn="${i}" title="Нажмите, чтобы раскрыть настройки. Наведите — покажу кадры источников с подсвеченными зонами">
       <span class="md-zr__bar"></span>
@@ -1300,12 +1347,13 @@ function mdScenarioHtml(s, i) {
       <div><div class="md-zr__t">Название</div><input type="text" ${a} data-f="name" value="${escapeHtml(s.name)}" /></div>
       <div><div class="md-zr__t">Источники</div><div class="md-sr__chips">${src}</div></div>
       ${ord}
+      ${warn}
       <div class="md-sr__g3">
         ${s.rule === 'value' ? `<div class="md-sr__gate"><div class="md-zr__t">Значение</div><div class="md-sr__fmt">${seg('sk-' + sid, MD_SC_SCALES, mdScScale(s), 'scale')}<span class="net-hint" id="md-sk-${sid}">${mdScScaleHint(s)}</span></div></div>`
           : mdScIsKiln(s, cams) ? '<div class="md-sr__gate"><div class="md-zr__t">Значение</div><span class="net-hint">код текущего этапа печи, коды задаются в вычислении · нет данных → 0</span></div>'
-          : `<div><div class="md-zr__t">Что считать</div>${seg('sg-' + sid, MD_SC_SIGNALS, s.signal || 'move', 'signal')}</div>
-        <div><div class="md-zr__t">Правило</div>${seg('rl-' + sid, MD_SC_RULES, s.rule, 'rule')}</div>`}
-        <div><div class="md-zr__t">Выход</div><div class="md-out"><select ${a} data-f="okind">${mdSel([['', 'не писать'], ['holding', 'регистр']].concat(s.rule === 'value' || mdScIsKiln(s, cams) ? [] : [['coil', 'coil']]), s.out ? s.out.kind : '')}</select>
+          : `<div><div class="md-zr__t">Что считать</div>${seg('sg-' + sid, MD_SC_SIGNALS, s.signal || 'move', 'signal', whySignal)}</div>
+        <div><div class="md-zr__t">Правило</div>${seg('rl-' + sid, MD_SC_RULES, s.rule, 'rule', whyRule)}</div>`}
+        <div><div class="md-zr__t">Выход</div><div class="md-out"><select ${a} data-f="okind">${mdSel([['', 'не писать'], ['holding', 'регистр']].concat(noCoil ? [] : [['coil', 'coil']]), s.out ? s.out.kind : '')}</select>
           <input type="number" min="0" max="65535" ${a} data-f="oaddr" value="${s.out ? s.out.address : 0}" title="Адрес" /></div></div>
       </div>
       <div class="md-sr__foot"><span class="net-hint" id="md-ss-${sid}"></span><button type="button" class="btn-secondary md-x md-sr__del" ${a} data-f="del" title="Удалить сценарий">удалить сценарий</button></div>
@@ -1357,22 +1405,49 @@ function mdOnScenario(t) {
     mdEdit(() => { [s.sources[j], s.sources[k]] = [s.sources[k], s.sources[j]]; }, true);
     return;
   }
+  if (f === 'rmsrc') {                       // пустое место убирает только человек: следующие окна при этом сдвигаются
+    const j = Number(t.dataset.j), x = s.sources[j];
+    if (!x || !x.gone) return;
+    const last = s.sources.length - 1;
+    const reg = (k) => (s.out.kind === 'coil' ? 'coil ' : 'регистр ') + (s.out.address + k);
+    let what = j === last ? 'Это последнее место, остальные не сдвинутся.' : 'Номера окон выше уменьшатся на один — уровень в ПЛК будет считаться по-новому.';
+    if (s.rule === 'each' && s.out) {
+      what = (j === last ? 'Это последнее место, остальные адреса не сдвинутся.'
+        : `СЛЕДУЮЩИЕ ОКНА СДВИНУТСЯ на один адрес вниз (${reg(j + 1)} и дальше): проверьте программу ПЛК.`)
+        + `\nВ ${reg(last)} сценарий писать перестанет — там останется последнее записанное значение.`;
+    } else if (s.rule === 'each') what = j === last ? 'Это последнее место, остальные не сдвинутся.' : 'Следующие окна сдвинутся на одно место вниз.';
+    if (!confirm('Убрать пустое место из сценария «' + s.name + '»?\n' + what)) return;
+    mdEdit(() => { s.sources.splice(j, 1); }, true);
+    return;
+  }
   // уровнемер — число: он в сценарии один (rule value); выбрали обычное окно — уровнемер уходит из источников
-  const srcKey = (x) => (x.group ? 'g:' + x.camera + '/' + x.group : x.camera + '/' + x.zone);
+  const srcKey = (x) => (x.gone ? '' : mdScSrcKey(x));
   const gauges = new Set(mdSourceOptions().filter((o) => o.gauge).map((o) => o.key));
   // у уровнемера сценарий создаётся без регистра — после выбора регистра шапка строки («→ рег. N») должна обновиться сразу
   // (пока выход «не писать», по вводу адреса не перерисовываем — набранный адрес не должен пропасть)
   const kilns = new Set(mdSourceOptions().filter((o) => o.kiln).map((o) => o.key));
-  const redraw = (f === 'src' && (gauges.has(t.value) || kilns.has(t.value) || s.sources.some((x) => kilns.has(srcKey(x))) || s.rule === 'value')) || (s.rule === 'value' && (f === 'okind' || (f === 'oaddr' && !!s.out)));
+  // уход из «Уровня» / «Отдельно» выбрасывает пустые места; уровнемер и этапы печи берутся одни и вытесняют весь список — спрашиваем
+  const keeps = t.value === 'level' || t.value === 'each';
+  if (f === 'rule' && !keeps && mdScGone(s) && !confirm('В этом правиле пустые места не хранятся: они уйдут из «' + s.name + '», и при возврате к «Отдельно» следующие окна окажутся на других адресах. Продолжить?')) {
+    MD.key = ''; renderMotionDock();
+    return;
+  }
+  if (f === 'src' && t.checked && (gauges.has(t.value) || kilns.has(t.value)) && mdScOrdered(s) && s.sources.length
+    && !confirm((gauges.has(t.value) ? 'Уровнемер' : 'Этапы печи') + ' берётся в сценарии один: остальные источники уйдут из «' + s.name + '», правило сменится, их регистры перестанут обновляться. Продолжить?')) {
+    t.checked = false;
+    return;
+  }
+  const redraw = (f === 'src' && (gauges.has(t.value) || kilns.has(t.value) || s.sources.some((x) => kilns.has(srcKey(x))) || s.rule === 'value'))
+    || (f === 'oaddr' && !!s.out && (s.rule === 'value' || s.rule === 'each'));         // адреса видны в шапке строки и в порядке записи
   const typed = f === 'okind' ? parseInt((t.parentElement.querySelector('input[data-f="oaddr"]') || {}).value, 10) || 0 : 0;   // адрес, набранный до выбора выхода
-  // порядок источников и сводка зависят от правила, сигнала и списка источников — перерисовываем; адрес, набранный при выходе
-  // «не писать», переносим в новое поле: он не должен пропасть
-  const reorder = f === 'rule' || f === 'signal' || f === 'src';
+  // порядок источников, сводка и доступные варианты зависят от правила, сигнала, выхода и списка источников — перерисовываем; адрес,
+  // набранный при выходе «не писать», переносим в новое поле: он не должен пропасть
+  const reorder = f === 'rule' || f === 'signal' || f === 'src' || f === 'okind';
   const addrSel = `#mdBody input[data-f="oaddr"][data-i="${t.dataset.i}"]`;
-  const idleAddr = reorder && !s.out ? (document.querySelector(addrSel) || {}).value : undefined;
+  const idleAddr = reorder ? (document.querySelector(addrSel) || {}).value : undefined;
   mdEdit(() => {
     if (f === 'name') s.name = t.value;
-    else if (f === 'rule') s.rule = t.value;
+    else if (f === 'rule') { s.rule = t.value; if (!keeps) s.sources = mdScLive(s); }
     else if (f === 'signal') s.signal = t.value;
     else if (f === 'scale') s.scale = Number(t.value);
     else if (f === 'okind') s.out = t.value ? { kind: t.value, address: (s.out && s.out.address) || typed } : null;
@@ -1380,11 +1455,12 @@ function mdOnScenario(t) {
     else if (f === 'src') {
       const isGrp = t.value.startsWith('g:');
       const [camera, id] = (isGrp ? t.value.slice(2) : t.value).split('/');
-      s.sources = s.sources.filter((x) => !(x.camera === camera && (isGrp ? x.group === id : x.zone === id)));
+      s.sources = s.sources.filter((x) => srcKey(x) !== t.value);       // пустые места галочка не трогает — их убирают крестиком
       if (t.checked) s.sources.push(isGrp ? { camera, group: id } : { camera, zone: id });
       if (t.checked && gauges.has(t.value)) {
         s.sources = [{ camera, zone: id }];
         s.rule = 'value';
+        if (s.signal === 'state') s.signal = 'move';
         if (s.out && s.out.kind !== 'holding') s.out = null;
       } else if (t.checked && kilns.has(t.value)) {          // этапы печи — число: один источник, значение как есть
         s.sources = [{ camera, group: id }];
@@ -1431,12 +1507,12 @@ const mdKilnTime = (s) => (s < 60 ? s + ' с' : Math.floor(s / 60) + ' мин ' 
 function mdGroupRowHtml(cam, g, i) {
   const a = `data-md="g" data-cam="${escapeHtml(cam.id)}" data-i="${i}"`;
   const k = escapeHtml(cam.id + '-' + g.id);
-  const names = g.zones.map((id) => { const z = cam.zones.find((q) => q.id === id); return `<span class="md-sr__tag">${escapeHtml(z ? z.name : id)}</span>`; }).join('');
+  const names = (g.type === 'monotonic' && g.order ? g.order : g.zones).map((id) => { const z = cam.zones.find((q) => q.id === id); return `<span class="md-sr__tag">${escapeHtml(z ? z.name : id)}</span>`; }).join('');
   const legacy = g.out ? ({ holding: 'регистр', bits: 'биты в регистр', coils: 'coil на зону' }[g.out.kind] + ' @' + g.out.address) : '';
   const open = MD.open['gr-' + k];
   const det = [];
   if (g.type === 'worktimer') det.push(`окно ${g.window_s} с · шкала ${g.scale} · мин. зон ${g.min_active}`);
-  if (g.type === 'monotonic') det.push('порядок снизу вверх — как зоны в списке');
+  if (g.type === 'monotonic') det.push('окна перечислены снизу вверх; порядок меняется в «Изменить»');
   if (g.type === 'kiln') {
     det.push(`потемнение при сбросе от ${g.drop_pct} % · засыпка до ${g.load_max_s} с · прокрутку ждём ${g.rot_wait_s} с`);
     det.push(`<span>в ПЛК: ${MD_KILN_STAGES.map(([k, t, d]) => t.toLowerCase() + ' ' + mdKilnCode(g, k, d)).join(' · ')}</span>`);
@@ -1495,17 +1571,37 @@ function mdGeSyncOrder() {
   box.innerHTML = mdGeOrderHtml(cam, e.order);
 }
 
+// редактируемое вычисление ищем по id, а не по номеру в списке: пока форма открыта, соседнее могут удалить
+const mdGeIndex = (cam, e) => (e.gid ? (cam.groups || []).findIndex((q) => q.id === e.gid) : -1);
+
+// набранное в редакторе переживает перерисовку панели (другая вкладка, изменился список камер или сценариев, связь с сервисом мигнула)
+const mdGeField = (n) => n.id || (n.dataset.kiln ? 'kiln:' + n.dataset.kiln : n.dataset.snd ? 'snd:' + n.dataset.snd : n.closest('#geZones') ? 'zone:' + n.value : '');
+function mdGeSave(n) {
+  const e = MD.editGrp, k = mdGeField(n);
+  if (e && k) (e.draft = e.draft || {})[k] = n.type === 'checkbox' ? n.checked : n.value;
+}
+function mdGeRestore() {
+  const d = MD.editGrp && MD.editGrp.draft;
+  if (!d) return;
+  document.querySelectorAll('#mdGe input, #mdGe select').forEach((n) => {
+    const k = mdGeField(n);
+    if (!(k in d)) return;
+    if (n.type === 'checkbox') n.checked = d[k]; else n.value = d[k];
+  });
+}
+
 function mdGroupEditorHtml() {
   const e = MD.editGrp;
   const cam = e && mvCam(e.cam);
   if (!cam) return '';
-  const g = e.i >= 0 ? cam.groups[e.i] : { id: '', name: '', type: 'sum', zones: [], out: { kind: 'holding', address: 0 }, window_s: 60, min_active: 1, agg: 'any', scale: 100 };
-  if (!g) return '';
+  const idx = mdGeIndex(cam, e);
+  if (e.gid && idx < 0) return '';
+  const g = idx >= 0 ? cam.groups[idx] : { id: '', name: '', type: 'sum', zones: [], out: { kind: 'holding', address: 0 }, window_s: 60, min_active: 1, agg: 'any', scale: 100 };
   if (!e.order) e.order = (g.order && g.order.length ? g.order : g.zones).filter((id) => g.zones.includes(id));
   const camOpts = mdCfgCams().map((c) => [c.id, escapeHtml(c.name)]);       // этапам по звуку зоны не нужны — камера годится любая
   // сетка 2–3 колонки: подпись слева, поле справа; зоны, подсказка и кнопки — на всю ширину
   return `<div class="md-card md-ge" id="mdGe">
-    ${mdField('Камера', `<select id="geCam"${e.i >= 0 ? ' disabled' : ''}>${mdSel(camOpts, cam.id)}</select>`)}
+    ${mdField('Камера', `<select id="geCam"${e.gid ? ' disabled' : ''}>${mdSel(camOpts, cam.id)}</select>`)}
     ${mdField('Название', `<input type="text" id="geName" value="${escapeHtml(g.name)}" placeholder="Уровень шахты / Наработка" />`)}
     ${mdField('Тип', `<select id="geType">${mdSel([['sum', 'sum — сколько зон активно'], ['monotonic', 'monotonic — уровень снизу вверх'], ['worktimer', 'worktimer — наработка за окно'], ['kiln', 'этапы печи — сброс, засыпка, прокрутка'], ['kiln_sound', 'этапы по звуку — сброс, засыпка']], g.type)}</select>`)}
     <label class="md-gt" data-for="kiln_sound" title="На сколько звук в полосе камней (2–8 кГц) должен быть громче фона, чтобы это было событием"><span>Порог, дБ</span><input type="number" id="geSndThr" min="10" max="60" value="${g.threshold_db || 30}" /></label>
@@ -1539,12 +1635,19 @@ function mdOnGroup(t) {
     const { cam: focused } = mdCamera();
     const first = focused && focused.zones.length ? focused : mdCfgCams().find((c) => c.zones.length) || focused || mdCfgCams()[0];
     if (!first) { alert('Сначала включите КЗ хотя бы для одной камеры'); return; }
-    MD.editGrp = { cam: first.id, i: -1 };
+    MD.editGrp = { uid: ++MD.geSeq, cam: first.id, gid: '' };
     MD.key = '';
     renderMotionDock();
     return;
   }
-  if (f === 'edit') { MD.editGrp = { cam: t.dataset.cam, i: Number(t.dataset.i) }; MD.key = ''; renderMotionDock(); return; }
+  if (f === 'edit') {
+    const g = ((mvCam(t.dataset.cam) || {}).groups || [])[Number(t.dataset.i)];
+    if (!g) return;
+    MD.editGrp = { uid: ++MD.geSeq, cam: t.dataset.cam, gid: g.id };
+    MD.key = '';
+    renderMotionDock();
+    return;
+  }
   if (f === 'cancel') { MD.editGrp = null; MD.key = ''; renderMotionDock(); return; }
   if (f === 'oup' || f === 'odn') {            // порядок зон в редакторе вычисления
     const e = MD.editGrp, cam0 = e && mvCam(e.cam), j = Number(t.dataset.j), k = f === 'oup' ? j - 1 : j + 1;
@@ -1559,7 +1662,8 @@ function mdOnGroup(t) {
     const i = Number(t.dataset.i);
     if (!confirm('Удалить группу «' + cam.groups[i].name + '»?')) return;
     const gid = cam.groups[i].id;
-    mdEdit(() => { cam.groups.splice(i, 1); (MV.cfg.scenarios || []).forEach((sc) => { sc.sources = sc.sources.filter((x) => !(x.camera === cam.id && x.group === gid)); }); }, true);
+    if (MD.editGrp && MD.editGrp.cam === cam.id && MD.editGrp.gid === gid) MD.editGrp = null;
+    mdEdit(() => { cam.groups.splice(i, 1); mdScDropSources((x) => x.camera === cam.id && x.group === gid); }, true);
     return;
   }
   if (f === 'tosc') {          // старый вывод группы → сценарий с тем же регистром; у группы вывод снимаем
@@ -1581,7 +1685,8 @@ function mdOnGroup(t) {
     const type = mdEl('geType').value;
     const ids = type === 'kiln_sound' ? [] : [...document.querySelectorAll('#mdGe #geZones input[type=checkbox]:checked')].map((x) => x.value);
     if (!ids.length && type !== 'kiln_sound') { alert('Выберите хотя бы одну зону'); return; }
-    const idx = MD.editGrp.i;
+    const idx = mdGeIndex(cam, MD.editGrp);
+    if (MD.editGrp.gid && idx < 0) { alert('Это вычисление уже удалено'); MD.editGrp = null; MD.key = ''; renderMotionDock(); return; }
     const old = idx >= 0 ? cam.groups[idx] : null;
     if (type === 'kiln_sound' && (cam.groups || []).some((q, n) => q.type === 'kiln_sound' && n !== idx)) { alert('У этой камеры вычисление «этапы по звуку» уже есть: звук у камеры один'); return; }
     const ng = { id: old ? old.id : '', name: mdEl('geName').value.trim() || 'Вычисление', type, zones: ids,
@@ -1788,7 +1893,7 @@ function paintMotionDockLive() {
     const bits = s.bits || [];
     const each = !!sc && sc.rule === 'each';
     if (b) {
-      b.textContent = gauge ? (none ? '−1' : s.scale === 1 ? s.value + ' %' : ggFmt(s.value / 10)) : each ? bits.join(' · ') : s.value;
+      b.textContent = gauge ? (none ? '−1' : s.scale === 1 ? s.value + ' %' : ggFmt(s.value / 10)) : each ? bits.join(' · ') || '–' : s.value;
       b.classList.toggle('md-sr__val--list', each);
     }
     const pulp = s.signal === 'pulp';
@@ -1799,7 +1904,10 @@ function paintMotionDockLive() {
     if (un) un.textContent = gauge ? (none ? 'нет данных' : 'пишем ' + s.value) : kiln ? 'этап' : each ? 'по окнам' : sc && (sc.rule === 'sum' || sc.rule === 'level') ? 'из ' + bits.length : s.value > 0 ? 'да' : 'нет';
     const info = mdEl('md-ss-' + s.id);
     if (info) {
-      info.textContent = (gauge || kiln ? '' : (pulp ? 'есть в ' : 'крутится ')+ bits.filter(Boolean).length + ' из ' + bits.length + ' · ') + 'пишем ' + s.value + ' · ' +
+      // «Состояние» — не счёт «крутится N из M»; «Отдельно» пишет не сумму, а значение каждого окна по порядку
+      const count = gauge || kiln || s.signal === 'state' ? '' : (pulp ? 'есть в ' : 'крутится ') + bits.filter(Boolean).length + ' из ' + bits.length + ' · ';
+      const gone = sc ? mdScGone(sc) : 0;
+      info.textContent = count + 'пишем ' + (each ? bits.join(', ') || 'ничего' : s.value) + ' · ' + (gone ? 'нет источника: ' + gone + ' · ' : '') +
         (!s.plc ? 'запись в ПЛК выключена' : s.ok === null ? 'ПЛК: ждёт' : s.ok ? 'ПЛК: записано' : 'ПЛК: ошибка ' + (s.error || ''));
     }
   });
@@ -1960,7 +2068,7 @@ function mdBindPeek(body) {
     } else {
       const s = ((MV.cfg && MV.cfg.scenarios) || [])[Number(t.dataset.peekScn)];
       key = 'scn' + t.dataset.peekScn;
-      items = s ? s.sources.flatMap((x) => {         // источник-группа — показываем её окна
+      items = s ? mdScLive(s).flatMap((x) => {       // источник-группа — показываем её окна
         if (!x.group) return [x];
         const g = ((mvCam(x.camera) || {}).groups || []).find((q) => q.id === x.group);
         return g ? g.zones.map((z) => ({ camera: x.camera, zone: z })) : [];
@@ -2376,6 +2484,9 @@ function initMotionDock() {
   body?.addEventListener('change', (e) => { if (e.target.tagName !== 'BUTTON') dispatch(e); });
   body?.addEventListener('input', (e) => { if (e.target.dataset && (e.target.dataset.f === 'hsv' || e.target.dataset.f === 'hsvx' || e.target.dataset.f === 'hsvn') && typeof shOnSlide === 'function') shOnSlide(e.target); else if (e.target.dataset && e.target.dataset.f === 'ggtol') ggOnSlide(e.target); });
   body?.addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON' && e.target.dataset.md) dispatch(e); });
+  const geDraft = (e) => { if (e.target.closest && e.target.closest('#mdGe')) mdGeSave(e.target); };
+  body?.addEventListener('input', geDraft);
+  body?.addEventListener('change', geDraft);
   body?.addEventListener('change', (e) => {
     if (e.target.id === 'geType') mdSyncGroupEditor();
     if (e.target.closest && e.target.closest('#geZones')) mdGeSyncOrder();
@@ -2383,6 +2494,7 @@ function initMotionDock() {
     if (e.target.id === 'geCam' && MD.editGrp) {
       MD.editGrp.cam = e.target.value;
       MD.editGrp.order = [];
+      Object.keys(MD.editGrp.draft || {}).filter((k) => k.startsWith('zone:')).forEach((k) => delete MD.editGrp.draft[k]);   // отметки зон прежней камеры
       const cam = mvCam(e.target.value);
       if (cam) { mdEl('geZones').innerHTML = mdGeZonesHtml(cam, { zones: [] }); mdGeSyncOrder(); }
     }

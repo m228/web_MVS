@@ -201,7 +201,7 @@ addForm.addEventListener('submit', async (e) => {
   addForm.password.value = '';
   noteEl.textContent = {
     added: `${ip} добавлена в список RTSP`,
-    password_updated: `${ip}: пароль обновлён`,
+    password_updated: `${ip}: пароль обновлён. Если у камеры включено КЗ, откройте «Мульти» — только так анализ получит новый пароль`,
     exists: `${ip} уже в списке («${res.label}») — ничего не менялось`,
   }[res.result] || '';
   log.success('Камера из сканера', { ip, result: res.result });

@@ -1317,7 +1317,7 @@ def test_scenario_runner_writes_each_source_to_its_own_register(tmp_path):
     class Link:
         last_error = ""
 
-        def write(self, w):
+        def write(self, w, multi=False):        # multi — объединённая запись (функция 16)
             sent.append(list(w))
             return True
 

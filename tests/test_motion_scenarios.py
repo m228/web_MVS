@@ -136,7 +136,7 @@ def test_runner_keeps_writing_same_addresses_after_zone_removed():
     class Link:
         last_error = ""
 
-        def write(self, w):
+        def write(self, w, multi=False):        # multi — объединённая запись (функция 16)
             sent.append(list(w))
             return True
 

@@ -473,7 +473,7 @@ function jcOnEvent(t) {
     if (!confirm('Удалить «' + z.name + '»?')) return;
     mdEdit(() => {
       cam.zones.splice(cam.zones.indexOf(z), 1);
-      (MV.cfg.scenarios || []).forEach((s) => { s.sources = s.sources.filter((x) => !(x.camera === cam.id && x.zone === z.id)); });
+      mdScDropSources((x) => x.camera === cam.id && x.zone === z.id);
     }, true);
     return;
   }

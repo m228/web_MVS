@@ -44,6 +44,7 @@ const state = {
   cameras: [],        // источники: { serial, kind:'gige'|'rtsp', label, model, ip, available, settings, connection }
   expandedSerial: null,
   rtspCounter: 0,
+  savedSerials: new Set(),   // ключи из базы камер: чужой камере их выдавать нельзя, даже пока хозяйка ещё не в списке
 };
 
 // Уникальный serial для RTSP-камеры: счётчик не должен пересекаться с серийниками,
@@ -53,7 +54,7 @@ function nextRtspSerial() {
   do {
     state.rtspCounter += 1;
     serial = `rtsp_${state.rtspCounter}`;
-  } while (state.cameras.some((c) => c.serial === serial));
+  } while (state.savedSerials.has(serial) || state.cameras.some((c) => c.serial === serial));
   return serial;
 }
 

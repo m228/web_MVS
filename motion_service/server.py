@@ -110,10 +110,17 @@ def _hot_keys(zone: dict) -> tuple:
     return HOT_CLARITY_KEYS if kind == "clarity" else HOT_GAUGE_KEYS if kind in engine.GAUGE_TYPES else ()
 
 
+def _mb_conn(mb: Optional[dict]) -> Optional[dict]:
+    """Настройки ПЛК без «объединённой записи»: она меняется на ходу, камеры из-за неё не перезапускаются."""
+    return {k: v for k, v in mb.items() if k != "multi_write"} if mb else mb
+
+
 def _strip_hot(cam: dict) -> dict:
     """Камера без «мягких» полей стаканов и уровнемеров и без вычисления по звуку — для сравнения «изменилось только мягкое?»."""
     out = dict(cam)
     out.pop("autocal_watch", None)              # настройка сторожа подгонки читается из конфига сервиса, потоку камеры не нужна
+    if out.get("modbus"):
+        out["modbus"] = _mb_conn(out["modbus"])
     out["zones"] = [{k: v for k, v in z.items() if k not in _hot_keys(z)} for z in cam["zones"]]
     out["groups"] = [g for g in cam["groups"] if g["type"] != "kiln_sound"]   # звук считает свой поток: галочка и порог не рвут видео
     return out
@@ -126,6 +133,8 @@ def _hot_update(worker, new_cam: dict) -> bool:
     if _strip_hot(old) != _strip_hot(new_cam):
         return False
     old["autocal_watch"] = new_cam["autocal_watch"]
+    if "modbus" in new_cam:
+        old["modbus"] = new_cam["modbus"]
     kept = {g["id"]: g for g in old["groups"] if g["type"] != "kiln_sound"}   # объекты остальных групп оставляем те же
     old["groups"] = [g if g["type"] == "kiln_sound" else kept[g["id"]] for g in new_cam["groups"]]
     for oz, nz in zip(old["zones"], new_cam["zones"]):
@@ -297,9 +306,11 @@ class Manager:
     def apply(self, raw: dict, save: bool = True) -> dict:
         """Проверить, сохранить, перезапустить ТОЛЬКО изменившиеся камеры. ValueError — конфиг плохой, ничего не тронуто."""
         new = engine.normalize_config(raw)
+        if save:
+            engine.check_each_outputs(new)
         with self._lock:
             old_cams = {c["id"]: c for c in self.cfg["cameras"]}
-            same_mb = new["modbus"] == self.cfg["modbus"]
+            same_mb = _mb_conn(new["modbus"]) == _mb_conn(self.cfg["modbus"])
             if save:
                 self._save(new)
             self.cfg = new
@@ -308,6 +319,7 @@ class Manager:
                 w = self.workers.get(c["id"])
                 if w and same_mb and w.is_alive() and (old_cams.get(c["id"]) == c or _hot_update(w, c)):
                     keep[c["id"]] = w
+                    w.mb = w.cfg["modbus"] or new["modbus"]     # галочка объединённой записи — со следующей записи
             for cid, w in list(self.workers.items()):
                 if cid not in keep:
                     w.stop()

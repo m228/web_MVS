@@ -4809,7 +4809,7 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .md-cp:has(input:checked) { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .md-sr__g3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
 .md-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.md-seg label { display: block; margin: 0; padding: 4px 12px; font-size: 12px; font-weight: 400; color: var(--muted); cursor: pointer; }
+.md-seg label { white-space: nowrap; display: block; margin: 0; padding: 4px 12px; font-size: 12px; font-weight: 400; color: var(--muted); cursor: pointer; }
 .md-seg input { display: none; }
 .md-seg label:has(input:checked) { background: var(--accent-soft); color: var(--accent); }
 .md-sr__foot { display: flex; align-items: center; gap: 10px; }
@@ -4824,6 +4824,16 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .md-sig { font-size: 12px; color: var(--accent); }
 .md-sr__foot { flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 .md-sr__foot .md-x { flex: none; }
+.md-ord { display: flex; flex-direction: column; gap: 4px; max-width: 460px; }
+.md-ord__row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 64px 28px 28px; gap: 8px; align-items: center; padding: 3px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.md-ord__row b { color: var(--muted); font-weight: 600; text-align: center; }
+.md-ord__row i { font-style: normal; color: var(--muted); font-size: 11px; text-align: right; }
+.md-ord__row .md-x { padding: 1px 0; min-height: 0; width: 28px; }
+.md-ord__row .md-x:disabled { opacity: .35; cursor: default; }
+.md-ord__row.is-gone { grid-template-columns: 22px minmax(0, 1fr) auto 28px 28px 28px; border-color: var(--warning); border-style: dashed; }
+.md-ord__row.is-gone > span, .md-ord__row.is-gone > i, .md-sc-warn, .md-sr__tag--gone { color: var(--warning); }
+.md-seg label.is-off { opacity: .4; cursor: default; }
+.md-sr__val > b.md-sr__val--list { font-size: 15px; letter-spacing: .02em; }
 .md-openall, .md-zr__col label.md-lbl { flex-direction: row; align-items: center; gap: 5px; }
 .md-openall input[type=checkbox], .md-zr__col input[type=checkbox] { width: 15px; height: 15px; margin: 0; flex: none; }
 /* со звуком четыре колонки помещаются только на широком экране: графики уходят под три колонки настроек; без звука — на экране поуже */
@@ -5119,6 +5129,12 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .md-plc__grid .md-plc__ip { width: 140px; }
 .md-plc__grid .md-plc__ping { grid-column: 1 / -1; }
 .md-plc__grid .md-plc__ping > span { width: auto; }
+/* галочка «объединённая запись»: в общих настройках ПЛК, у камеры со своим ПЛК и в карточке уровнемера */
+.motion-dock label.md-multi { grid-column: 1 / -1; display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; margin: 0; font-size: 13px; font-weight: 400; color: var(--text); cursor: pointer; }
+.motion-dock label.md-multi > span { width: auto; color: var(--text); font-weight: 400; }
+.motion-dock label.md-multi input[type=checkbox] { width: 15px; height: 15px; min-width: 0; min-height: 0; margin: 0; padding: 0; flex: none; accent-color: var(--accent); }
+.motion-dock label.md-multi input:disabled ~ span { color: var(--muted); }
+.motion-dock .lv-plc2 label.md-multi { margin-top: 10px; }
 .md-plc.is-off { opacity: .62; filter: saturate(.55); }
 .md-plc.is-on { border-color: var(--accent); background: var(--surface-strong); box-shadow: 0 0 0 1px var(--accent) inset; }
 .md-camgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
@@ -5325,3 +5341,34 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .md-perf b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
 .md-perf .is-warn { outline: 1px solid var(--warning); }
 .md-perf .is-bad { outline: 1px solid var(--danger); }
+
+/* ---------- Scan Camera ---------- */
+.scan-form { display: flex; flex-direction: row; flex-wrap: wrap; gap: 12px; align-items: flex-end; }   /* общее правило form ставит столбик */
+.scan-f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.scan-f .field-input { width: 100%; box-sizing: border-box; }
+.scan-f--net { width: 150px; }
+.scan-f--num { width: 80px; }
+.scan-f--user { width: 140px; }
+.scan-f--pw { flex: 1 1 220px; }
+.scan-hint { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+.scan-status { margin: 14px 0 0; font-size: 13px; color: var(--muted); min-height: 18px; }
+.scan-note { margin: 2px 0 10px; font-size: 13px; min-height: 18px; }
+.scan-album { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 10px; }
+.scan-tile { cursor: pointer; text-align: center; user-select: none; }
+.scan-tile__img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: #8a8f98; display: block; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.scan-tile__img--none { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; opacity: .8; }
+.scan-tile__ip { margin-top: 4px; font-size: 12px; }
+.scan-tile__name { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scan-tile:hover .scan-tile__img { outline: 2px solid var(--accent); }
+.scan-tile--saved { opacity: .55; }
+.scan-tile--pending .scan-tile__img { animation: scan-pulse 1.2s infinite; }
+@keyframes scan-pulse { 50% { opacity: .5; } }
+.scan-dlg { margin: auto; border: 1px solid var(--border-strong); border-radius: 12px; padding: 18px; width: 340px; max-width: calc(100vw - 32px); box-sizing: border-box; background: var(--surface-elevated); color: var(--text); box-shadow: 0 18px 48px rgba(0,0,0,.35); }
+.scan-dlg::backdrop { background: rgba(0,0,0,.5); }
+.scan-dlg form { gap: 0; }
+.scan-dlg h3 { margin: 0 0 12px; }
+.scan-dlg .scan-f { margin-bottom: 10px; }
+.scan-dlg__hint { font-size: 12px; color: var(--muted); margin: 0 0 8px; }
+.scan-dlg__error { font-size: 12px; color: var(--danger); margin: 0 0 10px; }
+.scan-dlg__error:empty { display: none; }
+.scan-dlg__btns { display: flex; gap: 8px; justify-content: flex-end; }

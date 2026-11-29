@@ -257,7 +257,7 @@ def test_scenario_runner_writes_percent_in_chosen_scale(extra, scale):
     class Link:
         last_error = ""
 
-        def write(self, items):
+        def write(self, items, multi=False):
             written.extend(items)
             return True
 

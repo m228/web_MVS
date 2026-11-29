@@ -118,6 +118,10 @@ def run_net_diag():
 
 
 def main():
+    # дочерний процесс сканера камер (scan_service.grab_command): один кадр и выход — до журналов, камер и сервера
+    if "--scan-grab" in sys.argv:
+        import scan_grab
+        sys.exit(scan_grab.main())
     if "--net-diag" in sys.argv:
         run_net_diag()
         return

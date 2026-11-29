@@ -1225,11 +1225,27 @@ function mdPlcWritesHtml(m) {
 // заголовок блока «Подключение»: адрес и порт из полей ниже
 const mdPlcTitle = (m) => 'ПЛК ' + escapeHtml(m.host || '—') + ' : ' + escapeHtml(m.port);
 
+// объединённую запись понимает motion от 3.0.55: старый сервис ключ молча отбрасывает, и галочка «слетала» бы после сохранения.
+// Версия не числом (запуск из исходников — «dev») — не мешаем
+function mdMultiSupported() {
+  const v = /^(\d+)\.(\d+)\.(\d+)$/.exec(MV.version || '');
+  return !v || (Number(v[1]) * 1e6 + Number(v[2]) * 1e3 + Number(v[3])) >= 3000055;
+}
+const MD_MULTI_HINT = 'Регистры с адресами подряд (100, 101, 102…) уходят одним запросом Modbus (функция 16) и ложатся в контроллер разом. Выключено — по одному, как раньше. Контроллер не принял или не ответил — те же значения пишутся по одному';
+// маленькая галочка «объединённая запись»; attrs — data-атрибуты обработчика, field — имя поля для него
+function mdMultiBox(attrs, m, text, field) {
+  const ok = mdMultiSupported();
+  return `<label class="md-multi" title="${ok ? MD_MULTI_HINT : 'Нужен сервис КЗ (motion) 3.0.55 или новее — обновите его'}"><input type="checkbox" ${attrs} data-f="${field || 'multi_write'}"${m.multi_write ? ' checked' : ''}${ok ? '' : ' disabled'} /><span>${text}</span></label>`;
+}
+
 function mdPlcHtml() {
   const m = (MV.cfg && MV.cfg.modbus) || { enable: false, host: '', port: 502, device_id: 1, write_period_s: 1 };
   const a = 'data-md="p"';
   const list = ((MV.cfg && MV.cfg.scenarios) || []).map((s, i) => mdScenarioHtml(s, i)).join('');
   const scens = list ? `<div class="md-sbox">${list}</div>` : '<p class="net-hint">Сценариев нет. Сценарий берёт окна и зоны любых камер или вычисления, считает «хоть одно» / «все» / «сколько» (по наличию или по движению) и пишет ОДНО значение в регистр или coil. Только сценарии пишут в ПЛК значения зон.</p>';
+  // у камеры может быть свой ПЛК (cameras[].modbus в конфиге) — общая галочка на неё не действует, у неё своя
+  const own = mdCfgCams().filter((c) => c.modbus).map((c) => mdMultiBox(`${a} data-cam="${escapeHtml(c.id)}"`, c.modbus,
+    `${escapeHtml(c.name)} (свой ПЛК ${escapeHtml(c.modbus.host || '—')}): подряд идущие регистры одним запросом`)).join('');
   return `<div class="md-h md-h--row md-h--sec">Подключение</div>
     <div class="md-sbox md-plcbox ${m.enable ? 'is-on' : 'is-off'}" id="mdPlcBlock"><div class="md-sr${MD.open['plc'] ? ' is-open' : ''}">
       <div class="md-sr__head md-plcbox__head" data-zt="plc" title="Нажмите, чтобы раскрыть настройки подключения">
@@ -1244,6 +1260,7 @@ function mdPlcHtml() {
           <label><span>Порт</span>${mdNum(a + ' data-f="port"', m.port, 'min="1" max="65535"')}</label>
           <label><span>Unit ID</span>${mdNum(a + ' data-f="device_id"', m.device_id, 'min="0" max="255"')}</label>
           <label title="Значения пишутся сразу при изменении и ещё раз с этим периодом"><span>Обновлять не реже, с</span>${mdNum(a + ' data-f="write_period_s"', m.write_period_s, 'min="0.1" step="0.1"')}</label>
+          ${mdMultiBox(a, m, 'Подряд идущие регистры — одним запросом')}${own}
           <label class="md-plc__ping"><span>Проверка связи, регистр</span>${mdNum('id="mdPingAddr"', 0, 'min="0" max="65535"')}<button type="button" class="btn-secondary md-x" id="mdPing">Прочитать</button></label>
         </div>
         <span class="net-hint" id="mdPingInfo">Проверка только читает один регистр, в ПЛК ничего не пишется.</span>
@@ -1307,6 +1324,11 @@ function mdScenarioHtml(s, i) {
 function mdOnPlc(t) {
   const m = MV.cfg.modbus;
   const f = t.dataset.f;
+  if (f === 'multi_write') {          // общая или своя настройка камеры; заголовок и блок «включено» не меняются
+    const own = t.dataset.cam ? (mvCam(t.dataset.cam) || {}).modbus : m;
+    if (own) mdEdit(() => { own.multi_write = t.checked; });
+    return;
+  }
   mdEdit(() => {
     if (f === 'enable') {
       m.enable = t.checked;

@@ -120,7 +120,7 @@ function mdLevelTabHtml(mode, cam) {
       ${mdField('Порт', num('p_port', m.port, 1, 65535, 1))}
       ${mdField('Unit ID', num('p_dev', m.device_id, 0, 255, 1))}
       ${mdField('Регистр Total ×10', num('p_addr', sc && sc.out ? sc.out.address : 0, 0, 65535, 1), 'Целое 0…1000: 54,3 % → 543 (SCADA делит на 10)')}
-    </div></div>` : '';
+    </div>${mdMultiBox(a, m, 'соседние регистры одним запросом', 'p_multi')}</div>` : '';
   // картинка для SCADA: карточка рядом с записью в ПЛК; квадратик справа в шапке включает отдачу
   // small — узкое поле без стрелочек (обрезка, размер): только цифры, ширина по значению
   const wnum = (k, small) => `<input type="number" ${a} data-f="w_${k}" value="${escapeHtml(wvP(cam, k))}" min="${WV_NUM[k][0]}" max="${WV_NUM[k][1]}" step="${WV_NUM[k][2] ? 1 : 'any'}"${small ? ' class="lv-web__n"' : ''} />`;
@@ -361,6 +361,7 @@ function mdOnLevel(t) {
       else if (f === 'p_port') sc.modbus.port = parseInt(t.value, 10) || 502;
       else if (f === 'p_dev') sc.modbus.device_id = parseInt(t.value, 10) || 0;
       else if (f === 'p_addr') sc.out = { kind: 'holding', address: Math.max(0, parseInt(t.value, 10) || 0) };
+      else if (f === 'p_multi') sc.modbus.multi_write = t.checked;
     });
   }
 }

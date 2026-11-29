@@ -565,7 +565,7 @@ class ShaftRunner(threading.Thread):
             todo.append((key, (kind, addr, val)))
         if todo:
             link = self.mgr.links.get(mb["host"], mb["port"], mb["device_id"])
-            ok = link.write([it for _, it in todo])
+            ok = link.write([it for _, it in todo], multi=bool(mb.get("multi_write")))
             for key, it in todo:
                 if ok:
                     self._sent[key] = (it, now)

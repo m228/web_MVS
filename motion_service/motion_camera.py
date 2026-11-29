@@ -973,7 +973,7 @@ class CameraWorker(threading.Thread):
                 continue
             if link is None:
                 link = self.links.get(self.mb["host"], self.mb["port"], self.mb["device_id"])
-            ok = link.write(writes)
+            ok = link.write(writes, multi=bool(self.mb.get("multi_write")))
             last = now
             if ok:
                 sent = writes

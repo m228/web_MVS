@@ -48,10 +48,18 @@ async function loadCameras() {
   log.info('Список камер загружен', { gige: gige.length, rtsp: rtsp.length });
 }
 
+// запомнить ключи, занятые в базе: камеры могли появиться, пока страница открыта (сканер, другая вкладка)
+function reserveSavedSerials(items) {
+  (items || []).forEach((it) => { if (it.serial) state.savedSerials.add(it.serial); });
+}
+
 // подгрузка сохранённых RTSP-камер из мини-базы (после перезапуска)
 async function loadSavedRtsp() {
   const data = await RtspApi.listSaved();
   const items = (data && data.items) || [];
+  // сначала занимаем все записанные ключи и только потом раздаём новые: иначе запись без serial,
+  // стоящая в списке раньше, забирала ключ действующей камеры, а той записывался чужой
+  reserveSavedSerials(items);
 
   items.forEach((it) => {
     if (!it.url) return;

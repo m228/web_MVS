@@ -39,7 +39,7 @@
             <p class="page-hero__eyebrow">Поиск камер</p>
             <h1 class="page-hero__title">Scan Camera</h1>
             <p class="page-hero__subtitle">
-              Укажите подсеть и пароли — сервер найдёт RTSP-камеры и снимет с каждой кадр.
+              Укажите подсеть, логин и пароль — сервер найдёт RTSP-камеры и снимет с каждой кадр.
               Двойной клик по превью добавляет камеру в список RTSP.
             </p>
           </div>
@@ -61,14 +61,16 @@
               <input name="first" class="field-input" type="number" min="0" max="255" value="1" /></label>
             <label class="scan-f scan-f--num"><span>До</span>
               <input name="last" class="field-input" type="number" min="0" max="255" value="254" /></label>
-            <label class="scan-f"><span>Логин</span>
-              <input name="user" class="field-input" value="admin" autocomplete="off" /></label>
-            <label class="scan-f scan-f--pw"><span>Пароли (через пробел или запятую)</span>
-              <input name="passwords" class="field-input" type="password" autocomplete="new-password" /></label>
+            <label class="scan-f scan-f--user"><span>Логин</span>
+              <input name="user" class="field-input" placeholder="admin" autocomplete="off" /></label>
+            <label class="scan-f scan-f--pw"><span>Пароль</span>
+              <input name="password" class="field-input" type="password" autocomplete="new-password" /></label>
             <button type="submit" id="scanStartBtn" class="btn btn-primary">Сканировать</button>
             <button type="button" id="scanStopBtn" class="btn btn-secondary hidden">Стоп</button>
           </form>
+          <p class="scan-hint">Пробуется только введённая пара, одна попытка входа на камеру. Без логина — только без пароля. Уже добавленные камеры паролем не опрашиваются.</p>
           <div class="scan-status" id="scanStatus"></div>
+          <div class="scan-note" id="scanNote" role="status"></div>
           <div class="scan-album" id="scanAlbum"></div>
         </section>
       </div>
@@ -81,9 +83,10 @@
       <label class="scan-f"><span>Логин</span><input name="user" class="field-input" autocomplete="off" /></label>
       <label class="scan-f"><span>Пароль</span><input name="password" class="field-input" type="password" autocomplete="new-password" /></label>
       <p class="scan-dlg__hint" id="scanAddHint"></p>
+      <p class="scan-dlg__error" id="scanAddError" role="alert"></p>
       <div class="scan-dlg__btns">
         <button type="button" id="scanAddCancel" class="btn btn-secondary">Отмена</button>
-        <button type="submit" class="btn btn-primary">Добавить</button>
+        <button type="submit" id="scanAddSubmit" class="btn btn-primary">Добавить</button>
       </div>
     </form>
   </dialog>

@@ -306,6 +306,8 @@ class Manager:
     def apply(self, raw: dict, save: bool = True) -> dict:
         """Проверить, сохранить, перезапустить ТОЛЬКО изменившиеся камеры. ValueError — конфиг плохой, ничего не тронуто."""
         new = engine.normalize_config(raw)
+        if save:
+            engine.check_each_outputs(new)
         with self._lock:
             old_cams = {c["id"]: c for c in self.cfg["cameras"]}
             same_mb = _mb_conn(new["modbus"]) == _mb_conn(self.cfg["modbus"])

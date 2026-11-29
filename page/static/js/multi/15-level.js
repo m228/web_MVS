@@ -258,7 +258,7 @@ function lvEnsureScenario(cam, g) {
       out: { kind: 'holding', address: 0 }, modbus: { enable: false, host: '', port: 502, device_id: 1, write_period_s: 1 } };
     list.push(sc);
   }
-  if (!sc.sources.some((x) => x.camera === cam.id && x.group === g.id)) sc.sources = [{ camera: cam.id, group: g.id }];   // группу удаляли и разметили заново
+  if (!mdScLive(sc).some((x) => x.camera === cam.id && x.group === g.id)) sc.sources = [{ camera: cam.id, group: g.id }];   // группу удаляли и разметили заново
   return sc;
 }
 
@@ -409,8 +409,7 @@ function lvDelGlass(cam, g, i) {
     g.zones = g.zones.filter((id) => !ids.includes(id));
     if (!g.zones.length) {
       cam.groups = cam.groups.filter((x) => x.id !== g.id);
-      const sc = lvScenario(cam);
-      if (sc) sc.sources = sc.sources.filter((x) => !(x.camera === cam.id && x.group === g.id));
+      mdScDropSources((x) => x.camera === cam.id && x.group === g.id);
     }
   }, true);
   log.success('КЗ: стекло удалено', { serial: cam.id, glass: i ? 'верхнее' : 'нижнее' });

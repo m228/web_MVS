@@ -205,7 +205,7 @@ function ggTipText(z, lz, problem) {
 
 // ---------- карточка на вкладке «Зоны · тренды» ----------
 function ggScenarios(camId, zoneId) {
-  return ((MV.cfg && MV.cfg.scenarios) || []).filter((s) => s.sources.some((x) => x.camera === camId && x.zone === zoneId));
+  return ((MV.cfg && MV.cfg.scenarios) || []).filter((s) => mdScLive(s).some((x) => x.camera === camId && x.zone === zoneId));
 }
 
 function ggPlcHtml(cam, z, a) {

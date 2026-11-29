@@ -12,32 +12,51 @@ from typing import Optional
 
 log = logging.getLogger("motion.scenarios")
 
-RULES = ("or", "and", "sum", "value")
-SIGNALS = ("move", "pulp")      # move — бит «движется» зоны, pulp — «есть» (вид окна; без включённого вида окна — 0).
-#                                 У зоны без движения (motion=False) бит зоны и есть «есть»: оба сигнала дают одно и то же
+RULES = ("or", "and", "sum", "value", "level", "each")
+SIGNALS = ("move", "pulp", "state")      # move — бит «движется» зоны, pulp — «есть» (вид окна; без включённого вида окна — 0),
+#                                 state — состояние окна 0 пусто / 1 стоит / 2 движется.
+#                                 У зоны без движения (motion=False) бит зоны и есть «есть»: move и pulp дают одно и то же
 NO_DATA = -1                    # value (уровнемер): значения нет — не 0, потому что 0 — это настоящие «0 %». В регистре −1 = 65535: в ПЛК читать как INT
+GONE_VALUE = 0                  # level / each: окно или камеру удалили (источник с gone) — место в списке остаётся, значение вот это
 
 
 def evaluate(rule: str, bits: list) -> int:
     """Значения источников → значение сценария: or — хоть одно > 0, and — все > 0, sum — сумма значений (бит зоны 0/1, у группы — её значение),
+    level — уровень снизу вверх: номер самого верхнего активного источника (источники идут снизу вверх; всё ниже него считается заполненным),
+    each — для показа сумма (в ПЛК каждый источник пишется отдельно, см. writes_for),
     value — значение единственного источника как есть (уровнемер: % × 10 или целые %, нет данных — −1)."""
     if rule == "value":
         return int(bits[0]) if bits else NO_DATA
     if rule == "and":
         return 1 if bits and all(bits) else 0
-    if rule == "sum":
+    if rule == "sum" or rule == "each":
         return int(sum(bits))
+    if rule == "level":
+        return max((i for i, b in enumerate(bits, 1) if b), default=0)
     return 1 if any(bits) else 0
+
+
+def writes_for(sc: dict, bits: list, value: int) -> list:
+    """Что писать в ПЛК: [(kind, адрес, значение)]. Обычно одно значение; правило each — по регистру на источник: адрес, адрес+1, …"""
+    out = sc["out"]
+    if sc["rule"] == "each":
+        return [(out["kind"], out["address"] + i, int(b)) for i, b in enumerate(bits) if out["address"] + i <= 65535]
+    return [(out["kind"], out["address"], value)]
 
 
 def source_bits(sources: list, states: dict, signal: str = "move", analog: bool = False, scale: int = 10, now: Optional[float] = None) -> list:
     """[{camera, zone | group}] + {id камеры: state()} → значения; камеры/зоны/группы нет или она не жива → 0. Зона: signal move —
-    бит движения, pulp — «жом есть» (z["fill"] == 1; у зоны без вида окна или без порогов решения нет → 0). Группа: её значение.
+    бит движения, pulp — «жом есть» (z["fill"] == 1; у зоны без вида окна или без порогов решения нет → 0), state — состояние окна
+    0 пусто / 1 жом стоит / 2 движется (без порогов вида окна — бит движения). Группа: её значение.
     analog (правило value, уровнемер): проценты зоны × scale (10 — 54,3 % → 543, 1 — 54), половина округляется вверх. Камера может быть и не
     жива: пока не вышло «держать», уровнемер отдаёт последнее значение (valid). Значения нет, нет камеры или состояние устарело (now позже
-    until: поток камеры завис и состояние не обновляется) → −1 при любом scale."""
+    until: поток камеры завис и состояние не обновляется) → −1 при любом scale.
+    Источник с gone (удалённое окно в level / each) → GONE_VALUE, даже если позже появилась зона с тем же id."""
     out = []
     for s in sources:
+        if s.get("gone"):
+            out.append(GONE_VALUE)
+            continue
         res = (states.get(s["camera"]) or {}).get("result") or {}
         bit = NO_DATA if analog else 0
         if analog:
@@ -52,7 +71,12 @@ def source_bits(sources: list, states: dict, signal: str = "move", analog: bool 
         elif res.get("alive"):
             for z in res.get("zones") or []:
                 if z["id"] == s["zone"]:
-                    bit = int(z.get("fill") == 1) if signal == "pulp" else int(z["bit"])
+                    if signal == "pulp":
+                        bit = int(z.get("fill") == 1)
+                    elif signal == "state" and z.get("state") is not None:
+                        bit = int(z["state"])
+                    else:
+                        bit = int(z["bit"])
         out.append(bit)
     return out
 
@@ -92,16 +116,17 @@ class ScenarioRunner(threading.Thread):
                 st.update(ok=None, error="")
                 continue
             key = (mb["host"], mb["port"], mb["device_id"], bool(mb.get("multi_write")))   # канал + объединять ли запись
+            writes = writes_for(sc, bits, value)
             prev = self._sent.get(sc["id"])
-            if prev and prev[0] == value and now - prev[1] < mb["write_period_s"]:
+            if prev and prev[0] == writes and now - prev[1] < mb["write_period_s"]:
                 continue
-            by_link.setdefault(key, []).append((sc, (sc["out"]["kind"], sc["out"]["address"], value)))
+            by_link.setdefault(key, []).append((sc, writes))
         for key, items in by_link.items():
             link = self.mgr.links.get(*key[:3])
-            ok = link.write([it for _, it in items], multi=key[3])
-            for sc, it in items:
+            ok = link.write([w for _, ws in items for w in ws], multi=key[3])
+            for sc, ws in items:
                 if ok:
-                    self._sent[sc["id"]] = (it[2], now)
+                    self._sent[sc["id"]] = (ws, now)
                 self.status[sc["id"]].update(ok=ok, error="" if ok else link.last_error)
         for sid in list(self.status):
             if sid not in live_ids:

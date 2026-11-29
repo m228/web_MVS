@@ -105,7 +105,10 @@ TIP_END_HW = 6          # видимость отражателя каждого
 TIP_BG_MAX = 0.35       # точка горит дольше этой доли времени — неподвижный блик, из маски отражателей её убираем
 HW_ACCEL_MODES = ("off", "auto", "d3d11")    # аппаратное декодирование видео: выкл / любое доступное / Direct3D 11 (видеоядро Intel, AMD, NVIDIA)
 ZONE_OUT_KINDS = ("holding", "coil")
-SCENARIO_SIGNALS = ("move", "pulp")    # что сценарий берёт у зон: бит «движется» или «жом есть» (вид окна)
+SCENARIO_SIGNALS = ("move", "pulp", "state")    # что сценарий берёт у зон: бит «движется», «жом есть» (вид окна) или состояние окна 0 пусто / 1 жом стоит / 2 движется
+SCENARIO_RULES = ("or", "and", "sum", "value", "level", "each")   # value — уровнемер, level — уровень снизу вверх (порядок источников), each — каждый источник в свой регистр (адрес, адрес+1, …)
+SCENARIO_ORDERED_RULES = ("level", "each")     # место источника в списке — это номер окна или адрес регистра: удалённое окно места не освобождает (gone)
+GROUP_BITS = {"mirror": 1, "level": 2, "kiln": 3}     # сколько битов у группы такого типа (вывод coils); у остальных — по числу зон
 ZONE_OUT_VALUES = ("bit", "state")     # что зона пишет в ПЛК: бит «движется» или состояние окна 0 пусто / 1 жом стоит / 2 движется
 FILL_METRICS = ("off", "tex", "lum", "rel")   # признак «вид окна» (есть ли жом): выкл / зернистость / яркость / яркость относительно металла вокруг окна
 FILL_TEX_BLUR = 5                      # ядро размытия для зернистости: tex = средняя |кадр − размытый кадр| в зоне
@@ -687,39 +690,60 @@ def _norm_scenario(sc: dict, cams: list) -> dict:
         raise ValueError("сценарий %r: id — только латиница, цифры, _ и -" % sid)
     where = "сценарий %s" % sid
     rule = sc.get("rule", "or")
-    if rule not in ("or", "and", "sum", "value"):
-        raise ValueError("%s: правило %r не из or/and/sum/value" % (where, rule))
+    if rule not in SCENARIO_RULES:
+        raise ValueError("%s: правило %r не из %s" % (where, rule, "/".join(SCENARIO_RULES)))
     signal = sc.get("signal", "move")
     if signal not in SCENARIO_SIGNALS:
         raise ValueError("%s: сигнал %r не из %s" % (where, signal, "/".join(SCENARIO_SIGNALS)))
     zones = {c["id"]: {z["id"] for z in c["zones"]} for c in cams}
     groups = {c["id"]: {g["id"] for g in c["groups"] if g["type"] != "mirror"} for c in cams}
+    gauges = {c["id"]: {z["id"] for z in c["zones"] if z["type"] in GAUGE_TYPES} for c in cams}
+    kilns = {c["id"]: {g["id"] for g in c["groups"] if g["type"] in ("kiln", "kiln_sound")} for c in cams}
+    ordered = rule in SCENARIO_ORDERED_RULES
     srcs = []
-    for s in sc.get("sources") or []:     # источники удалённых камер/зон/групп тихо отбрасываем: сценарий не должен ломать весь конфиг
+    # источники удалённых камер/зон/групп не ломают конфиг. В обычных правилах их тихо отбрасываем; в level / each место сохраняем с пометкой
+    # gone: иначе следующие окна сдвинулись бы на чужие регистры и номера. Пометка не снимается, даже если новая зона получила тот же id
+    # (панель раздаёт освободившиеся номера заново), — убрать или заменить источник может только человек
+    for s in sc.get("sources") or []:
         cam = str(s.get("camera", ""))
-        if s.get("group") is not None:    # источник — группа камеры («вычисление»): берётся её значение (сумма, уровень, % наработки)
-            grp = str(s.get("group"))
-            if grp in groups.get(cam, ()) and not any(x["camera"] == cam and x.get("group") == grp for x in srcs):
-                srcs.append({"camera": cam, "group": grp})
+        # источник — зона или группа камеры («вычисление»: берётся её значение — сумма, уровень, % наработки)
+        kind = "group" if s.get("group") is not None else "zone"
+        ref = str(s.get(kind, ""))
+        gone = ref not in (groups if kind == "group" else zones).get(cam, ())
+        if ordered:
+            # уровнемер и этапы печи — числа, в level / each им не место (например, у вычисления сменили тип): тоже «источника нет»
+            gone = gone or bool(s.get("gone")) or ref in (kilns if kind == "group" else gauges).get(cam, ())
+            if gone:
+                srcs.append({"camera": cam, kind: ref, "gone": True})
+                continue
+        elif gone or s.get("gone"):
             continue
-        zone = str(s.get("zone", ""))
-        if zone in zones.get(cam, ()) and not any(x["camera"] == cam and x.get("zone") == zone for x in srcs):
-            srcs.append({"camera": cam, "zone": zone})
+        if not any(not x.get("gone") and x["camera"] == cam and x.get(kind) == ref for x in srcs):
+            srcs.append({"camera": cam, kind: ref})
     mb = sc.get("modbus")
     # уровнемер — число, а не бит: складывать его с окнами нельзя. Сценарий с уровнемером берёт его одного (rule value) и пишет проценты:
     # scale 10 — с десятыми (54,3 % → 543, так и без поля), 1 — целые (54,3 % → 54).
-    gauges = {c["id"]: {z["id"] for z in c["zones"] if z["type"] in GAUGE_TYPES} for c in cams}
-    analog = [s for s in srcs if s.get("zone") in gauges.get(s["camera"], ())]
+    analog = [s for s in srcs if not s.get("gone") and s.get("zone") in gauges.get(s["camera"], ())]
     if analog:
         rule, srcs = "value", analog[:1]
     elif rule == "value" and srcs:
         rule = "or"                 # уровнемер из источников убрали, остались обычные окна
     # этапы печи — тоже число: «или» превратило бы код этапа в 1. Берём такой источник один и пишем его значение как есть
-    kilns = {c["id"]: {g["id"] for g in c["groups"] if g["type"] in ("kiln", "kiln_sound")} for c in cams}
-    stages = [s for s in srcs if s.get("group") in kilns.get(s["camera"], ())]
+    stages = [s for s in srcs if not s.get("gone") and s.get("group") in kilns.get(s["camera"], ())]
     if stages and not analog:
         rule, srcs = "sum", stages[:1]
     out = _out(sc.get("out"), ZONE_OUT_KINDS, where + ".out")
+    # «Состояние» 0 / 1 / 2 читается однозначно только по регистру на окно: «хоть одно», «все» и coil стирают разницу 1 и 2, «сколько» складывает
+    # коды. У уровнемера и этапов печи значение своё, сигнал для них не выбирают
+    if signal == "state":
+        if rule == "value" or stages:
+            signal = "move"
+        elif rule != "each":
+            raise ValueError("%s: сигнал «Состояние» (0 пусто / 1 стоит / 2 движется) — только с правилом «Отдельно», каждое окно в свой регистр" % where)
+        elif out and out["kind"] != "holding":
+            raise ValueError("%s: сигнал «Состояние» пишется только в регистр: в coil не отличить 1 «стоит» от 2 «движется»" % where)
+    if rule == "level" and out and out["kind"] != "holding":
+        raise ValueError("%s: номер уровня пишется только в регистр: в coil любой уровень стал бы единицей" % where)
     if rule == "value" and out and out["kind"] != "holding":
         raise ValueError("%s: значение уровнемера пишется только в регистр" % where)
     if stages and not analog and out and out["kind"] != "holding":
@@ -888,6 +912,64 @@ def normalize_config(cfg: dict) -> dict:
         raise ValueError("id сценариев повторяются")
     return {"version": 1, "modbus": normalize_modbus(cfg.get("modbus")), "cameras": cams, "scenarios": scs,
             "shafts": normalize_shafts(cfg.get("shafts"))}
+
+
+def _plc_writers(cfg: dict) -> list:
+    """Все выходы нормализованного конфига, которые сейчас пишутся в ПЛК (связь включена):
+    [((host, port, device_id), holding | coil, первый адрес, сколько подряд, кто пишет, id сценария или None)]."""
+    res = []
+
+    def add(mb, out, who, kind=None, n=1, sid=None):
+        mb = mb or cfg["modbus"]
+        if mb["enable"] and out and n:
+            res.append(((mb["host"], mb["port"], mb["device_id"]), kind or out["kind"], out["address"], n, who, sid))
+
+    for c in cfg["cameras"]:
+        if not c["enabled"]:
+            continue
+        for z in c["zones"]:
+            if z["enabled"]:
+                add(c["modbus"], z["out"], "окно «%s» камеры «%s»" % (z["name"], c["name"]))
+                if z["type"] == "cycle":
+                    add(c["modbus"], z.get("rpm_out"), "обороты «%s» камеры «%s»" % (z["name"], c["name"]))
+        for g in c["groups"]:
+            o = g["out"]
+            if o:
+                coils = o["kind"] == "coils"
+                add(c["modbus"], o, "вычисление «%s» камеры «%s»" % (g["name"], c["name"]), "coil" if coils else "holding",
+                    GROUP_BITS.get(g["type"], len(g["zones"])) if coils else 1)
+        add(c["modbus"], c["status_out"], "статус камеры «%s»" % c["name"])
+    for sc in cfg["scenarios"]:
+        add(sc["modbus"], sc["out"], "сценарий «%s»" % sc["name"], n=len(sc["sources"]) if sc["rule"] == "each" else 1, sid=sc["id"])
+    for sid, s in cfg["shafts"]["shafts"].items():
+        add(None, s["out_rpm"], "скорость вала %s" % sid)
+    for pid, p in cfg["shafts"]["pairs"].items():
+        add(None, p["out_angle"], "разность углов пары %s" % pid)
+        add(None, p["out_rpm"], "разность скоростей пары %s" % pid)
+    return res
+
+
+def check_each_outputs(cfg: dict):
+    """Правило «Отдельно» занимает регистры подряд (адрес, адрес+1, …): диапазон растёт вместе с числом окон и может наехать на чужой выход —
+    тогда в одном регистре чередовались бы два значения. Проверяется только при СОХРАНЕНИИ (не при чтении файла: из-за этой проверки
+    сервис не должен стартовать пустым) и только для сценариев «Отдельно» — пересечения в прежних настройках не трогаем."""
+    writers = None
+    for sc in cfg["scenarios"]:
+        out, n = sc["out"], len(sc["sources"])
+        if sc["rule"] != "each" or not out or not n:
+            continue
+        first, last = out["address"], out["address"] + n - 1
+        if last > 65535:
+            raise ValueError("сценарий «%s»: окнам нужны адреса %d–%d, а последний возможный — 65535" % (sc["name"], first, last))
+        mb = sc["modbus"] or cfg["modbus"]
+        if not mb["enable"]:
+            continue
+        writers = _plc_writers(cfg) if writers is None else writers
+        for key, kind, addr, cnt, who, sid in writers:
+            if sid != sc["id"] and key == (mb["host"], mb["port"], mb["device_id"]) and kind == out["kind"] \
+                    and addr <= last and addr + cnt - 1 >= first:
+                raise ValueError("сценарий «%s» («Отдельно») занимает %s %d–%d, а в %d уже пишет %s. Задайте свободный адрес"
+                                 % (sc["name"], "coil" if kind == "coil" else "регистры", first, last, max(first, addr), who))
 
 
 # ───────────────────────────── метрики зоны ─────────────────────────────

@@ -1459,6 +1459,16 @@ function mdOnScenario(t) {
     t.checked = false;
     return;
   }
+  // сняли галочку в «Отдельно» / «Уровне»: окна после него переезжают на другое место — один клик не должен молча менять адреса в ПЛК
+  if (f === 'src' && !t.checked && s.out && (s.rule === 'level' || s.rule === 'each')) {
+    const j = s.sources.findIndex((x) => srcKey(x) === t.value), last = s.sources.length - 1;
+    const reg = (k) => (s.out.kind === 'coil' ? 'coil ' : 'регистр ') + (s.out.address + k);
+    const what = s.rule === 'each'
+      ? (j < last ? `СЛЕДУЮЩИЕ ОКНА СДВИНУТСЯ на один адрес вниз (${reg(j + 1)} и дальше): проверьте программу ПЛК.\n` : '')
+        + `В ${reg(last)} сценарий писать перестанет — там останется последнее записанное значение.`
+      : (j < last ? 'Номера окон выше уменьшатся на один — уровень в ПЛК будет считаться по-новому.' : '');
+    if (j >= 0 && what && !confirm('Убрать окно из сценария «' + s.name + '»?\n' + what)) { t.checked = true; return; }
+  }
   const redraw = (f === 'src' && (gauges.has(t.value) || kilns.has(t.value) || s.sources.some((x) => kilns.has(srcKey(x))) || s.rule === 'value'))
     || (f === 'oaddr' && !!s.out && (s.rule === 'value' || s.rule === 'each'));         // адреса видны в шапке строки и в порядке записи
   const typed = f === 'okind' ? parseInt((t.parentElement.querySelector('input[data-f="oaddr"]') || {}).value, 10) || 0 : 0;   // адрес, набранный до выбора выхода

@@ -857,13 +857,18 @@ def normalize_camera(c: dict) -> dict:
 def normalize_modbus(m: Optional[dict], base: Optional[dict] = DEFAULT_MODBUS) -> dict:
     m = m or {}
     b = base or {}
-    return {
+    out = {
         "enable": bool(m.get("enable", b.get("enable", False))),
         "host": str(m.get("host", b.get("host", "192.168.1.20"))).strip(),
         "port": _num(m.get("port", b.get("port", 502)), "modbus.port", 1, 65535, True),
         "device_id": _num(m.get("device_id", b.get("device_id", 1)), "modbus.device_id", 0, 255, True),
         "write_period_s": _num(m.get("write_period_s", b.get("write_period_s", 1.0)), "modbus.write_period_s", 0.1, 3600),
     }
+    # объединённая запись (функция 16, motion_modbus.py): ключ есть, только когда включена, — выключенный конфиг не меняется вовсе.
+    # Только настоящее true: строка или число из правки руками не должны включить запись в другом режиме
+    if m.get("multi_write", b.get("multi_write")) is True:
+        out["multi_write"] = True
+    return out
 
 
 def normalize_config(cfg: dict) -> dict:

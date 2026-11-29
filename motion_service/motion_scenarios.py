@@ -91,14 +91,14 @@ class ScenarioRunner(threading.Thread):
             if not mb.get("enable") or not sc["out"]:
                 st.update(ok=None, error="")
                 continue
-            key = (mb["host"], mb["port"], mb["device_id"])
+            key = (mb["host"], mb["port"], mb["device_id"], bool(mb.get("multi_write")))   # канал + объединять ли запись
             prev = self._sent.get(sc["id"])
             if prev and prev[0] == value and now - prev[1] < mb["write_period_s"]:
                 continue
             by_link.setdefault(key, []).append((sc, (sc["out"]["kind"], sc["out"]["address"], value)))
         for key, items in by_link.items():
-            link = self.mgr.links.get(*key)
-            ok = link.write([it for _, it in items])
+            link = self.mgr.links.get(*key[:3])
+            ok = link.write([it for _, it in items], multi=key[3])
             for sc, it in items:
                 if ok:
                     self._sent[sc["id"]] = (it[2], now)

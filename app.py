@@ -24,6 +24,7 @@ import host_load
 import plate_config
 import camera_params
 import rtsp_store
+import scan_service
 import save_settings
 import net_tools
 import updater
@@ -126,6 +127,7 @@ async def lifespan(app: FastAPI):
     monitor.start()
     day_cap.start()
     yield
+    scan_service.job.stop()                            # идущий скан не должен держать остановку приложения
     auto_update.stop()
     monitor.stop()
     day_cap.stop()
@@ -189,6 +191,11 @@ def multi_page():
 @app.get("/network")
 def network_page():
     return _page("network.html")
+
+
+@app.get("/scan")
+def scan_page():
+    return _page("scan.html")
 
 
 @app.get("/monitor")
@@ -2065,6 +2072,68 @@ async def force_ip(serial_number: str, ip: str, mask: str = "", gateway: str = "
     data = manager.force_ip(serial_number, ip, mask or None, gateway or None)
     api_log("api.force_ip", "Ответ ForceIP", payload={"serial_number": serial_number, "result": data})
     return data
+
+
+# ---------- Scan Camera: поиск RTSP-камер в подсети ----------
+@app.post("/api/scan/start")
+def scan_start(payload: dict = Body(...)):
+    prefix = scan_service.parse_prefix(payload.get("prefix"))
+    try:
+        first, last = int(payload.get("first", 1)), int(payload.get("last", 254))
+    except (TypeError, ValueError):
+        return {"error": "bad_range"}
+    if not prefix or not (0 <= first <= last <= 255):
+        return {"error": "bad_range"}
+    # только то, что ввёл человек: ни логина, ни паролей «по умолчанию»
+    user = str(payload.get("user") or "").strip()
+    password = str(payload.get("password") or "")
+    if scan_service.bad_user(user):
+        return {"error": "bad_login"}
+    if not scan_service.job.start(prefix, first, last, user, password):
+        return {"error": "already_running"}
+    api_log("api.scan.start", "Запущено сканирование подсети", payload={"prefix": prefix, "first": first, "last": last})
+    return {"ok": True}
+
+
+@app.get("/api/scan/state")
+def scan_state():
+    st = scan_service.job.state()
+    saved = {rtsp_store.host_of(e): e.get("label") or "" for e in rtsp_store.load()}
+    for it in st["items"]:
+        it["saved"] = it["ip"] in saved
+        it["label"] = saved.get(it["ip"], "")
+    return st
+
+
+@app.post("/api/scan/stop")
+def scan_stop():
+    scan_service.job.stop()
+    return {"ok": True}
+
+
+@app.get("/api/scan/frame")
+def scan_frame(ip: str):
+    jpeg = scan_service.job.frame(ip)
+    if not jpeg:
+        return Response(status_code=404)
+    return Response(jpeg, media_type="image/jpeg", headers=_NOCACHE)
+
+
+@app.post("/api/scan/add")
+def scan_add(payload: dict = Body(...)):
+    """Добавить найденную камеру в сохранённые RTSP. Пароль не указан — берём тот, с которым снят кадр.
+    Уже добавленной камере меняется только пароль (см. scan_service). Адреса с паролями на страницу не отдаются."""
+    ip = str(payload.get("ip") or "")
+    workers = _rtsp_workers_snapshot()
+    res = scan_service.job.add(ip, str(payload.get("user") or "").strip(), str(payload.get("password") or ""),
+                               busy_serials=list(workers))
+    # идущий захват берёт новый пароль со следующего переподключения
+    for serial, url in res.pop("changed", []):
+        if serial in workers:
+            workers[serial].rtsp_url = url
+    api_log("api.scan.add", "Добавление камеры из сканера", "info" if res.get("ok") else "warn",
+            payload={"ip": ip, **res})
+    return res
 
 
 # ---------- мини-база сохранённых RTSP-камер ----------

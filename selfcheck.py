@@ -36,6 +36,11 @@ from pathlib import Path
 # --- песочница: подменяем DATA_DIR ДО импорта любого модуля проекта (они берут его при импорте) ---
 import paths
 
+# дочерний процесс сканера камер: из SelfCheck.exe он запускается тем же exe (см. проверку «кадр отдельным процессом»)
+if __name__ == "__main__" and "--scan-grab" in sys.argv:
+    import scan_grab
+    sys.exit(scan_grab.main())
+
 REAL_DATA_DIR = paths.DATA_DIR
 BUNDLE_DIR = paths.BUNDLE_DIR
 SANDBOX = Path(tempfile.mkdtemp(prefix="web_mvs_selfcheck_"))
@@ -364,6 +369,7 @@ MODULES = [
     "save_settings", "plate_config", "sv_source", "opcua_client", "plc_source", "stage_map", "microscope_plc", "m1_blackbox", "microscope_fsm",
     "microscope_service", "cv_analyzer", "cv_volume", "substages", "db", "report", "boil_compare", "cv_fracture", "cv_client", "video_client", "motion_client", "level_client", "services", "delta_update", "cv_store", "boil_archive", "fracture_lab", "approach_advice", "cv_pipeline", "model_check", "boil_anomaly", "other_plants", "cam_events", "cam_monitor", "cam_report", "sysmon", "motion_sync", "camera_core.mjpeg", "host_load", "perf_stats", "day_capture", "enroll_client",
     "updater", "update_health", "auto_update", "autostart", "diag", "net_diag", "console_guard", "app", "mvsdk",
+    "scan_service", "scan_grab",
 ]
 THIRD_PARTY = ["cv2", "numpy", "fastapi", "starlette", "uvicorn", "pymodbus", "harvesters", "genicam",
                "pydantic", "multipart", "asyncua", "asyncua.sync", "cryptography"]
@@ -390,7 +396,8 @@ API = {
     "cv_client": ["health", "infer", "model_info", "model_upload", "model_load"],
     "fracture_lab": ["save_frame", "list_frames", "set_label", "delete", "zones", "all_zones", "jpeg"],
     "approach_advice": ["compute"],
-    "rtsp_store": ["load", "save", "set_autostart", "remove"],
+    "rtsp_store": ["load", "save", "set_autostart", "remove", "add_found", "change_urls", "host_of"],
+    "scan_service": ["job", "run_grab", "parse_prefix"],
     "save_settings": ["load", "get", "update"],
     "updater": ["check_latest", "download_latest", "apply_update", "_version_tuple"],
     "auto_update": ["start", "stop", "agent", "AutoUpdater", "load_config"],
@@ -460,7 +467,7 @@ def _manager_singleton():
 # 3. Веб-слой (ASGI напрямую, без сети и без lifespan)
 # =====================================================================================
 
-PAGES = ["/", "/camera", "/rtsp", "/multi", "/network", "/microscope"]
+PAGES = ["/", "/camera", "/rtsp", "/multi", "/network", "/microscope", "/scan"]
 
 # Безопасные read-only эндпоинты: не трогают камеру/плату/сеть/файлы вне песочницы.
 # Всё остальное (сеттеры, стримы, update/*, cams, cv/analyze, cv/model …) сознательно НЕ вызывается.
@@ -471,7 +478,7 @@ SAFE_API = [
     "/api/cv/settings", "/api/cv/fracture/settings", "/api/cv/approach/settings", "/api/cv/approach/advice",
     "/api/cv/last", "/api/cv/prev", "/api/cv/samples", "/api/cv/trend", "/api/cv/trend/days",
     "/api/cv/fracture/lab/list",
-    "/api/rtsp/saved", "/api/autostart/status", "/api/net/status",
+    "/api/rtsp/saved", "/api/autostart/status", "/api/net/status", "/api/scan/state",
 ]
 
 
@@ -3920,6 +3927,16 @@ def _rtsp_store():
     rtsp_store.remove(url)
     assert not any(i.get("url") == url for i in rtsp_store.load())
     return "ok"
+
+
+@check("Служебные", "сканер камер: кадр отдельным процессом (в сборке — тот же exe с --scan-grab)")
+def _scan_grab():
+    import scan_service
+    res = scan_service.run_grab({"selftest": True, "width": 320}, timeout=60)
+    assert res, "дочерний процесс не вернул кадр: %s" % scan_service.grab_command()
+    jpeg, size = res
+    assert jpeg[:2] == b"\xff\xd8" and size == (640, 360), size
+    return "%d байт" % len(jpeg)
 
 
 @check("Служебные", "updater: сравнение версий (1.10.0 > 1.9.9, 1.8.0 > 1.7.28)")

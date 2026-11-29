@@ -251,6 +251,8 @@ function openRtspModal(editSerial) {
   const cam = editSerial ? getSource(editSerial) : null;
   rtspEditSerial = cam && cam.kind === 'rtsp' ? cam.serial : null;
   rtspEditOrig = null;
+  // новой камере нельзя выдать ключ, занятый в базе уже после открытия страницы
+  if (!rtspEditSerial) RtspApi.listSaved().then((d) => reserveSavedSerials(d && d.items));
 
   const title = document.getElementById('multiRtspTitle');
   const submit = document.getElementById('multiRtspAdd');

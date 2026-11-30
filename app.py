@@ -9,6 +9,7 @@ import re
 import os
 import threading
 import time
+import uuid
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
@@ -20,6 +21,8 @@ from logger import get_events, log_event
 
 from camera_core import manager, build_rtsp_url, replace_host_in_url
 from camera_core.mjpeg import MjpegResponse
+import crash_guard
+import crash_report
 import host_load
 import plate_config
 import camera_params
@@ -90,6 +93,14 @@ day_cap = day_capture.DayCapture(_day_capture_cams, lambda c: manager.grab_rtsp_
                                  DATA_DIR / "day_capture.json", DATA_DIR / "day_shots")
 
 
+def _reopen_page_after_crash() -> None:
+    """Поднялись после вылета: открытая вкладка перезагрузится сама; если её нет, а автостарт включён — откроем."""
+    cfg = plate_config.load()
+    page = "microscope" if cfg.get("cycle_autostart") else "multi" if cfg.get("multi_autostart") else ""
+    if page:
+        crash_guard.reopen_page_if_missing("http://localhost:%d/%s" % (crash_guard.APP_PORT, page))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     api_log("app", "Запуск приложения")
@@ -123,8 +134,15 @@ async def lifespan(app: FastAPI):
     # поэтому съёмка/автосохранение идут без открытого браузера (см. camera_core)
     manager.resume_rtsp_autostart()
     # журнал событий камер (связь, серые кадры, КЗ, зоны) пишется в фоне — без открытой страницы
-    monitor.start()
+    try:
+        monitor.start()
+    except Exception as e:                          # журнал камер не должен мешать запуску всего приложения
+        api_log("app", "Журнал событий камер не запустился: %s" % e, "error")
     day_cap.start()
+    # задачу автозапуска, созданную прежними версиями, Windows завершала бы через 3 дня — поправляем фоном
+    threading.Thread(target=autostart.ensure_settings, name="autostart-settings", daemon=True).start()
+    if crash_guard.restarted():
+        _reopen_page_after_crash()
     yield
     auto_update.stop()
     monitor.stop()
@@ -163,6 +181,8 @@ def _page(name: str) -> HTMLResponse:
     физически не может взять старый файл из кэша (смесь нового HTML и старого JS ломала кнопки)."""
     html = (PAGE_DIR / name).read_text(encoding="utf-8")
     ver = read_version()
+    # на каждой странице: перезагрузиться после вылета и показать плашку с отчётом
+    html = html.replace("</body>", '<script src="/static/js/crash-watch.js"></script>\n</body>')
     return HTMLResponse(_STATIC_REF.sub(lambda m: m.group(1) + "?v=" + ver + '"', html), headers=_NOCACHE)
 
 
@@ -336,6 +356,34 @@ def api_update_download(extract: int = 1, delta_only: int = 0):
     """Скачать обновление в фоне (работа не прерывается). extract=0 — без распаковки (для «перезапустить» на странице микроскопа)."""
     api_log("api.update", "Скачивание обновления")
     return updater.download_latest(extract=bool(extract), delta_only=bool(delta_only))
+
+
+# ---------- вылеты: «жив ли» для сторожа и страниц, отчёты (crash_guard.py, crash_report.py) ----------
+BOOT_ID = uuid.uuid4().hex                          # меняется с каждым запуском: по нему страница узнаёт о перезапуске
+
+
+@app.get("/api/alive")
+async def api_alive(page: int = 0):
+    # async и без обращения к диску камер: отвечает, пока жив сам сервер, даже если все рабочие потоки заняты видео
+    if page:
+        crash_guard.page_seen()
+    crash = crash_report.latest_unseen(DATA_DIR)
+    return {"boot": BOOT_ID, "after_crash": crash_guard.restarted(),
+            "crash": {k: crash[k] for k in ("id", "t", "text", "count")} if crash else None}
+
+
+@app.get("/api/crash/seen")
+def api_crash_seen():
+    crash_report.mark_seen(DATA_DIR)
+    return {"status": "ok"}
+
+
+@app.get("/api/crash/download")
+def api_crash_download(id: str):
+    path = crash_report.report_path(DATA_DIR, id)
+    if path is None:
+        return Response(status_code=404, content="отчёт не найден", media_type="text/plain; charset=utf-8")
+    return FileResponse(path, media_type="application/zip", filename=path.name)
 
 
 @app.get("/api/update/components")
@@ -1156,7 +1204,7 @@ async def cv_model_upload(request: Request, name: str = "best.pt"):
     cv = micro.cv_config()
     url = cv.get("service_url", "http://127.0.0.1:8765")
     raw = await request.body()
-    res = cv_client.model_upload(url, raw, name=name)
+    res = await asyncio.to_thread(cv_client.model_upload, url, raw, name=name)
     api_log("api.cv.model.upload", "Загрузка модели в сайдкар",
             payload={"name": name, "size": len(raw) if raw else 0, "ok": bool(res)})
     return res or {"error": "upload_failed"}
@@ -1694,7 +1742,7 @@ def level_models():
 async def level_model_upload(request: Request, name: str = "model.pt"):
     """Залить .pt/.onnx из браузера → сервис сохранит и горячо загрузит."""
     raw = await request.body()
-    res = level_client.model_upload(_level_url(), raw, name=name)
+    res = await asyncio.to_thread(level_client.model_upload, _level_url(), raw, name=name)
     log_event("level", "Загрузка модели в сервис уровня: %s (%d байт) — %s" % (name, len(raw or b""), "ошибка: %s" % res["error"] if "error" in res else "ок"),
               "warn" if "error" in res else "info")
     return res

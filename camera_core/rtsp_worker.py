@@ -53,6 +53,9 @@ class RtspCameraWorker(BaseCameraWorker):
         self._loop_stop = threading.Event()
         # сериализует запуск/остановку фонового потока
         self._loop_lock = threading.Lock()
+        # растёт при каждой принудительной остановке: открытое до неё подключение поток захвата обязан закрыть и открыть заново
+        # (даже если «Подключить» нажали раньше, чем поток успел выйти, — например после смены адреса камеры)
+        self._epoch = 0
         # последний готовый JPEG + счётчик кадров: зрители ждут смены seq
         self._frame_cond = threading.Condition()
         self._latest_jpeg = None
@@ -253,14 +256,30 @@ class RtspCameraWorker(BaseCameraWorker):
         source_fps = DEFAULT_VIDEO_FPS
         got_frame = False          # с текущим открытием пришёл хотя бы один кадр
         failed = False             # цикл вышел по ошибке — тогда сами себя не перезапускаем
+        epoch = self._epoch        # для какой «эпохи» открыто подключение, см. force_close
         self._last_frame_at = time.time()
         self._start_watchdog()
 
         try:
             while self._should_capture():
+                # была принудительная остановка, а следом снова «Подключить»: старое подключение закрываем здесь, в своём потоке
+                if capture is not None and epoch != self._epoch:
+                    try:
+                        capture.release()
+                    except Exception:
+                        pass
+                    if self.capture is capture:
+                        self.capture = None
+                    capture = None
+                    self.running = False
+                    attempt = 0
+                    self._reset_frames_in()
+                    self._start_watchdog()      # прежний мог выйти по остановке
+
                 # --- (пере)подключение ---
                 if capture is None:
                     self.reconnecting = attempt > 0
+                    epoch = self._epoch
                     capture = self._open_capture()
                     if not capture.isOpened():
                         try:
@@ -324,6 +343,10 @@ class RtspCameraWorker(BaseCameraWorker):
                         ok, raw = False, None
                     else:
                         ok, raw = capture.read()
+
+                # пока ждали кадр, камеру остановили: кадр не публикуем и не пишем, закрытие — на следующем витке или в finally
+                if epoch != self._epoch or self._loop_stop.is_set():
+                    continue
 
                 if not ok or raw is None:
                     self.metrics["errors"] += 1
@@ -694,17 +717,14 @@ class RtspCameraWorker(BaseCameraWorker):
     def force_close(self):
         # _loop_stop сильнее всех признаков в _should_capture (включая autostart);
         # сам флаг autostart не трогаем — он живёт в базе сохранённых камер
-        self._loop_stop.set()
+        # ВАЖНО: capture здесь НЕ закрываем. cv2.VideoCapture нельзя делить между потоками: release() из потока запроса,
+        # пока поток захвата сидит в grab()/read(), ронял всё приложение (access violation / порча кучи 0xc0000374).
+        # Закрывает только сам поток захвата; read() мёртвой камеры может держать его до ~30 с — это не мешает.
+        with self._loop_lock:
+            self._epoch += 1
+            self._loop_stop.set()
         self._stop_requested = True
         self.running = False
-
-        if self.capture is not None:
-            try:
-                self.capture.release()
-            except Exception as e:
-                log_event("camera_core.rtsp_force", "Ошибка release RTSP", "warn", {"error": str(e)})
-
-            self.capture = None
 
         # будим зрителей: их генераторы должны выйти, а не висеть на ожидании кадра
         self._publish(None)

@@ -36,7 +36,9 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
+import crash_report
 import enroll_client
+import sqlite_guard
 import substages
 from logger import log_event, mask_secrets
 from paths import DATA_DIR, read_version
@@ -346,21 +348,20 @@ def _db() -> sqlite3.Connection:
     global _conn, _conn_path
     if _conn is None or _conn_path != DB_PATH:
         close()
-        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        c = sqlite3.connect(str(DB_PATH), timeout=30, check_same_thread=False)
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("PRAGMA synchronous=NORMAL")
-        c.execute("CREATE TABLE IF NOT EXISTS starts (id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL NOT NULL, boot REAL, "
-                  "version TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL, clean INTEGER, gap_s REAL, text TEXT NOT NULL DEFAULT '')")
-        c.execute("CREATE TABLE IF NOT EXISTS outbox (eid TEXT PRIMARY KEY, t REAL NOT NULL, kind TEXT NOT NULL, level TEXT NOT NULL, "
-                  "text TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}')")
-        c.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-        # что из эпизодов движения уже положено в очередь (sig — «чем кончился»), ok=1 — сервер подтвердил; не подтверждённое и пропавшее из очереди уйдёт заново
-        c.execute("CREATE TABLE IF NOT EXISTS motion_sent (eid TEXT PRIMARY KEY, sig TEXT NOT NULL, t REAL NOT NULL, ok INTEGER NOT NULL DEFAULT 0)")
-        c.commit()
-        _conn, _conn_path = c, DB_PATH
+        _conn, _conn_path = sqlite_guard.connect(DB_PATH, _setup), DB_PATH
     return _conn
+
+
+def _setup(c: sqlite3.Connection) -> None:
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA synchronous=NORMAL")
+    c.execute("CREATE TABLE IF NOT EXISTS starts (id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL NOT NULL, boot REAL, "
+              "version TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL, clean INTEGER, gap_s REAL, text TEXT NOT NULL DEFAULT '')")
+    c.execute("CREATE TABLE IF NOT EXISTS outbox (eid TEXT PRIMARY KEY, t REAL NOT NULL, kind TEXT NOT NULL, level TEXT NOT NULL, "
+              "text TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}')")
+    c.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    # что из эпизодов движения уже положено в очередь (sig — «чем кончился»), ok=1 — сервер подтвердил; не подтверждённое и пропавшее из очереди уйдёт заново
+    c.execute("CREATE TABLE IF NOT EXISTS motion_sent (eid TEXT PRIMARY KEY, sig TEXT NOT NULL, t REAL NOT NULL, ok INTEGER NOT NULL DEFAULT 0)")
 
 
 def close() -> None:
@@ -392,6 +393,13 @@ def start_text(reason: str, gap_s: Optional[float], clean: Optional[bool], versi
     if reason == "app_update":
         return "Приложение обновлено до v%s%s" % (version, gap)
     return "Мониторинг запущен впервые"
+
+
+def crash_text(crashes: list) -> str:
+    last = crashes[-1]
+    many = " (вылетов с прошлого сообщения: %d)" % len(crashes) if len(crashes) > 1 else ""
+    return "Был вылет в %s: %s. Приложение поднято автоматически%s" % (
+        time.strftime("%H:%M", time.localtime(last["t"])), last.get("text", "причина неизвестна"), many)
 
 
 def register_start(now: float, boot: Optional[float], version: str) -> dict:
@@ -597,10 +605,25 @@ class Agent:
             self.src = default_sources()
         self.start_info = register_start(self.started_at, self.boot, read_version())
         si = self.start_info
-        self._emit("start", si["level"], si["text"], {"reason": si["reason"], "gap_s": si["gap_s"], "clean": si["clean"]}, t=self.started_at)
+        crashes = self._pending_crashes()
+        if crashes:                         # сторож поднял приложение после вылета — это тревога, а не рядовой перезапуск
+            si.update(level="high", text=crash_text(crashes))
+        self._emit("start", si["level"], si["text"], {"reason": si["reason"], "gap_s": si["gap_s"], "clean": si["clean"],
+                                                      "crashes": len(crashes)}, t=self.started_at)
+        if crashes and configured(self._cfg):            # без настроенного мониторинга не отмечаем: настроят — узнают
+            try:
+                crash_report.mark_reported(DATA_DIR, [c["id"] for c in crashes])
+            except OSError:
+                pass
         log_event("sysmon", "Старт: " + si["text"], "warn" if si["level"] in URGENT else "info", {"reason": si["reason"]})
         self._thread = threading.Thread(target=self._loop, name="sysmon", daemon=True)
         self._thread.start()
+
+    def _pending_crashes(self) -> list:
+        try:
+            return crash_report.unreported(DATA_DIR)
+        except Exception:
+            return []
 
     def stop(self) -> None:
         self._stop.set()

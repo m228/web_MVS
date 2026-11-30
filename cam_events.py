@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
+import sqlite_guard
 from logger import log_event
 from paths import DATA_DIR
 
@@ -51,22 +52,22 @@ def _db() -> sqlite3.Connection:
                 _conn.close()
             except Exception:
                 pass
-        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        c = sqlite3.connect(str(DB_PATH), timeout=30, check_same_thread=False)
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("PRAGMA synchronous=NORMAL")
-        c.execute("CREATE TABLE IF NOT EXISTS episodes (id INTEGER PRIMARY KEY AUTOINCREMENT, cam TEXT NOT NULL, "
-                  "kind TEXT NOT NULL, zone TEXT NOT NULL DEFAULT '', info TEXT NOT NULL DEFAULT '', t0 REAL NOT NULL, t1 REAL)")
-        if "shot" not in {r["name"] for r in c.execute("PRAGMA table_info(episodes)")}:     # кадр события (путь внутри event_shots)
-            c.execute("ALTER TABLE episodes ADD COLUMN shot TEXT NOT NULL DEFAULT ''")
-        c.execute("CREATE INDEX IF NOT EXISTS ix_ep_cam ON episodes (cam, t0)")
-        c.execute("CREATE INDEX IF NOT EXISTS ix_ep_t1 ON episodes (t1)")
-        c.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-        c.commit()
-        _conn, _conn_path = c, DB_PATH
+        _conn = None
+        _conn, _conn_path = sqlite_guard.connect(DB_PATH, _setup), DB_PATH
         _open.clear()
     return _conn
+
+
+def _setup(c: sqlite3.Connection) -> None:
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA synchronous=NORMAL")
+    c.execute("CREATE TABLE IF NOT EXISTS episodes (id INTEGER PRIMARY KEY AUTOINCREMENT, cam TEXT NOT NULL, "
+              "kind TEXT NOT NULL, zone TEXT NOT NULL DEFAULT '', info TEXT NOT NULL DEFAULT '', t0 REAL NOT NULL, t1 REAL)")
+    if "shot" not in {r["name"] for r in c.execute("PRAGMA table_info(episodes)")}:     # кадр события (путь внутри event_shots)
+        c.execute("ALTER TABLE episodes ADD COLUMN shot TEXT NOT NULL DEFAULT ''")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_ep_cam ON episodes (cam, t0)")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_ep_t1 ON episodes (t1)")
+    c.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
 
 
 def recover() -> int:

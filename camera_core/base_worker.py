@@ -6,6 +6,7 @@ from datetime import datetime
 import os
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 import cv2
@@ -80,6 +81,8 @@ class BaseCameraWorker:
         self.video_project = None
         self.video_start = None
         self.video_writer = None
+        # запись и закрытие видеофайла — только по очереди: cv2.VideoWriter нельзя закрывать из другого потока во время write()
+        self._writer_lock = threading.RLock()
 
         self.metrics = {
             "fps": 0.0,
@@ -446,17 +449,18 @@ class BaseCameraWorker:
         if self.save_photo and self._should_save_photo(self.photo_interval):
             self.write_photo(img)              # потоковый датасет: без лога имени (анти-спам)
 
-        self._check_video_finished()
-        if self.save_video == 1:
-            self._write_video(img, fps)
+        with self._writer_lock:
+            self._check_video_finished()
+            if self.save_video == 1:
+                self._write_video(img, fps)
 
-        if self.save_video == 2 and self.video_writer is not None:
-            self.video_writer.release()
-            self.video_writer = None
-            self.save_video = 0
-            self.video_duration = None
-            self.video_start = None
-            self.video_project = None
+            if self.save_video == 2 and self.video_writer is not None:
+                self.video_writer.release()
+                self.video_writer = None
+                self.save_video = 0
+                self.video_duration = None
+                self.video_start = None
+                self.video_project = None
 
     # метрика резкости последнего кадра (дисперсия лапласиана) — для автофокуса.
     # Чем выше — тем резче. None, если кадра ещё нет (камера не стримит).
@@ -477,7 +481,8 @@ class BaseCameraWorker:
         self.last_photo = None
         self.photo_project = None
 
-        if self.video_writer is not None:
-            self.video_writer.release()
-            self.video_writer = None
-        self._clear_video_state()
+        with self._writer_lock:
+            if self.video_writer is not None:
+                self.video_writer.release()
+                self.video_writer = None
+            self._clear_video_state()

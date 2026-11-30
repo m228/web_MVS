@@ -158,6 +158,22 @@ class Tee:
         return getattr(self._console, name)
 
 
+def log_thread_errors() -> None:
+    """Необработанная ошибка фонового потока не роняет приложение, но поток умирает молча — пишем её и в журнал событий."""
+    previous = threading.excepthook
+
+    def hook(args):
+        try:
+            from logger import log_event
+            log_event("thread", "Фоновый поток остановился из-за ошибки", "error",
+                      {"thread": getattr(args.thread, "name", "?"), "error": "%s: %s" % (args.exc_type.__name__, args.exc_value)})
+        except Exception:
+            pass
+        previous(args)                      # трассировка, как раньше, в консоль и app.log
+
+    threading.excepthook = hook
+
+
 def install(data_dir, version: str = "", crash_dump: bool = True, register_exit: bool = True):
     """Включить защиту консоли и файловый журнал. Возвращает путь к app.log или None, если папку журнала создать не удалось
     (тогда приложение просто работает как раньше). Вызывать один раз, в самом начале main() — до прогрева драйвера камер."""
@@ -179,6 +195,7 @@ def install(data_dir, version: str = "", crash_dump: bool = True, register_exit:
             faulthandler.enable(file=fh, all_threads=True)
         except Exception:
             pass
+    log_thread_errors()
     print("=== web_MVS %s: запуск, pid %d, аргументы %s ===" % (version or "?", os.getpid(), sys.argv[1:]))
     if register_exit:
         atexit.register(lambda: print("=== выход (штатный) ==="))

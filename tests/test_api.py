@@ -122,3 +122,29 @@ def test_multi_layout_roundtrip_and_validation(data_dir):
     assert saved["autostart"] is False
     assert "error" in json.loads(get("/api/multi/layout", "layout=2&tiles=oops")[1])
     assert "error" in json.loads(get("/api/multi/layout", "layout=0&tiles=[]")[1])
+
+
+def test_alive_and_crash_report_endpoints(data_dir, monkeypatch):
+    # /api/alive опрашивают сторож и каждая страница; отчёт отдаётся только по id из списка вылетов
+    import io
+    import json
+    import zipfile
+
+    import app as web
+    import crash_report
+    monkeypatch.setattr(web, "DATA_DIR", data_dir)
+    status, body = get("/api/alive")
+    first = json.loads(body)
+    assert status == 200 and first["boot"] == web.BOOT_ID and first["crash"] is None
+    item = crash_report.record(data_dir, "exit", 0xC0000005, 5, events_fn=lambda: "")
+    assert json.loads(get("/api/alive", "page=1")[1])["crash"]["id"] == item["id"]
+    status, body = get("/api/crash/download", "id=" + item["id"])
+    assert status == 200 and "info.txt" in zipfile.ZipFile(io.BytesIO(body)).namelist()
+    assert get("/api/crash/download", "id=../state")[0] == 404
+    get("/api/crash/seen")
+    assert json.loads(get("/api/alive")[1])["crash"] is None
+
+
+def test_every_page_gets_crash_watch(data_dir):
+    for p in ("/", "/camera", "/rtsp", "/multi", "/network", "/monitor"):
+        assert b"/static/js/crash-watch.js?v=" in get(p)[1], p

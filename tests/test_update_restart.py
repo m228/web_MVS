@@ -57,6 +57,7 @@ class Stub {
                     Environment.Exit(unchecked((int)0xC0000005));
                 }
                 if (mode.StartsWith("hang")) { Thread.Sleep(Timeout.Infinite); }
+                if (mode.StartsWith("marker")) { Directory.CreateDirectory(Path.Combine(dir, "logs", "crashes")); File.WriteAllText(Path.Combine(dir, "logs", "crashes", "last_crash.txt"), run.ToString()); }
             }
             if (!l2.Pending()) { Thread.Sleep(50); continue; }
             using (var c = l2.AcceptTcpClient()) {
@@ -187,3 +188,12 @@ def test_stable_sec_zero_skips_watch(tmp_path, stub_exe):
     code, out = _run_update(root, zp, port, 0)
     assert code == 0, out
     assert "слежу за приложением" not in out and "приложение запущено, версия 2.0.1" in out, out
+
+
+def test_crash_marker_counts_as_failed_start(tmp_path, stub_exe):
+    """Новая версия со сторожем: процесс exe жив, но сторож отметил вылет — апдейтер обязан это увидеть и откатиться."""
+    port = _free_port()
+    root, zp = _install(tmp_path, stub_exe, port, "run1=marker:2\r\nrun2=marker:2\r\nrun3=ok\r\n")
+    code, out = _run_update(root, zp, port, 8)
+    assert code == 1, out
+    assert "вылетело после запуска" in out and "откат выполнен, снова версия 2.0.0" in out, out

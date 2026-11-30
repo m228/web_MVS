@@ -291,6 +291,46 @@ class ModbusLink:
             self._drop()
 
 
+FAN_WAIT_S = 0.5            # сколько расчёт ждёт запись, когда контроллеров несколько
+
+
+class FanOut:
+    """Запись в несколько контроллеров из одного потока расчёта: молчащий не задерживает остальные. Пока прошлая запись в контроллер
+    не кончилась, новую в него не начинаем. Один контроллер — обычный вызов, как раньше."""
+
+    def __init__(self):
+        self._running: dict = {}
+
+    def busy(self, key) -> bool:
+        t = self._running.get(key)
+        return t is not None and t.is_alive()
+
+    def run(self, jobs: dict, alone: bool):
+        """jobs = {канал: функция без аргументов}; alone — других контроллеров в настройках нет."""
+        if alone and not any(t.is_alive() for t in self._running.values()):
+            for job in jobs.values():
+                job()
+            return
+        started = []
+        for key, job in jobs.items():
+            if self.busy(key):
+                continue
+            t = threading.Thread(target=self._guard, args=(job,), daemon=True, name="plc-write")
+            self._running[key] = t
+            t.start()
+            started.append(t)
+        end = time.monotonic() + FAN_WAIT_S
+        for t in started:
+            t.join(max(0.0, end - time.monotonic()))
+
+    @staticmethod
+    def _guard(job):
+        try:
+            job()
+        except Exception:       # noqa: BLE001
+            log.exception("запись в ПЛК: сбой")
+
+
 class LinkRegistry:
     """Общие каналы на (host, port, device_id): две камеры в один ПЛК пишут через один клиент."""
 

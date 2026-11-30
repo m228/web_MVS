@@ -111,23 +111,29 @@ def _hot_keys(zone: dict) -> tuple:
 
 
 def _mb_conn(mb: Optional[dict]) -> Optional[dict]:
-    """Настройки ПЛК без «объединённой записи»: она меняется на ходу, камеры из-за неё не перезапускаются."""
-    return {k: v for k, v in mb.items() if k != "multi_write"} if mb else mb
+    """Настройки ПЛК без «объединённой записи» и подписи: они меняются на ходу, камеры из-за них не перезапускаются."""
+    return {k: v for k, v in mb.items() if k not in ("multi_write", "name")} if mb else mb
+
+
+OUT_KEYS = ("out", "rpm_out")      # выходы в ПЛК зоны (и вычисления): переносятся на ходу, поток камеры из-за них не рвётся
 
 
 def _strip_hot(cam: dict) -> dict:
-    """Камера без «мягких» полей стаканов и уровнемеров и без вычисления по звуку — для сравнения «изменилось только мягкое?»."""
+    """Камера без «мягких» полей стаканов и уровнемеров, выходов в ПЛК и вычисления по звуку — для сравнения «изменилось только мягкое?»."""
     out = dict(cam)
+    out.pop("status_out", None)
     out.pop("autocal_watch", None)              # настройка сторожа подгонки читается из конфига сервиса, потоку камеры не нужна
     if out.get("modbus"):
         out["modbus"] = _mb_conn(out["modbus"])
-    out["zones"] = [{k: v for k, v in z.items() if k not in _hot_keys(z)} for z in cam["zones"]]
-    out["groups"] = [g for g in cam["groups"] if g["type"] != "kiln_sound"]   # звук считает свой поток: галочка и порог не рвут видео
+    out["zones"] = [{k: v for k, v in z.items() if k not in _hot_keys(z) and k not in OUT_KEYS} for z in cam["zones"]]
+    out["groups"] = [{k: v for k, v in g.items() if k not in OUT_KEYS}
+                     for g in cam["groups"] if g["type"] != "kiln_sound"]   # звук считает свой поток: галочка и порог не рвут видео
     return out
 
 
 def _hot_update(worker, new_cam: dict) -> bool:
-    """Камера отличается от работающей только мягкими полями (стаканы, уровнемеры, звук) → записать их в конфиг рабочего потока на месте (True);
+    """Камера отличается от работающей только мягкими полями (стаканы, уровнемеры, выходы в ПЛК, звук) → записать их в конфиг рабочего
+    потока на месте (True);
     иначе False."""
     old = worker.cfg
     if _strip_hot(old) != _strip_hot(new_cam):
@@ -136,11 +142,16 @@ def _hot_update(worker, new_cam: dict) -> bool:
     if "modbus" in new_cam:
         old["modbus"] = new_cam["modbus"]
     kept = {g["id"]: g for g in old["groups"] if g["type"] != "kiln_sound"}   # объекты остальных групп оставляем те же
+    for g in new_cam["groups"]:
+        if g["type"] != "kiln_sound":
+            kept[g["id"]].update({k: g[k] for k in OUT_KEYS if k in g})
     old["groups"] = [g if g["type"] == "kiln_sound" else kept[g["id"]] for g in new_cam["groups"]]
+    old["status_out"] = new_cam["status_out"]
     for oz, nz in zip(old["zones"], new_cam["zones"]):
         for k in _hot_keys(oz):
             if k in nz:
                 oz[k] = nz[k]
+        oz.update({k: nz[k] for k in OUT_KEYS if k in nz})
     return True
 
 
@@ -258,7 +269,7 @@ class Manager:
             log.info("Конфига нет — пустой (камеры включаются кнопкой «КЗ» в мультипросмотре web_MVS)")
             return
         try:
-            self.cfg = engine.normalize_config(json.loads(self.path.read_text(encoding="utf-8-sig")))
+            self.cfg = engine.normalize_config(engine.from_disk(json.loads(self.path.read_text(encoding="utf-8-sig"))))
         except Exception as e:
             bad = self.path.with_name(self.path.name + ".corrupt")
             try:
@@ -290,6 +301,7 @@ class Manager:
             log.warning("Не удалось запомнить, что запись включена: %s", e)
 
     def _save(self, cfg: dict):
+        cfg = engine.to_disk(cfg)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, self.path)
@@ -307,6 +319,7 @@ class Manager:
         """Проверить, сохранить, перезапустить ТОЛЬКО изменившиеся камеры. ValueError — конфиг плохой, ничего не тронуто."""
         new = engine.normalize_config(raw)
         if save:
+            engine.check_plc_refs(new)
             engine.check_each_outputs(new)
         with self._lock:
             old_cams = {c["id"]: c for c in self.cfg["cameras"]}
@@ -320,6 +333,8 @@ class Manager:
                 if w and same_mb and w.is_alive() and (old_cams.get(c["id"]) == c or _hot_update(w, c)):
                     keep[c["id"]] = w
                     w.mb = w.cfg["modbus"] or new["modbus"]     # галочка объединённой записи — со следующей записи
+                    w.plcs = engine.plc_table(new)              # добавленные контроллеры — тоже на ходу
+                    w.update_writers()                          # выход перенесли в другой контроллер — нужен поток записи в него
             for cid, w in list(self.workers.items()):
                 if cid not in keep:
                     w.stop()
@@ -328,6 +343,7 @@ class Manager:
                 if c["id"] not in self.workers:
                     w = CameraWorker(c, new["modbus"], self.links, self.dir, self.capture_factory, self.level_post)
                     w.sound_states = self.sound.states
+                    w.plcs = engine.plc_table(new)
                     self.workers[c["id"]] = w
                     if (self.rec_all or c["id"] in self.rec_cams) and c["enabled"] and c["url"]:
                         w.start_record()

@@ -270,7 +270,7 @@ function renderMotionDock() {
     : (cam ? [cam.enabled ? 1 : 0, cam.zones.length, (cam.groups || []).length, mdSndGroup(cam) ? 's' : ''].join('/') : 'x');
   const key = [mode, source ? source.serial : '', MD.tab, MV.online, camKey, MD.editGrp ? MD.editGrp.uid : 0,   // набор в редакторе панель не перерисовывает
     ((MV.cfg && MV.cfg.scenarios) || []).length, state.cameras.length, cams.length,
-    MD.tab === 'plc' ? mdPlcWritesRows().map((r) => r.name + r.to).join(',') : ''].join('|');
+    MD.tab === 'plc' && typeof pbKey === 'function' ? pbKey() : ''].join('|');
 
   // шапка: название, тумблер КЗ (серый, когда выключено), разметка, запись
   dock.classList.toggle('is-cv-off', all ? !cams.some((c) => c.enabled) : !(cam && cam.enabled));
@@ -338,6 +338,8 @@ function mdSnapUi(body) {
   };
 }
 
+// выход пересоздают при выборе вида — номер контроллера, назначенный на вкладке ПЛК, остаётся
+const mdKeepPlc = (old, next) => (next && old && old.plc != null ? { ...next, plc: old.plc } : next);
 const mdSel = (opts, cur) => opts.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${t}</option>`).join('');
 const mdNum = (attrs, v, extra) => `<input type="number" ${attrs} value="${escapeHtml(v)}" ${extra || ''} />`;
 // поле «подпись слева — значение справа» для сеток настроек
@@ -801,9 +803,9 @@ function mdOnZone(t, cam) {
     else if (f === 'on' || f === 'off') z[f] = parseFloat(t.value) || 0;
     else if (f === 'fon' || f === 'foff') z[f === 'fon' ? 'frames_to_on' : 'frames_to_off'] = Math.max(1, Math.min(1000, parseInt(t.value, 10) || 1));
     else if (f === 'trackflow') z.track_flow = t.checked;
-    else if (f === 'okind') z.out = t.value ? { kind: t.value, address: (z.out && z.out.address) || 0, value: (z.out && z.out.value) || 'bit' } : null;
+    else if (f === 'okind') z.out = mdKeepPlc(z.out, t.value ? { kind: t.value, address: (z.out && z.out.address) || 0, value: (z.out && z.out.value) || 'bit' } : null);
     else if (f === 'oaddr' && z.out) z.out.address = parseInt(t.value, 10) || 0;
-    else if (f === 'rkind') z.rpm_out = t.value ? { kind: 'holding', address: (z.rpm_out && z.rpm_out.address) || 0 } : null;
+    else if (f === 'rkind') z.rpm_out = mdKeepPlc(z.rpm_out, t.value ? { kind: 'holding', address: (z.rpm_out && z.rpm_out.address) || 0 } : null);
     else if (f === 'raddr' && z.rpm_out) z.rpm_out.address = parseInt(t.value, 10) || 0;
     else if (f === 'oval' && z.out) z.out.value = t.value;
     else if (f === 'motion') z.motion = t.checked;
@@ -849,7 +851,7 @@ async function mdOnMirror(t, cam) {
     else if (f === 'ref') g.ref = Math.max(-180, Math.min(180, parseFloat(t.value) || 0));
     else if (f === 'learn') g.learn = t.checked;
     else if (f === 'learnmin') g.learn_min = Math.max(5, Math.min(240, parseInt(t.value, 10) || 30));
-    else if (f === 'okind') g.out = t.value ? { kind: t.value === 'coil' ? 'coils' : 'holding', address: (g.out && g.out.address) || 0 } : null;
+    else if (f === 'okind') g.out = mdKeepPlc(g.out, t.value ? { kind: t.value === 'coil' ? 'coils' : 'holding', address: (g.out && g.out.address) || 0 } : null);
     else if (f === 'oaddr' && g.out) g.out.address = parseInt(t.value, 10) || 0;
   }, f === 'okind');
 }
@@ -858,7 +860,7 @@ function mdOnCamera(t, cam) {
   const f = t.dataset.f;
   mdEdit(() => {
     if (f === 'name' || f === 'url') cam[f] = t.value.trim();
-    else if (f === 'skind') cam.status_out = t.value ? { kind: t.value, address: (cam.status_out && cam.status_out.address) || 0 } : null;
+    else if (f === 'skind') cam.status_out = mdKeepPlc(cam.status_out, t.value ? { kind: t.value, address: (cam.status_out && cam.status_out.address) || 0 } : null);
     else if (f === 'saddr') { if (cam.status_out) cam.status_out.address = parseInt(t.value, 10) || 0; }
     else if (f === 'frame_gap') cam[f] = parseInt(t.value, 10) || 1;
     else if (f === 'hw_accel') cam[f] = t.value;
@@ -1200,35 +1202,6 @@ function mdSourceOptions() {
   return out;
 }
 
-// «Что пишем в ПЛК»: все выходы, заданные у окон, стаканов, валов, групп и камер (кроме сценариев) — куда именно уходит значение
-const MD_WRITE_WHAT = { clarity: 'мутность сока', cycle: 'угол вала', level: 'уровень стекла' };
-function mdPlcWritesRows() {
-  const addr = (o) => (o.kind === 'coil' || o.kind === 'coils' ? 'coil ' : 'рег. ') + o.address;
-  const rows = [];
-  mdCfgCams().forEach((c) => {
-    const add = (what, name, o) => rows.push({ cam: c, name, what, to: addr(o) });
-    c.zones.forEach((z) => {
-      if (z.out && z.enabled !== false) add(MD_WRITE_WHAT[z.type] || (z.out.value === 'state' ? 'состояние окна' : z.motion === false ? 'наличие' : 'движение'), z.name, z.out);
-      if (z.rpm_out && z.enabled !== false) add('обороты', z.name, z.rpm_out);
-    });
-    (c.groups || []).forEach((g) => { if (g.out) add(g.type === 'mirror' ? 'рассинхрон валов' : 'вычисление', g.name, g.out); });
-    if (c.status_out) add('камера жива', c.name, c.status_out);
-  });
-  return rows;
-}
-function mdPlcWritesHtml(m) {
-  const rows = mdPlcWritesRows();
-  const to = m.enable ? 'ПЛК ' + escapeHtml(m.host || '—') + ' : ' + escapeHtml(m.port) : 'ПЛК выключен — пока никуда не пишется';
-  const list = rows.length ? `<div class="md-sbox">${rows.map((r) => `<div class="md-sr"><div class="md-sr__head"><span class="md-zr__bar"></span>
-      <div class="md-sr__nm"><b>${escapeHtml(r.name)}</b><div class="md-sr__sum"><span>${escapeHtml(r.cam.name)} · ${escapeHtml(r.what)}</span></div></div>
-      <div class="md-sr__val"><b>${r.to}</b><span class="md-wst" data-cam="${escapeHtml(r.cam.id)}"></span></div></div></div>`).join('')}</div>`
-    : '<p class="net-hint">Пока ничего. Регистр задаётся в самой разметке: у окна, стакана («мутность в ПЛК»), вала или вычисления; здесь они появятся сами.</p>';
-  return `<h3 class="md-h md-h--row md-h--sec">Что пишем в ПЛК <span class="md-dim">${to}</span></h3>${list}`;
-}
-
-// заголовок блока «Подключение»: адрес и порт из полей ниже
-const mdPlcTitle = (m) => 'ПЛК ' + escapeHtml(m.host || '—') + ' : ' + escapeHtml(m.port);
-
 // объединённую запись понимает motion от 3.0.55: старый сервис ключ молча отбрасывает, и галочка «слетала» бы после сохранения.
 // Версия не числом (запуск из исходников — «dev») — не мешаем
 function mdMultiSupported() {
@@ -1243,33 +1216,9 @@ function mdMultiBox(attrs, m, text, field) {
 }
 
 function mdPlcHtml() {
-  const m = (MV.cfg && MV.cfg.modbus) || { enable: false, host: '', port: 502, device_id: 1, write_period_s: 1 };
-  const a = 'data-md="p"';
   const list = ((MV.cfg && MV.cfg.scenarios) || []).map((s, i) => mdScenarioHtml(s, i)).join('');
-  const scens = list ? `<div class="md-sbox">${list}</div>` : '<p class="net-hint">Сценариев нет. Сценарий берёт окна и зоны любых камер или вычисления, считает «хоть одно» / «все» / «сколько» / «уровень» (по наличию или по движению) и пишет одно значение в регистр или coil; «отдельно» пишет каждое окно в свой регистр подряд. Только сценарии пишут в ПЛК значения зон.</p>';
-  // у камеры может быть свой ПЛК (cameras[].modbus в конфиге) — общая галочка на неё не действует, у неё своя
-  const own = mdCfgCams().filter((c) => c.modbus).map((c) => mdMultiBox(`${a} data-cam="${escapeHtml(c.id)}"`, c.modbus,
-    `${escapeHtml(c.name)} (свой ПЛК ${escapeHtml(c.modbus.host || '—')}): подряд идущие регистры одним запросом`)).join('');
-  return `<div class="md-h md-h--row md-h--sec">Подключение</div>
-    <div class="md-sbox md-plcbox ${m.enable ? 'is-on' : 'is-off'}" id="mdPlcBlock"><div class="md-sr${MD.open['plc'] ? ' is-open' : ''}">
-      <div class="md-sr__head md-plcbox__head" data-zt="plc" title="Нажмите, чтобы раскрыть настройки подключения">
-        <span class="md-zr__bar"></span>
-        <div class="md-sr__nm"><b id="mdPlcTitle">${mdPlcTitle(m)}</b><div class="md-sr__sum"><span id="mdPlcState">${m.enable ? 'включено' : 'выключено — в ПЛК ничего не пишется'}</span><span id="md-plcsum"></span></div></div>
-        <label class="switch-toggle md-sw" title="Включить связь с ПЛК: сценарии начнут записывать значения в контроллер"><span class="switch"><input type="checkbox" ${a} data-f="enable"${m.enable ? ' checked' : ''} /><span class="switch-track"></span></span></label>
-        <span class="md-zr__chev">⌄</span>
-      </div>
-      <div class="md-sr__det">
-        <div class="md-plc__grid">
-          <label><span>IP контроллера</span><input type="text" class="md-plc__ip" ${a} data-f="host" value="${escapeHtml(m.host)}" placeholder="192.168.0.10" /></label>
-          <label><span>Порт</span>${mdNum(a + ' data-f="port"', m.port, 'min="1" max="65535"')}</label>
-          <label><span>Unit ID</span>${mdNum(a + ' data-f="device_id"', m.device_id, 'min="0" max="255"')}</label>
-          <label title="Значения пишутся сразу при изменении и ещё раз с этим периодом"><span>Обновлять не реже, с</span>${mdNum(a + ' data-f="write_period_s"', m.write_period_s, 'min="0.1" step="0.1"')}</label>
-          ${mdMultiBox(a, m, 'Подряд идущие регистры — одним запросом')}${own}
-          <label class="md-plc__ping"><span>Проверка связи, регистр</span>${mdNum('id="mdPingAddr"', 0, 'min="0" max="65535"')}<button type="button" class="btn-secondary md-x" id="mdPing">Прочитать</button></label>
-        </div>
-        <span class="net-hint" id="mdPingInfo">Проверка только читает один регистр, в ПЛК ничего не пишется.</span>
-      </div></div></div>
-    ${mdPlcWritesHtml(m)}
+  const scens = list ? `<div class="md-sbox">${list}</div>` : '<p class="net-hint">Сценариев нет. Сценарий берёт окна и зоны любых камер или вычисления, считает «хоть одно» / «все» / «сколько» / «уровень» (по наличию или по движению) и пишет одно значение в регистр или coil; «отдельно» пишет каждое окно в свой регистр подряд.</p>';
+  return `${typeof mdPlcBoardHtml === 'function' ? mdPlcBoardHtml() : ''}
     <h3 class="md-h md-h--row md-h--sec"><button type="button" class="md-add" data-md="s" data-f="add" title="Добавить сценарий" aria-label="Добавить сценарий">+</button>Сценарии записи <span class="md-dim">объединяют окна и зоны в одно значение</span></h3>${scens}
     ${mdGroupsSectionHtml()}`;
 }
@@ -1379,29 +1328,15 @@ function mdScenarioHtml(s, i) {
 }
 
 function mdOnPlc(t) {
-  const m = MV.cfg.modbus;
   const f = t.dataset.f;
-  if (f === 'multi_write') {          // общая или своя настройка камеры; заголовок и блок «включено» не меняются
-    const own = t.dataset.cam ? (mvCam(t.dataset.cam) || {}).modbus : m;
-    if (own) mdEdit(() => { own.multi_write = t.checked; });
-    return;
-  }
+  const m = pbPlc(Number(t.dataset.plc) || 1);
+  if (!m) return;
   mdEdit(() => {
-    if (f === 'enable') {
-      m.enable = t.checked;
-      // блок «загорается» сразу, без перерисовки вкладки
-      mdEl('mdPlcBlock')?.classList.toggle('is-on', m.enable);
-      mdEl('mdPlcBlock')?.classList.toggle('is-off', !m.enable);
-      const st = mdEl('mdPlcState');
-      if (st) st.textContent = m.enable ? 'включено' : 'выключено — в ПЛК ничего не пишется';
-    }
+    if (f === 'enable' || f === 'multi_write') m[f] = t.checked;
     else if (f === 'host') m.host = t.value.trim();
     else if (f === 'write_period_s') m.write_period_s = parseFloat(t.value) || 1;
     else m[f] = parseInt(t.value, 10) || (f === 'port' ? 502 : 0);
-    // заголовок следует за полями IP/порт сразу, без перерисовки вкладки
-    const ttl = mdEl('mdPlcTitle');
-    if (ttl) ttl.innerHTML = mdPlcTitle(m);
-  });
+  }, true);
 }
 
 function mdOnScenario(t) {
@@ -1482,7 +1417,7 @@ function mdOnScenario(t) {
     else if (f === 'rule') { s.rule = t.value; if (!keeps) s.sources = mdScLive(s); }
     else if (f === 'signal') s.signal = t.value;
     else if (f === 'scale') s.scale = Number(t.value);
-    else if (f === 'okind') s.out = t.value ? { kind: t.value, address: (s.out && s.out.address) || typed } : null;
+    else if (f === 'okind') s.out = mdKeepPlc(s.out, t.value ? { kind: t.value, address: (s.out && s.out.address) || typed } : null);
     else if (f === 'oaddr') { if (s.out) s.out.address = parseInt(t.value, 10) || 0; }
     else if (f === 'src') {
       const isGrp = t.value.startsWith('g:');
@@ -1518,12 +1453,7 @@ function mdOnScenario(t) {
 }
 
 function mdBindPlc() {
-  mdEl('mdPing')?.addEventListener('click', async () => {
-    const m = MV.cfg.modbus, info = mdEl('mdPingInfo');
-    info.textContent = 'читаю…';
-    const r = await mvJson('/api/motion/modbus_ping', { host: m.host, port: m.port, device_id: m.device_id, address: parseInt(mdEl('mdPingAddr').value, 10) || 0 });
-    info.textContent = r.error ? r.error : (r.ok ? 'связь есть, регистр = ' + r.info + ' (только чтение)' : 'нет связи: ' + r.info);
-  });
+  pbBind(mdEl('mdBody'));
 }
 
 // ---------- группы зон (ниже сценариев; по всем камерам) ----------
@@ -1943,18 +1873,7 @@ function paintMotionDockLive() {
         (!s.plc ? 'запись в ПЛК выключена' : s.ok === null ? 'ПЛК: ждёт' : s.ok ? 'ПЛК: записано' : 'ПЛК: ошибка ' + (s.error || ''));
     }
   });
-  const ps = mdEl('md-plcsum');
-  if (ps) {
-    const w = (MV.scen || []).filter((q) => q.plc && q.out);
-    const direct = mdPlcWritesRows(), n = w.length + direct.length;
-    const bad = w.some((q) => q.ok === false) || direct.some((r) => ((MV.states[r.cam.id] || {}).plc || {}).ok === false);
-    const good = w.every((q) => q.ok) && direct.every((r) => ((MV.states[r.cam.id] || {}).plc || {}).ok);
-    ps.textContent = !(MV.cfg && MV.cfg.modbus && MV.cfg.modbus.enable) ? '' : !n ? ' · пока нечего писать (регистры не заданы)' : bad ? ' · ошибка записи' : good ? ' · связь есть, пишем ' + n : ' · ждём ответа';
-    document.querySelectorAll('.md-wst').forEach((e) => {
-      const p = (MV.states[e.dataset.cam] || {}).plc || {};
-      e.textContent = !(MV.cfg.modbus && MV.cfg.modbus.enable) ? 'запись выключена' : p.ok == null ? 'ждёт' : p.ok ? 'записано' : 'ошибка ' + (p.error || '');
-    });
-  }
+  if (MD.tab === 'plc') pbPaintLive();
   // точка у каждой зоны в списке источников: зелёная — крутится, красная — стоит, серая — нет кадров
   mdCfgCams().forEach((c) => {
     const res = (MV.states[c.id] || {}).result;
@@ -1965,13 +1884,6 @@ function paintMotionDockLive() {
       dot.className = 'md-dot ' + (!z ? 'is-na' : z.bit ? 'is-on' : 'is-off');
     });
   });
-  const box = mdEl('mdPlcCams');
-  if (box && MD.tab === 'plc' && MV.cfg) {
-    box.innerHTML = '<h3 class="md-h">Камеры и запись</h3><div class="md-camgrid">' + MV.cfg.cameras.filter((c) => c.enabled).map((c) => {
-      const s = MV.states[c.id], p = (s && s.plc) || {};
-      return `<div class="md-card md-card--sq"><b>${escapeHtml(c.name)}</b>${mdIpTag(c.url)}<span class="net-hint">${!MV.cfg.modbus.enable ? 'запись выключена' : p.ok === null || p.ok === undefined ? 'ПЛК: ждёт' : p.ok ? 'ПЛК: ок' : 'ПЛК: ошибка ' + escapeHtml(p.error || '')}</span></div>`;
-    }).join('') + '</div>';
-  }
   if (MD.tab === 'cams') {
     mdCfgCams().forEach((c) => {
       const p = mdEl('md-cr-' + c.id);

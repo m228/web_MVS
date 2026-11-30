@@ -486,7 +486,7 @@ function jcOnEvent(t) {
     else if (f === 'core') z.core = Math.max(0.2, Math.min(1, (parseFloat(t.value) || 70) / 100));
     else if (f === 'glare') z.glare_pct = Math.max(0, Math.min(50, parseFloat(t.value) || 0));
     else if (f === 'offmax') z.off_max = Math.max(0, Math.min(100, parseFloat(t.value) || 0));
-    else if (f === 'okind') z.out = t.value ? { kind: 'holding', address: (z.out && z.out.address) || 0 } : null;
+    else if (f === 'okind') z.out = mdKeepPlc(z.out, t.value ? { kind: 'holding', address: (z.out && z.out.address) || 0 } : null);
     else if (f === 'oaddr' && z.out) z.out.address = parseInt(t.value, 10) || 0;
   }, f === 'okind' || f === 'dmode' || f === 'label' || f === 'oaddr');   // метка и адрес показаны ещё и в значках строки — перерисовать
 }

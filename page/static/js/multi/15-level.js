@@ -111,8 +111,14 @@ function mdLevelTabHtml(mode, cam) {
       ${mdField('Размер входа', num('imgsz', lvP(g, 'imgsz'), 0, 4096, 32), '0 — тот, на котором обучена модель')}
       ${mdField('Держать без модели, с', num('hold_s', lvP(g, 'hold_s'), 1, 3600, 1), 'Сколько держать последний уровень, если модель молчит; потом — ноль')}
     </div></div>` : '';
-  // запись в ПЛК — карточка справа от параметров; квадратик справа в шапке включает запись
-  const plc = g ? `<div class="lv-plc2${m.enable ? ' is-on' : ''}">
+  // запись в ПЛК — карточка справа от параметров; квадратик справа в шапке включает запись. Значение перенесли на общий контроллер
+  // (вкладка «ПЛК») — свои настройки связи карточки не действуют, остаётся только регистр
+  const moved = sc && sc.out && sc.out.plc != null ? sc.out.plc : null;
+  const plc = !g ? '' : moved !== null ? `<div class="lv-plc2 is-on">
+    <div class="lv-plc2__head"><b>Запись в ПЛК ${moved}</b><span class="md-dim" id="lvPlcInfo"></span></div>
+    <div class="md-fields md-fields--c lv-plc2__body">
+      ${mdField('Регистр Total ×10', num('p_addr', sc.out.address, 0, 65535, 1), 'Целое 0…1000: 54,3 % → 543 (SCADA делит на 10)')}
+    </div><span class="net-hint">Связь настраивается на вкладке «ПЛК · сценарии · группы».</span></div>` : g ? `<div class="lv-plc2${m.enable ? ' is-on' : ''}">
     <div class="lv-plc2__head"><b>Запись в ПЛК</b><span class="md-dim" id="lvPlcInfo"></span>
       <label class="lv-sq" title="Писать Total ×10 в регистр контроллера. Выключено — в ПЛК ничего не уходит"><input type="checkbox" ${a} data-f="p_en"${m.enable ? ' checked' : ''} /><span></span></label></div>
     <div class="md-fields md-fields--c lv-plc2__body">
@@ -360,7 +366,7 @@ function mdOnLevel(t) {
       else if (f === 'p_host') sc.modbus.host = t.value.trim();
       else if (f === 'p_port') sc.modbus.port = parseInt(t.value, 10) || 502;
       else if (f === 'p_dev') sc.modbus.device_id = parseInt(t.value, 10) || 0;
-      else if (f === 'p_addr') sc.out = { kind: 'holding', address: Math.max(0, parseInt(t.value, 10) || 0) };
+      else if (f === 'p_addr') sc.out = mdKeepPlc(sc.out, { kind: 'holding', address: Math.max(0, parseInt(t.value, 10) || 0) });
       else if (f === 'p_multi') sc.modbus.multi_write = t.checked;
     });
   }

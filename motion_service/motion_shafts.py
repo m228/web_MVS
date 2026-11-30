@@ -30,7 +30,8 @@ import time
 from collections import deque
 from typing import Optional
 
-from motion_engine import PAIR_IDS, SHAFT_IDS, Hysteresis, MirrorLearn, ang_diff, normalize_shafts
+from motion_engine import PAIR_IDS, SHAFT_IDS, Hysteresis, MirrorLearn, ang_diff, normalize_shafts, plc_table, plc_target
+from motion_modbus import FanOut
 
 log = logging.getLogger("motion.shafts")
 
@@ -227,6 +228,7 @@ class ShaftRunner(threading.Thread):
         self._stand: dict = {sid: StandWatch() for sid in SHAFT_ORDER}      # вал → тревога «стоит»
         self._flip: dict = {}             # пара → с какого момента |Δ| ≥ FLIP_MIN_DEG
         self._sent: dict = {}
+        self._fan = FanOut()
         self.status: dict = {}            # ключ вывода → {ok, error}
         self.learners: dict = {}          # пара → (окно в минутах, MirrorLearn): самоподстройка волны Δ угла за оборот
         self._avg: dict = {}              # пара → deque (время, Δ угла): усреднение за avg_s
@@ -539,38 +541,59 @@ class ShaftRunner(threading.Thread):
         self._learn_save(now)
         snap["timing"] = self._timing(cfg, states, snap, at is not None, now, t_cmp)
         self.snap = snap
-        mb = cfg["modbus"]
-        if not mb.get("enable"):
-            return
-        writes = []             # (ключ, kind, адрес, значение)
+        table = plc_table(cfg)
+        writes = []             # (ключ, выход, значение)
         for sid in SHAFT_ORDER:                                  # скорость вала ×100, 0 — нет данных (как у rpm_out зоны)
             out = sc["shafts"][sid].get("out_rpm")
             if out:
                 v = snap["shafts"][sid]["rpm"]
-                writes.append(("s:" + sid, out["kind"], out["address"], int(round((v or 0.0) * 100))))
+                writes.append(("s:" + sid, out, int(round((v or 0.0) * 100))))
         for pid in PAIR_ORDER:
             pc, p = sc["pairs"][pid], snap["pairs"][pid]
             if pc.get("out_angle"):                              # разность углов ×10 (0,1°)
-                writes.append(("a:" + pid, pc["out_angle"]["kind"], pc["out_angle"]["address"],
+                writes.append(("a:" + pid, pc["out_angle"],
                                int(round((p["angle_diff"] or 0.0) * 10))))
             if pc.get("out_rpm"):                                # разность скоростей ×100
-                writes.append(("r:" + pid, pc["out_rpm"]["kind"], pc["out_rpm"]["address"],
+                writes.append(("r:" + pid, pc["out_rpm"],
                                int(round((p["rpm_diff"] or 0.0) * 100))))
-        todo = []
-        for key, kind, addr, val in writes:
-            val &= 0xFFFF
-            prev = self._sent.get(key)
-            if prev and prev[0] == (kind, addr, val) and now - prev[1] < mb["write_period_s"]:
+        by_link: dict = {}      # канал + объединять ли запись → что писать сейчас
+        on_link: dict = {}      # канал → все выходы этого контроллера
+        outputs = 0
+        for key, out, val in writes:
+            mb = plc_target(table, None, out.get("plc"))
+            if mb is None:
+                self.status[key] = {"ok": False, "error": "ПЛК %s не найден" % out.get("plc")}
+                outputs += 1
                 continue
-            todo.append((key, (kind, addr, val)))
-        if todo:
-            link = self.mgr.links.get(mb["host"], mb["port"], mb["device_id"])
-            ok = link.write([it for _, it in todo], multi=bool(mb.get("multi_write")))
-            for key, it in todo:
+            if not mb.get("enable"):
+                self.status.pop(key, None)
+                continue
+            outputs += 1
+            link_key = (mb["host"], mb["port"], mb["device_id"])
+            on_link.setdefault(link_key, []).append(key)
+            item = (out["kind"], out["address"], val & 0xFFFF)
+            prev = self._sent.get(key)
+            if prev and prev[0] == item and now - prev[1] < mb["write_period_s"]:
+                continue
+            by_link.setdefault(link_key + (bool(mb.get("multi_write")),), []).append((key, item))
+        jobs = {k: self._job(k, todo, on_link[k[:3]], now) for k, todo in by_link.items()}
+        self._fan.run(jobs, alone=len(on_link) <= 1)
+        if outputs:
+            done = list(self.status.values())
+            snap["plc"] = {"enable": True, "outputs": outputs, "ok": all(v.get("ok") for v in done) if done else None}
+
+    def _job(self, key: tuple, todo: list, same_plc: list, now: float):
+        def write():
+            link = self.mgr.links.get(*key[:3])
+            ok = link.write([it for _, it in todo], multi=key[3])
+            for k, it in todo:
                 if ok:
-                    self._sent[key] = (it, now)
-                self.status[key] = {"ok": ok, "error": "" if ok else link.last_error}
-        snap["plc"] = {"enable": True, "outputs": len(writes), "ok": all(v.get("ok") for v in self.status.values()) if self.status else None}
+                    self._sent[k] = (it, now)
+                self.status[k] = {"ok": ok, "error": "" if ok else link.last_error}
+            if not ok:                  # в этом ПЛК теперь неизвестно что — в следующий раз переписываем все его выходы
+                for k in same_plc:
+                    self._sent.pop(k, None)
+        return write
 
     def run(self):
         while not self._halt.wait(1.0):

@@ -130,6 +130,97 @@ def default_config() -> dict:
     return {"version": 1, "modbus": dict(DEFAULT_MODBUS), "cameras": [], "scenarios": [], "shafts": normalize_shafts(None)}
 
 
+PLC_MAX = 99                # номера контроллеров: 1 — общий (cfg["modbus"]), 2…99 — добавленные (cfg["plcs"])
+PLC_NAME_LEN = 30
+
+
+class Write(tuple):
+    """(kind, адрес, значение) и номер контроллера plc (None — тот, что у камеры). Сравнивается как обычная тройка."""
+    plc = None
+
+    def __new__(cls, kind, address, value, plc=None):
+        w = super().__new__(cls, (kind, address, value))
+        w.plc = plc
+        return w
+
+
+def plc_table(cfg: dict) -> dict:
+    """{номер: настройки} всех контроллеров конфига."""
+    return {1: cfg["modbus"], **{p["id"]: p for p in cfg.get("plcs") or []}}
+
+
+def plc_target(table: dict, own: Optional[dict], no: Optional[int]) -> Optional[dict]:
+    """Куда пишет выход: номер задан — в этот контроллер (None — такого нет), не задан — в свой ПЛК камеры / сценария, а без него в первый."""
+    if no is None:
+        return own or table.get(1)
+    return table.get(no)
+
+
+def output_slots(cfg: dict):
+    """Все места конфига, где может стоять выход в ПЛК: (словарь, ключ, подпись для сообщения)."""
+    for c in cfg.get("cameras") or []:
+        yield c, "status_out", "статус камеры «%s»" % c.get("name", c.get("id"))
+        for z in c.get("zones") or []:
+            yield z, "out", "окно «%s» камеры «%s»" % (z.get("name", z.get("id")), c.get("name", c.get("id")))
+            yield z, "rpm_out", "обороты «%s» камеры «%s»" % (z.get("name", z.get("id")), c.get("name", c.get("id")))
+        for g in c.get("groups") or []:
+            yield g, "out", "вычисление «%s» камеры «%s»" % (g.get("name", g.get("id")), c.get("name", c.get("id")))
+    for sc in cfg.get("scenarios") or []:
+        yield sc, "out", "сценарий «%s»" % sc.get("name", sc.get("id"))
+    shafts = cfg.get("shafts") or {}
+    for sid, x in (shafts.get("shafts") or {}).items():
+        yield x, "out_rpm", "скорость вала %s" % sid
+    for pid, x in (shafts.get("pairs") or {}).items():
+        yield x, "out_angle", "разность углов пары %s" % pid
+        yield x, "out_rpm", "разность скоростей пары %s" % pid
+
+
+# На диске выход с номером контроллера лежит под отдельным ключом «<ключ>@plc», а на обычном месте пусто. Прежние версии сервиса номера не
+# знают: после отката такой выход просто не пишется, а не уезжает по тому же адресу в первый контроллер.
+PLC_ASIDE = "@plc"
+
+
+def to_disk(cfg: dict) -> dict:
+    cfg = copy.deepcopy(cfg)
+    for box, key, _who in output_slots(cfg):
+        if (box.get(key) or {}).get("plc") is not None:
+            box[key + PLC_ASIDE], box[key] = box[key], None
+    return cfg
+
+
+def from_disk(raw):
+    if not isinstance(raw, dict):
+        return raw
+    raw = copy.deepcopy(raw)
+    for box, key, _who in output_slots(raw):
+        if isinstance(box, dict):
+            aside = box.pop(key + PLC_ASIDE, None)
+            if aside and not box.get(key):          # выход, заданный на обычном месте прежней версией после отката, главнее
+                box[key] = aside
+    return raw
+
+
+def normalize_plcs(raw) -> list:
+    """Добавленные контроллеры (номера от 2)."""
+    res, seen = [], set()
+    for p in raw or []:
+        no = _num((p or {}).get("id"), "plcs.id", 2, PLC_MAX, True)
+        if no in seen:
+            raise ValueError("ПЛК %d задан дважды" % no)
+        seen.add(no)
+        res.append(dict(normalize_modbus(p, base=None), id=no))
+    return sorted(res, key=lambda p: p["id"])
+
+
+def check_plc_refs(cfg: dict):
+    """Выход не может ссылаться на контроллер, которого нет. Проверяется при сохранении (из файла такой конфиг читается, выход не пишется)."""
+    table = plc_table(cfg)
+    for box, key, who in output_slots(cfg):
+        no = (box.get(key) or {}).get("plc")
+        if no is not None and no not in table:
+            raise ValueError("%s: пишет в ПЛК %d, а такого нет — сначала перенесите значение в другой ПЛК" % (who, no))
+
+
 # ───────────────────────────── конфиг: проверка и значения по умолчанию ─────────────────────────────
 def _num(v, name, lo=None, hi=None, integer=False):
     try:
@@ -150,6 +241,8 @@ def _out(o, kinds, name, allow_none=True, values=None):
     if kind not in kinds:
         raise ValueError("%s: вид вывода %r не из %s" % (name, kind, list(kinds)))
     res = {"kind": kind, "address": _num(o.get("address", 0), name + ".address", 0, 65535, True)}
+    if o.get("plc") is not None:            # номер контроллера; без ключа — свой ПЛК камеры / сценария или первый
+        res["plc"] = _num(o["plc"], name + ".plc", 1, PLC_MAX, True)
     if values:      # что писать: у зоны — бит или состояние окна; остальные выводы значение не выбирают
         v = o.get("value", values[0])
         if v not in values:
@@ -892,6 +985,9 @@ def normalize_modbus(m: Optional[dict], base: Optional[dict] = DEFAULT_MODBUS) -
     # Только настоящее true: строка или число из правки руками не должны включить запись в другом режиме
     if m.get("multi_write", b.get("multi_write")) is True:
         out["multi_write"] = True
+    name = str(m.get("name", b.get("name")) or "").strip()[:PLC_NAME_LEN]      # подпись контроллера; ключ есть, только когда задана
+    if name:
+        out["name"] = name
     return out
 
 
@@ -910,18 +1006,23 @@ def normalize_config(cfg: dict) -> dict:
     sids = [s["id"] for s in scs]
     if len(set(sids)) != len(sids):
         raise ValueError("id сценариев повторяются")
-    return {"version": 1, "modbus": normalize_modbus(cfg.get("modbus")), "cameras": cams, "scenarios": scs,
-            "shafts": normalize_shafts(cfg.get("shafts"))}
+    res = {"version": 1, "modbus": normalize_modbus(cfg.get("modbus")), "cameras": cams, "scenarios": scs,
+           "shafts": normalize_shafts(cfg.get("shafts"))}
+    plcs = normalize_plcs(cfg.get("plcs"))
+    if plcs:                    # ключ есть, только когда контроллеров больше одного: прежний конфиг не меняется
+        res["plcs"] = plcs
+    return res
 
 
 def _plc_writers(cfg: dict) -> list:
     """Все выходы нормализованного конфига, которые сейчас пишутся в ПЛК (связь включена):
     [((host, port, device_id), holding | coil, первый адрес, сколько подряд, кто пишет, id сценария или None)]."""
     res = []
+    table = plc_table(cfg)
 
     def add(mb, out, who, kind=None, n=1, sid=None):
-        mb = mb or cfg["modbus"]
-        if mb["enable"] and out and n:
+        mb = plc_target(table, mb, (out or {}).get("plc"))
+        if mb and mb["enable"] and out and n:
             res.append(((mb["host"], mb["port"], mb["device_id"]), kind or out["kind"], out["address"], n, who, sid))
 
     for c in cfg["cameras"]:
@@ -961,8 +1062,8 @@ def check_each_outputs(cfg: dict):
         first, last = out["address"], out["address"] + n - 1
         if last > 65535:
             raise ValueError("сценарий «%s»: окнам нужны адреса %d–%d, а последний возможный — 65535" % (sc["name"], first, last))
-        mb = sc["modbus"] or cfg["modbus"]
-        if not mb["enable"]:
+        mb = plc_target(plc_table(cfg), sc["modbus"], out.get("plc"))
+        if not mb or not mb["enable"]:
             continue
         writers = _plc_writers(cfg) if writers is None else writers
         for key, kind, addr, cnt, who, sid in writers:
@@ -2811,10 +2912,10 @@ class CameraEngine:
                 else:
                     sv = zs.get(zc["id"]) if o.get("value") == "state" else None    # состояния нет (пороги не заданы) — пишем бит движения
                     val = int(zb.get(zc["id"], 0) if sv is None else sv)
-                out.append((o["kind"], o["address"], val))
+                out.append(Write(o["kind"], o["address"], val, o.get("plc")))
             ro = zc.get("rpm_out")
             if ro and zc["enabled"] and zc["type"] == "cycle":      # обороты в 0,01 об/мин знаковым int16 (против часовой — дополнительный код)
-                out.append(("holding", ro["address"], int(round(za[zc["id"]]["rpm"] * 100)) & 0xFFFF))
+                out.append(Write("holding", ro["address"], int(round(za[zc["id"]]["rpm"] * 100)) & 0xFFFF, ro.get("plc")))
         gv = {g["id"]: g for g in state["groups"]}
         for gc in self.cfg["groups"]:
             o = gc["out"]
@@ -2822,18 +2923,18 @@ class CameraEngine:
                 continue
             g = gv[gc["id"]]
             if o["kind"] == "holding":
-                out.append(("holding", o["address"], int(g["value"]) & 0xFFFF if g["type"] == "mirror" else int(g["value"])))
+                out.append(Write("holding", o["address"], int(g["value"]) & 0xFFFF if g["type"] == "mirror" else int(g["value"]), o.get("plc")))
             elif o["kind"] == "bits":
                 packed = 0
                 for i, b in enumerate(g["bits"][:16]):
                     packed |= (1 if b else 0) << i
-                out.append(("holding", o["address"], packed))
+                out.append(Write("holding", o["address"], packed, o.get("plc")))
             else:
                 for i, b in enumerate(g["bits"]):
-                    out.append(("coil", o["address"] + i, 1 if b else 0))
+                    out.append(Write("coil", o["address"] + i, 1 if b else 0, o.get("plc")))
         so = self.cfg["status_out"]
         if so:
-            out.append((so["kind"], so["address"], 1 if state["alive"] else 0))
+            out.append(Write(so["kind"], so["address"], 1 if state["alive"] else 0, so.get("plc")))
         return out
 
 

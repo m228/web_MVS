@@ -10,6 +10,9 @@ import threading
 import time
 from typing import Optional
 
+from motion_engine import plc_table, plc_target
+from motion_modbus import FanOut
+
 log = logging.getLogger("motion.scenarios")
 
 RULES = ("or", "and", "sum", "value", "level", "each")
@@ -89,6 +92,7 @@ class ScenarioRunner(threading.Thread):
         self.mgr = mgr
         self._halt = threading.Event()
         self._sent: dict = {}
+        self._fan = FanOut()
         self.status: dict = {}
 
     def stop(self):
@@ -102,36 +106,53 @@ class ScenarioRunner(threading.Thread):
         cfg = self.mgr.cfg
         states = {cid: w.state() for cid, w in list(self.mgr.workers.items())}
         by_link: dict = {}
+        on_link: dict = {}          # канал → все его сценарии, и те, что сейчас писать не надо
         live_ids = set()
+        table = plc_table(cfg)
         for sc in cfg.get("scenarios", []):
             live_ids.add(sc["id"])
             scale = sc.get("scale", 10)
             bits = source_bits(sc["sources"], states, sc.get("signal", "move"), sc["rule"] == "value", scale, now)
             value = evaluate(sc["rule"], bits)
-            mb = sc.get("modbus") or cfg["modbus"]
+            no = (sc.get("out") or {}).get("plc")
+            mb = plc_target(table, sc.get("modbus"), no)
             st = self.status.setdefault(sc["id"], {"ok": None, "error": ""})
             # scale — в статусе рядом с value: интерфейс переводит число в проценты тем форматом, которым оно посчитано
-            st.update(name=sc["name"], value=value, bits=bits, plc=bool(mb.get("enable")), out=sc["out"], signal=sc.get("signal", "move"), scale=scale)
+            st.update(name=sc["name"], value=value, bits=bits, plc=bool(mb and mb.get("enable")), out=sc["out"], signal=sc.get("signal", "move"),
+                      scale=scale)
+            if mb is None:
+                st.update(ok=False, error="ПЛК %s не найден" % no)
+                continue
             if not mb.get("enable") or not sc["out"]:
                 st.update(ok=None, error="")
                 continue
             key = (mb["host"], mb["port"], mb["device_id"], bool(mb.get("multi_write")))   # канал + объединять ли запись
             writes = writes_for(sc, bits, value)
+            on_link.setdefault(key[:3], []).append(sc["id"])
             prev = self._sent.get(sc["id"])
             if prev and prev[0] == writes and now - prev[1] < mb["write_period_s"]:
                 continue
             by_link.setdefault(key, []).append((sc, writes))
-        for key, items in by_link.items():
+        jobs = {key: self._job(key, items, on_link[key[:3]], now) for key, items in by_link.items()}
+        self._fan.run(jobs, alone=len(on_link) <= 1)
+        for sid in list(self.status):
+            if sid not in live_ids:
+                self.status.pop(sid, None)
+                self._sent.pop(sid, None)
+
+    def _job(self, key: tuple, items: list, same_plc: list, now: float):
+        def write():
             link = self.mgr.links.get(*key[:3])
             ok = link.write([w for _, ws in items for w in ws], multi=key[3])
             for sc, ws in items:
                 if ok:
                     self._sent[sc["id"]] = (ws, now)
-                self.status[sc["id"]].update(ok=ok, error="" if ok else link.last_error)
-        for sid in list(self.status):
-            if sid not in live_ids:
-                self.status.pop(sid, None)
-                self._sent.pop(sid, None)
+                if sc["id"] in self.status:
+                    self.status[sc["id"]].update(ok=ok, error="" if ok else link.last_error)
+            if not ok:              # в этом ПЛК теперь неизвестно что — в следующий раз переписываем все его сценарии
+                for sid in same_plc:
+                    self._sent.pop(sid, None)
+        return write
 
     def run(self):
         while not self._halt.wait(1.0):

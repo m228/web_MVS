@@ -769,7 +769,7 @@ async function mdOnShafts(t) {
   }
   if (f === 'calib') { shCalibrate(id); return; }
   if (f === 'calibavg') { shCalibrateAvg(id); return; }
-  const out = (cur, kindF) => (f === kindF ? (t.value ? { kind: t.value, address: (cur && cur.address) || 0 } : null) : cur);
+  const out = (cur, kindF) => (f === kindF ? mdKeepPlc(cur, t.value ? { kind: t.value, address: (cur && cur.address) || 0 } : null) : cur);
   mdEdit(() => {
     if (SH_PAIRS.includes(id)) {
       const p = sc.pairs[id];

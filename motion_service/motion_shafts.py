@@ -570,6 +570,8 @@ class ShaftRunner(threading.Thread):
                 if ok:
                     self._sent[key] = (it, now)
                 self.status[key] = {"ok": ok, "error": "" if ok else link.last_error}
+            if not ok:
+                self._sent.clear()          # в ПЛК теперь неизвестно что — в следующий раз переписываем все выходы
         snap["plc"] = {"enable": True, "outputs": len(writes), "ok": all(v.get("ok") for v in self.status.values()) if self.status else None}
 
     def run(self):

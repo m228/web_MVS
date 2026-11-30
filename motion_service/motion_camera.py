@@ -949,7 +949,8 @@ class CameraWorker(threading.Thread):
     def _plc_loop(self):
         """Поток записи: пишет, когда значения изменились или прошло write_period_s. Недоступный ПЛК тормозит только его."""
         link = None
-        sent: Optional[list] = None
+        sent: Optional[list] = None      # что точно лежит в ПЛК; None — неизвестно (ещё не писали или последняя запись не прошла)
+        failed: Optional[list] = None    # на чём сорвалась последняя запись
         last = 0.0
         period = float(self.mb.get("write_period_s", 1.0))
         while not self._halt.is_set():
@@ -971,12 +972,14 @@ class CameraWorker(threading.Thread):
             now = time.time()
             if writes == sent and now - last < period:
                 continue
+            if writes == failed and now - last < min(period, 1.0):   # те же значения повторяем не чаще раза в секунду, а не на каждом кадре
+                continue
             if link is None:
                 link = self.links.get(self.mb["host"], self.mb["port"], self.mb["device_id"])
             ok = link.write(writes, multi=bool(self.mb.get("multi_write")))
             last = now
-            if ok:
-                sent = writes
+            # после сбоя в регистрах может лежать что угодно (часть записи прошла, ПЛК перезапустился) — не считаем ничего отправленным
+            sent, failed = (writes, None) if ok else (None, writes)
             self.plc.update(enabled=True, ok=ok, error="" if ok else link.last_error)
 
     def run(self):

@@ -102,6 +102,7 @@ class ScenarioRunner(threading.Thread):
         cfg = self.mgr.cfg
         states = {cid: w.state() for cid, w in list(self.mgr.workers.items())}
         by_link: dict = {}
+        on_link: dict = {}          # канал → все его сценарии, и те, что сейчас писать не надо
         live_ids = set()
         for sc in cfg.get("scenarios", []):
             live_ids.add(sc["id"])
@@ -117,6 +118,7 @@ class ScenarioRunner(threading.Thread):
                 continue
             key = (mb["host"], mb["port"], mb["device_id"], bool(mb.get("multi_write")))   # канал + объединять ли запись
             writes = writes_for(sc, bits, value)
+            on_link.setdefault(key[:3], []).append(sc["id"])
             prev = self._sent.get(sc["id"])
             if prev and prev[0] == writes and now - prev[1] < mb["write_period_s"]:
                 continue
@@ -128,6 +130,9 @@ class ScenarioRunner(threading.Thread):
                 if ok:
                     self._sent[sc["id"]] = (ws, now)
                 self.status[sc["id"]].update(ok=ok, error="" if ok else link.last_error)
+            if not ok:              # в этом ПЛК теперь неизвестно что — в следующий раз переписываем все его сценарии
+                for sid in on_link[key[:3]]:
+                    self._sent.pop(sid, None)
         for sid in list(self.status):
             if sid not in live_ids:
                 self.status.pop(sid, None)

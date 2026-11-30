@@ -53,6 +53,8 @@ import cv_store
 import db
 import autostart
 import ui_store
+import preview_cache
+import multi_config as multi_file          # имя multi_config занято маршрутом /api/multi/config
 from paths import read_version, BUNDLE_DIR, DATA_DIR
 
 
@@ -646,14 +648,17 @@ def multi_autostart(on: int):
 
 @app.get("/api/multi/layout")
 def multi_layout(layout: int, tiles: str = "[]"):
-    # запомнить, какая камера в какой ячейке; tiles — JSON-массив серийников (null — пустая ячейка)
+    # запомнить, какая камера в какой ячейке; tiles — JSON-массив серийников (null — пустая ячейка).
+    # layout — сколько ячеек на экране; камер может быть больше (общее окно с прокруткой)
     try:
         items = json.loads(tiles)
     except ValueError:
         return {"status": "error", "error": "tiles: ожидается JSON-массив"}
     if not isinstance(items, list) or not (1 <= layout <= 16):
         return {"status": "error", "error": "layout: 1..16, tiles: массив"}
-    items = [str(s) if s else None for s in items[:layout]]
+    items = [str(s) if s else None for s in items[:64]]
+    while len(items) > layout and items[-1] is None:
+        items.pop()
     plate_config.save({"multi_layout": {"layout": layout, "tiles": items}})
     return {"status": "ok"}
 
@@ -2617,6 +2622,49 @@ def rtsp_snapshot(serial_number: str):
 
     api_log("api.rtsp.snapshot", "Снимок RTSP сохранён", payload={"serial_number": serial_number})
     return Response(content=data, media_type="image/jpeg")
+
+
+# лёгкий показ: маленький кадр раз в несколько секунд (preview_cache). Не пишет фото и не ждёт камеру
+def _preview_grab(url, width):
+    got = scan_service.run_grab({"url": url, "width": width})
+    return got[0] if got else None
+
+
+def _preview_motion_shot(serial, width):
+    return motion_client.snapshot(_motion_url(), serial, width, timeout=2.0)
+
+
+previews = preview_cache.Previews(
+    _rtsp_workers_snapshot, rtsp_store.load, lambda: motion_client.state(_motion_url(), timeout=1.5),
+    _preview_motion_shot, _preview_grab)
+
+
+@app.get("/api/rtsp/preview")
+def rtsp_preview(serial_number: str, w: int = 640):
+    jpeg, age, source = previews.get(serial_number, w)
+    if jpeg is None:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    return Response(content=jpeg, media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store", "X-Frame-Age": "%.1f" % age, "X-Frame-Source": source})
+
+
+# настройки мультипросмотра одним файлом: сохранить, посмотреть, загрузить (multi_config)
+def _multi_config_deps():
+    return multi_file.Deps(motion_get=lambda: motion_client.get_config(_motion_url()),
+                             motion_put=lambda cfg: motion_client.put_config(_motion_url(), cfg),
+                             analysis_only=manager.set_analysis_only)
+
+
+@app.get("/api/multi/config_export")
+def multi_config_export(passwords: bool = False):
+    return multi_file.export(_multi_config_deps(), passwords=passwords)
+
+
+@app.post("/api/multi/config_import")
+def multi_config_import(req: dict = Body(...)):
+    result = multi_file.apply(_multi_config_deps(), req.get("config"), req.get("sections") or [])
+    api_log("api.multi.config_import", "Загрузка настроек мультипросмотра", "warn" if result.get("errors") else "info", result)
+    return result
 
 
 @app.get("/api/rtsp/close_stream")

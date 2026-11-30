@@ -21,7 +21,7 @@ function saveView(patch) {
 // выбранная ячейка: −1 — фокус снят (общий вид КЗ); нет такой ячейки — первая
 function savedFocus() {
   const f = VIEW.focus;
-  return Number.isInteger(f) && f >= -1 && f < state.layout ? f : 0;
+  return Number.isInteger(f) && f >= -1 && f < state.tiles.length ? f : 0;
 }
 
 // панель КЗ открываем после конфига сервиса: без него вкладкам «Валы / Сок / Уровень» нечего показывать
@@ -64,18 +64,22 @@ function restoreMultiLayout() {
   // после обновления берём состояние, снятое в момент нажатия (какие камеры стояли и были подключены), а не сохранённое сервером
   const pend = AS.pending;
   const saved = pend || AS.saved;
-  if ((!AS.on && !pend) || !saved || !Array.isArray(saved.tiles)) return;
+  if (!saved || !Array.isArray(saved.tiles)) return;
+  // камеры по местам ставятся всегда (общее окно), а подключаются — только с «Автостартом» или после обновления
+  const connect = AS.on || !!pend;
   if (!AS.layoutDone) {
     AS.layoutDone = true;
-    if (saved.layout && saved.layout !== state.layout) setLayout(saved.layout);
+    if (saved.tiles.length && saved.layout && saved.layout !== state.layout) setLayout(saved.layout);
   }
+  while (state.tiles.length < saved.tiles.length) state.tiles.push(newTile());
+  wallRender();
   saved.tiles.forEach((serial, i) => {
     const tile = state.tiles[i];
     const source = serial ? getSource(serial) : null;
     if (!tile || !source || tile.serial) return;
     if (source.kind === 'gige' && !source.available) return;
     assignSource(i, serial);
-    if (!pend || pend.active.includes(serial)) startStream(i);
+    if (connect && (!pend || pend.active.includes(serial))) startStream(i);
   });
   setFocus(savedFocus());
 }

@@ -1,10 +1,4 @@
 // ---------- инициализация ----------
-function initLayoutButtons() {
-  document.querySelectorAll('.layout-btn').forEach((btn) => {
-    btn.addEventListener('click', () => setLayout(Number(btn.dataset.layout)));
-  });
-}
-
 // клик мимо ячеек (по промежутку между ними или по фону рабочей области) снимает фокус:
 // меню камеры гаснет, а панель КЗ показывает общий вид — все камеры сразу
 function initFocusClear() {
@@ -150,16 +144,18 @@ function initModals() {
 async function initMultiPage() {
   log.info('Инициализация страницы мультипоточности');
 
-  initLayoutButtons();
+  initWall();
+  initPanels();
   initFocusClear();
   initToolbar();
   initModals();
-  document.getElementById('multiRefreshBtn')?.addEventListener('click', loadCameras);
+  document.getElementById('multiRefreshBtn')?.addEventListener('click', async () => { await loadSavedRtsp(); await loadCameras(); wallAutofill(); });
 
   initMultiAutostart();
   initCameraJournal();
   setLayout(1);
   await loadMultiAutostart();
+  if (!AS.saved?.tiles?.length) setLayout(4);              // первое открытие: четыре камеры на экране
   initMultiUpdate().catch(() => {});
   await initAnalysisOnly();
   // быстро: сохранённые RTSP-камеры (локальный файл) — сразу в ячейки; долгий опрос GigE после, их ячейки добираем в конце
@@ -169,6 +165,7 @@ async function initMultiPage() {
   await loadCameras();
   restoreMultiLayout();
   AS.ready = true;
+  wallAutofill();                                          // камеры, которых нет в ячейках, — следом
   startMetricsPolling();
   startMotionPolling();
   startHostLoadPolling();

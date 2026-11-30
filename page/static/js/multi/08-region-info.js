@@ -43,13 +43,6 @@ function applyTileRegionUI(index) {
     btn.hidden = !(isRtsp && tile.connected && !tile.hidden);   // рамку не нарисовать на скрытой картинке
     btn.classList.toggle('is-region-active', !!tile.regionMode || Number(tile.zoomFactor) > 1);
   }
-  const eye = el.querySelector('[data-tile-eye]');
-  if (eye) {
-    eye.hidden = !(isRtsp && tile.connected);
-    eye.classList.toggle('is-eye-off', !!tile.hidden);
-    eye.innerHTML = tile.hidden ? EYE_OFF_SVG : EYE_SVG;
-    eye.title = tile.hidden ? 'Показать картинку' : 'Скрыть картинку (поток, фото и КЗ продолжают работать)';
-  }
   if (layer) layer.hidden = !tile.regionMode;
   if (box && !tile.regionMode) box.hidden = true;
 }
@@ -441,5 +434,6 @@ function addRtspSource() {
   closeModal('multiRtspModal');
   form.reset();
   log.success('Добавлена RTSP-камера', { serial, ip, url: resolvedUrl });
+  wallAutofill();                              // новая камера сразу появляется в общем окне
 }
 

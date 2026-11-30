@@ -1,36 +1,20 @@
 // ---------- раскладка ----------
 function newTile() {
-  return { serial: null, kind: null, connected: false, photo: false, video: false, light: false, zoomFactor: 1, live: true, hidden: false, markupOff: false, el: null };
+  return { serial: null, kind: null, connected: false, photo: false, video: false, light: false, zoomFactor: 1, live: true, hidden: false, markupOff: false,
+    view: null, stopped: false, liveSince: 0, previewUrl: '', previewSerial: '', previewAt: 0, previewNext: 0, el: null };
 }
 
+// n — сколько камер на экране. Ячейки с камерами не пропадают: не поместились — прокруткой
 function setLayout(n) {
-  // закрываем потоки ТОЛЬКО у ячеек, которые уходят (index >= n);
-  // оставшиеся (index < n) сохраняют поток и DOM — не пересоздаём их
-  for (let i = n; i < state.tiles.length; i += 1) {
-    const tile = state.tiles[i];
-    if (tile && tile.connected && tile.serial) stopStream(tile.serial, tile.kind);
-  }
-
-  if (state.tiles.length > n) {
-    state.tiles.length = n;
-  } else {
-    while (state.tiles.length < n) state.tiles.push(newTile());
-  }
-
   state.layout = n;
-  if (state.focused >= n) state.focused = 0;
+  while (state.tiles.length > n && !state.tiles[state.tiles.length - 1].serial) state.tiles.pop();
+  while (state.tiles.length < n) state.tiles.push(newTile());
+  if (state.focused >= state.tiles.length) state.focused = 0;
 
-  renderGrid();
-  updateLayoutButtons();
+  wallRender();
   updateToolbar();
   log.info('Раскладка изменена', { layout: n });
   saveMultiLayoutSoon();
-}
-
-function updateLayoutButtons() {
-  document.querySelectorAll('.layout-btn').forEach((btn) => {
-    btn.classList.toggle('is-active', Number(btn.dataset.layout) === state.layout);
-  });
 }
 
 function getTileEl(index) {
@@ -44,6 +28,7 @@ function createTileEl() {
   el.className = 'multi-tile';
   el.innerHTML = `
     <div class="multi-tile__head">
+      <span class="mw-grip" data-tile-grip draggable="true" title="Перетащите на другую камеру, чтобы поменять местами">⠿</span>
       <select class="multi-tile__serial" data-tile-serial title="Камера в ячейке"></select>
       <div class="multi-tile__right">
         <div class="multi-tile__right-row">
@@ -61,14 +46,17 @@ function createTileEl() {
     <div class="multi-tile__screen" data-tile-screen>
       <button type="button" class="tile-lv-back" data-tile-lvback hidden title="Вернуться к живой картинке"></button>
       <div class="multi-tile__tools">
+        <button type="button" class="tile-region-btn mw-wide-btn" data-tile-wide aria-pressed="false" hidden>${WALL_ARROWS}</button>
+        <button type="button" class="tile-region-btn mw-loupe-btn" data-tile-loupe title="Крупный просмотр поверх страницы" aria-label="Крупный просмотр" hidden>${WALL_LOUPE}</button>
         <button type="button" class="tile-region-btn" data-tile-region title="Зум областью — выделите рамку" aria-label="Зум областью" hidden>${REGION_SVG}</button>
-        <button type="button" class="tile-region-btn tile-eye-btn" data-tile-eye title="Скрыть картинку (поток, фото и КЗ продолжают работать)" aria-label="Скрыть картинку" hidden>${EYE_SVG}</button>
         <button type="button" class="tile-region-btn tile-mask-btn" data-tile-mask title="Скрыть разметку КЗ (зоны, палки, подписи) — останется чистая картинка" aria-label="Скрыть разметку" hidden>${MARK_SVG}</button>
       </div>
       <img class="multi-tile__frame hidden" alt="Кадр камеры" data-tile-frame />
       <img class="multi-tile__shot hidden" alt="Снимок уровня" data-tile-shot />
       <div class="multi-tile__placeholder" data-tile-placeholder>NO CAMERA</div>
       <canvas class="tile-motion-layer" data-tile-motion></canvas>
+      <div class="mw-mode" data-tile-mode hidden><u></u><button type="button" data-m="live" title="Живой поток (не больше четырёх одновременно)">Живая</button><button type="button" data-m="shot" title="Картинка обновляется раз в 5 секунд">5 с</button><button type="button" data-m="off" title="Картинка выключена, анализ идёт">Анализ</button></div>
+      <svg class="mw-ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.9"/><circle cx="18" cy="18" r="15.9"/></svg>
       <div class="tile-marquee-layer" data-tile-marquee hidden>
         <div class="tile-marquee-box" data-tile-marquee-box hidden></div>
       </div>
@@ -103,8 +91,27 @@ function createTileEl() {
   el.addEventListener('drop', (event) => {
     event.preventDefault();
     el.classList.remove('is-drop');
+    const from = event.dataTransfer.getData('text/x-tile');
+    if (from !== '') { wallSwap(Number(from), idx()); return; }
     const serial = event.dataTransfer.getData('text/plain');
     if (serial) assignSource(idx(), serial);
+  });
+  el.querySelector('[data-tile-grip]').addEventListener('dragstart', (event) => {
+    event.dataTransfer.setData('text/x-tile', String(idx()));
+    event.dataTransfer.setDragImage(el, 20, 20);
+  });
+  el.querySelector('[data-tile-wide]').addEventListener('click', (event) => { event.stopPropagation(); wallExpand(idx()); });
+  el.querySelector('[data-tile-loupe]').addEventListener('click', (event) => { event.stopPropagation(); wallOpenOver(idx()); });
+  const slider = el.querySelector('[data-tile-mode]');
+  slider.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const m = event.target.closest('[data-m]')?.dataset.m;
+    if (m) { setFocus(idx()); wallSetMode(idx(), m); }
+  });
+  el.addEventListener('mouseenter', () => wallSlide(slider));
+  el.querySelector('[data-tile-frame]').addEventListener('load', () => drawMotionTile(idx()));
+  el.querySelector('[data-tile-screen]').addEventListener('dblclick', (event) => {
+    if (!event.defaultPrevented && !WALL.over && !event.target.closest('button') && state.tiles[idx()]?.serial) wallOpenOver(idx());
   });
 
   const select = el.querySelector('[data-tile-serial]');
@@ -117,13 +124,6 @@ function createTileEl() {
     event.stopPropagation();
     setFocus(idx());
     onTileRegionClick(idx());
-  });
-  // «глазик»: скрыть картинку (поток в браузер закрывается, захват/фото/КЗ идут дальше)
-  const eyeBtn = el.querySelector('[data-tile-eye]');
-  eyeBtn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    setFocus(idx());
-    toggleTileHidden(idx());
   });
   // «разметка»: спрятать рисунок КЗ (окружности, палки, подписи, Δ), чтобы посмотреть на чистую картинку
   el.querySelector('[data-tile-mask]').addEventListener('click', (event) => {
@@ -166,18 +166,17 @@ function renderGrid() {
   const grid = document.getElementById('multiGrid');
   if (!grid) return;
 
-  grid.className = `multi-grid multi-grid--${state.layout}`;
-
   // у живых ячеек DOM (и их <img> с потоком) сохраняем — создаём только новым
   state.tiles.forEach((tile) => {
     if (!tile.el) tile.el = createTileEl();
   });
   state.tiles.forEach((tile, index) => { tile.el.dataset.tile = String(index); });
-  grid.replaceChildren(...state.tiles.map((tile) => tile.el));
+  wallPlace(grid);
 
   refreshTileSelects();
   renderAllTiles();
   highlightFocus();
+  wallPaint();
 }
 
 function refreshTileSelects() {
@@ -189,11 +188,13 @@ function refreshTileSelects() {
 
     const options = ['<option value="">— камера —</option>'].concat(
       state.cameras.map((cam) =>
-        `<option value="${escapeHtml(cam.serial)}">${escapeHtml(cam.label)}${cam.model ? ' · ' + escapeHtml(cam.model) : ''}</option>`
+        `<option value="${escapeHtml(cam.serial)}">${escapeHtml(cam.label)}</option>`          // тип камеры виден в «Источниках»
       )
     );
     select.innerHTML = options.join('');
     select.value = tile.serial || '';
+    const cam = wallSource(tile);
+    select.title = cam ? [cam.label, cam.model].filter(Boolean).join(' · ') : 'Камера в ячейке';
   });
 }
 
@@ -214,9 +215,14 @@ function renderTile(index) {
   if (badge) {
     // «переподключение…» приоритетнее «нет кадров»: это не зависшая камера,
     // а идущее восстановление связи (бэкенд сам переоткрывает поток)
-    badge.textContent = tile.connected
-      ? (tile.hidden ? '● скрыта' : (tile.reconnecting ? '● переподключение…' : (stalled ? '● нет кадров' : '● в эфире')))
-      : (source ? 'готова' : 'пусто');
+    // состояние — цветной точкой, словами в подсказке: шапка не должна закрывать картинку
+    const view = wallMode(tile);
+    const [state_, text] = view === 'shot' ? ['shot', 'картинка раз в 5 с'] : view === 'off' ? ['off', 'только анализ'] : tile.connected
+      ? (tile.reconnecting ? ['bad', 'переподключение…'] : (stalled ? ['bad', 'нет кадров'] : ['live', 'в эфире']))
+      : (source ? ['idle', tile.stopped ? 'отключена' : 'готова'] : ['', '']);
+    badge.dataset.state = state_;
+    badge.title = text;
+    badge.setAttribute('aria-label', text);
   }
 
   el.classList.toggle('is-live', tile.connected && !stalled);
@@ -242,20 +248,24 @@ function renderTile(index) {
   if (recLight) recLight.classList.toggle('is-active', isRtsp && !!tile.light && tile.connected);
   if (recZoom) recZoom.classList.toggle('is-active', zoomOn && tile.connected);
 
-  if (!tile.connected) {
-    tile.hidden = false;
-    tile.markupOff = false;
-    if (frame) { frame.classList.add('hidden'); frame.src = ''; }
-    if (placeholder) { placeholder.textContent = 'NO CAMERA'; placeholder.classList.remove('hidden'); }
-    tile.regionMode = false;
-  } else if (tile.hidden) {
-    if (frame) frame.classList.add('hidden');
-    if (placeholder) { placeholder.textContent = 'КАРТИНКА СКРЫТА'; placeholder.classList.remove('hidden'); }
-    tile.regionMode = false;
-  } else {
+  if (!tile.connected) { tile.hidden = false; tile.markupOff = false; }
+  const mode = wallMode(tile);
+  if (mode === 'live') {
     if (placeholder) placeholder.classList.add('hidden');
     if (frame) frame.classList.remove('hidden');
+  } else if (mode === 'shot' && tile.previewUrl && tile.previewSerial === tile.serial) {
+    if (frame) { if (frame.getAttribute('src') !== tile.previewUrl) frame.src = tile.previewUrl; frame.classList.remove('hidden'); }
+    if (placeholder) placeholder.classList.add('hidden');
+    tile.regionMode = false;
+  } else {
+    if (frame) { frame.classList.add('hidden'); if (frame.getAttribute('src')) frame.src = ''; }
+    if (placeholder) {
+      placeholder.textContent = mode === 'shot' ? 'ЖДУ КАДР…' : mode === 'off' ? 'ИДЁТ АНАЛИЗ' : tile.stopped ? 'ОТКЛЮЧЕНА' : 'NO CAMERA';
+      placeholder.classList.remove('hidden');
+    }
+    tile.regionMode = false;
   }
+  el.dataset.mode = mode || '';
   el.classList.toggle('is-view-hidden', !!tile.hidden);
 
   applyTileRegionUI(index); // кнопка «зум областью» и слой рамки
@@ -288,9 +298,10 @@ function assignSource(index, serial) {
     tile.connected = false; tile.photo = false; tile.video = false;
   }
 
+  if (tile.serial !== serial) { wallDropPreview(tile); tile.view = (serial && WALL.modes[serial]) || null; tile.stopped = false; }
   tile.serial = serial;
   tile.kind = source ? source.kind : null;
-  renderTile(index);
+  wallRender();
   setFocus(index);
   log.info('Камера назначена на ячейку', { tile: index, serial });
   saveMultiLayoutSoon();

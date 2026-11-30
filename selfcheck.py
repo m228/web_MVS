@@ -369,7 +369,7 @@ MODULES = [
     "save_settings", "plate_config", "sv_source", "opcua_client", "plc_source", "stage_map", "microscope_plc", "m1_blackbox", "microscope_fsm",
     "microscope_service", "cv_analyzer", "cv_volume", "substages", "db", "report", "boil_compare", "cv_fracture", "cv_client", "video_client", "motion_client", "level_client", "services", "delta_update", "cv_store", "boil_archive", "fracture_lab", "approach_advice", "cv_pipeline", "model_check", "boil_anomaly", "other_plants", "cam_events", "cam_monitor", "cam_report", "sysmon", "motion_sync", "camera_core.mjpeg", "host_load", "perf_stats", "day_capture", "enroll_client",
     "updater", "update_health", "auto_update", "autostart", "diag", "net_diag", "console_guard", "sqlite_guard", "crash_report", "crash_guard", "app", "mvsdk",
-    "scan_service", "scan_grab",
+    "scan_service", "scan_grab", "ui_store", "preview_cache", "multi_config",
 ]
 THIRD_PARTY = ["cv2", "numpy", "fastapi", "starlette", "uvicorn", "pymodbus", "harvesters", "genicam",
                "pydantic", "multipart", "asyncua", "asyncua.sync", "cryptography"]
@@ -1546,7 +1546,8 @@ def _motion_service():
     assert 'id="multiAutostartToggle"' in mh and mh.index("12-autostart.js") < mh.index("09-init.js"), "галочка автостарта мультипросмотра и её модуль до init"
     assert all(('id="%s"' % el) in mh for el in ("cameraJournalBtn", "cameraJournalModal", "cjList", "cjReport", "crList")) and mh.index("13-journal.js") < mh.index("09-init.js"), "журнал камер и его модуль до init"
     assert ">КЗ<" in mh and all(('data-md-tab="%s"' % t) in mh for t in ("zones", "plc")), "кнопка «КЗ» и вкладки панели (зоны+тренды, ПЛК+сценарии+группы)"
-    assert all(('data-layout="%d"' % n) in mh for n in (1, 2, 4, 6, 8)), "раскладки 1/2/4/6/8"
+    wall = (Path(BUNDLE_DIR) / "page" / "static" / "js" / "multi" / "25-wall.js").read_text(encoding="utf-8")
+    assert 'id="mwLess"' in mh and 'id="mwMore"' in mh and "counts: [1, 2, 4, 6, 8, 12, 16], maxLive: 4" in wall, "камер на экране 1–16, живых не больше четырёх"
     mj = (Path(BUNDLE_DIR) / "page" / "static" / "js" / "multi")
     assert "mdHelp(MD_TREND_HELP)" in (mj / "11-motion-dock.js").read_text(encoding="utf-8"), "в панели КЗ пояснения к трендам — в значке «?», а не абзацами"
     assert all(x in (mj / "11-motion-dock.js").read_text(encoding="utf-8") for x in ("data-f=\"fon\"", "data-f=\"foff\"", "mdIpTag(")), "в панели КЗ: кадров подряд (вкл/выкл) у зоны и IP камеры в скобках"

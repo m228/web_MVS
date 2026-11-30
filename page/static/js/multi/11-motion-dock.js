@@ -254,7 +254,7 @@ function renderMotionDock() {
   if (dock.hidden) return;
   const { source, cam } = mdCamera();
   const all = mode === 'all';
-  if (MD.tab !== 'zones' && MD.tab !== 'plc' && MD.tab !== 'cams' && MD.tab !== 'level' && MD.tab !== 'shafts' && MD.tab !== 'juice') MD.tab = 'zones';
+  if (MD.tab !== 'zones' && MD.tab !== 'plc' && MD.tab !== 'cams' && MD.tab !== 'level' && MD.tab !== 'shafts' && MD.tab !== 'juice' && MD.tab !== 'config') MD.tab = 'zones';
 
   const cams = mdCfgCams();
   // вкладки «Уровень / Сок / Валы» есть, только когда это размечено (кнопки «Разметить …» в шапке); нет разметки — нет вкладки
@@ -304,6 +304,9 @@ function renderMotionDock() {
     if (MD.editGrp) { mdGeRestore(); mdSyncGroupEditor(); }
   } else if (MD.tab === 'cams') {
     body.innerHTML = mdCamsTabHtml();
+  } else if (MD.tab === 'config') {
+    body.innerHTML = mcTabHtml();
+    if (!MC.current) mcLoadCurrent();
   } else if (MD.tab === 'shafts') {
     body.innerHTML = mdShaftsTabHtml();
     mdShaftsHist(true);

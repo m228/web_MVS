@@ -134,6 +134,20 @@ function tileMotionStatusText(st) {
   return '';
 }
 
+// ошибка на значке КЗ — треугольник с подсказкой: оранжевый — анализа нет совсем (нет кадров, связи, сервиса, битый поток),
+// жёлтый — всё остальное (результаты устарели, мало данных)
+const MV_BADGE_SEVERE = /нет кадров|нет связи|не подключ|не запущен|битый|серы|не открыва|ошибка/i;
+const MV_WARN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 21H2z"/><path class="mark" d="M12 10v5M12 17.6v.2"/></svg>';
+
+function mvPaintBadge(badge, problem, title) {
+  const level = !problem ? '' : MV_BADGE_SEVERE.test(problem) ? 'severe' : 'warn';
+  if (badge.dataset.level !== level || !badge.firstChild) {      // перерисовываем только при смене: подсказка не мигает
+    badge.dataset.level = level;
+    badge.innerHTML = 'КЗ' + (level ? MV_WARN_SVG : '');
+  }
+  if (badge.title !== title) { badge.title = title; badge.setAttribute('aria-label', title); }
+}
+
 function drawMotionTile(index) {
   const tile = state.tiles[index];
   const el = getTileEl(index);
@@ -159,16 +173,15 @@ function drawMotionTile(index) {
 
   // картинка скрыта, а зоны КЗ есть — на чёрном экране только они (с названием и значением), надпись «картинка скрыта» не мешает
   const ph = el.querySelector('[data-tile-placeholder]');
-  if (ph && tile.connected && tile.hidden) ph.classList.toggle('hidden', !!(on && cam.zones.some((z) => z.enabled !== false)));
+  if (ph && wallMode(tile) === 'off') ph.classList.toggle('hidden', !!(on && cam.zones.some((z) => z.enabled !== false)));
 
   if (badge) {
     badge.hidden = !on;
     if (on) {
       const total = (st && st.zones ? st.zones.filter((z) => z.enabled !== false).length : cam.zones.length);
       const act = st && st.zones ? st.zones.filter((z) => z.bit === 1).length : 0;
-      badge.textContent = problem ? 'КЗ · ' + problem : 'КЗ ' + act + '/' + total;
+      mvPaintBadge(badge, problem, problem ? 'КЗ: ' + problem : 'КЗ работает: активных зон ' + act + ' из ' + total);
       badge.classList.toggle('is-active', !problem);
-      badge.classList.toggle('is-bad', !!problem);
     }
   }
 

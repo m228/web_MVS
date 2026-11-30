@@ -124,6 +124,14 @@ def test_multi_layout_roundtrip_and_validation(data_dir):
     assert "error" in json.loads(get("/api/multi/layout", "layout=0&tiles=[]")[1])
 
 
+def test_multi_config_export_and_preview_routes(data_dir):
+    import json
+    status, body = get("/api/multi/config_export")
+    data = json.loads(body)
+    assert status == 200 and data["kind"] == "maxvision-multi" and {"layout", "show", "cameras", "save"} <= set(data["sections"])
+    assert get("/api/rtsp/preview", "serial_number=nope")[0] == 204
+
+
 def test_alive_and_crash_report_endpoints(data_dir, monkeypatch):
     # /api/alive опрашивают сторож и каждая страница; отчёт отдаётся только по id из списка вылетов
     import io

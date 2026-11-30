@@ -411,7 +411,7 @@ def test_manifest_and_icons_are_public(srv):
     code, body, hdr = srv.call("GET", "/manifest.webmanifest", password=None)
     m = json.loads(body)
     assert code == 200 and hdr["content-type"].startswith("application/manifest+json")
-    assert m["name"] == "web_MVS панель" and m["display"] == "standalone" and m["start_url"] == "/"
+    assert m["name"] == "MaxVision панель" and m["display"] == "standalone" and m["start_url"] == "/"
     for icon in m["icons"]:
         c, data, h = srv.call("GET", icon["src"], password=None)
         assert c == 200 and h["content-type"] == "image/png" and _png_size(data) == tuple(int(x) for x in icon["sizes"].split("x"))
@@ -421,7 +421,7 @@ def test_manifest_and_icons_are_public(srv):
 
 
 def test_panel_html_is_self_contained_app_page():
-    assert 'rel="manifest"' in PANEL and "/icon-192.png" in PANEL and "<title>web_MVS панель</title>" in PANEL
+    assert 'rel="manifest"' in PANEL and "/icon-192.png" in PANEL and "<title>MaxVision панель</title>" in PANEL
     assert "http://" not in PANEL and "https://" not in PANEL, "панель не тянет ничего с чужих адресов (CDN может быть закрыт, и это утечка адреса)"
     assert "document.title" in PANEL, "в заголовке окна считаются заводы с проблемами"
 

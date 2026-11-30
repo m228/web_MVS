@@ -3,138 +3,169 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Главная</title>
+  <title>Главная · MaxVision</title>
+  <link rel="icon" href="/static/icon/maxvision.svg" />
   <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/brand.css" />
+  <link rel="stylesheet" href="/static/home.css" />
   <script src="/static/js/logger.js"></script>
-  <script src="/static/js/theme.js" defer></script>
+  <script src="/static/js/theme.js"></script>
+  <script src="/static/js/brand.js" defer></script>
+  <script src="/static/js/cursor.js" defer></script>
 </head>
-<body>
+<body class="mv-home">
+  <canvas id="mvWeb" aria-hidden="true"></canvas>
   <div class="layout">
     <main class="content">
       <div class="app-shell">
-        <header class="topbar">
-          <div class="theme-panel">
-            <span class="theme-panel__label">Тема интерфейса</span>
-            <div class="theme-switcher" data-theme-switcher></div>
-          </div>
+        <header class="topbar mv-topbar" data-brand></header>
 
-          <div class="brand-slot" aria-label="Логотип компании">
-            <div class="brand-slot__logo-wrap">
-              <a class="brand-link" href="https://max-automation.ru/" target="_blank" rel="noopener" title="Перейти на сайт Maximum Automation">
-                <img
-                  class="brand-logo"
-                  data-theme-logo
-                  data-logo-light="/static/icon/Logo_Black.png"
-                  data-logo-dark="/static/icon/Logo_White.png"
-                  src="/static/icon/Logo_Black.png"
-                  alt="MA logo"
-                />
-              </a>
-            </div>
-          </div>
-        </header>
-
-        <section class="card page-hero">
-          <div class="page-hero__content">
-            <p class="page-hero__eyebrow">Панель мониторинга</p>
-            <h1 class="page-hero__title">Главная</h1>
-            <p class="page-hero__subtitle">
-              Единый экран для проверки драйвера, просмотра найденных камер и быстрого доступа
-              к подключению и изменению сетевых параметров.
-            </p>
-          </div>
-
-          <div class="page-hero__actions page-hero__actions--grid">
-            <a href="/multi" class="btn btn-multi" title="Мультипросмотр камер">Мульти</a>
-            <span class="micro-gate">
-              <label class="micro-gate__chk" title="Включить/выключить микроскоп (плата, ПЛК, автоцикл). Выкл — приложение не связывается с платой микроскопа.">
-                <input type="checkbox" id="microEnabledChk" />
-                <span class="micro-gate__box"></span>
-              </label>
-              <a href="/microscope" id="microBtn" class="btn btn-micro" title="Микроскоп варки">Микроскоп</a>
-            </span>
-            <a href="/scan" class="btn btn-secondary" title="Найти RTSP-камеры в подсети и добавить">Scan Camera</a>
-            <a href="/network" class="btn btn-net" title="Оптимизация сети для нескольких GigE-камер">Сеть камер</a>
-            <a href="/monitor" class="btn btn-secondary" title="Пульс ПК: перезапуски, тревоги, связь с сервером">Мониторинг</a>
-            <button type="button" id="logsBtn" class="btn toolbar-btn--logs" title="Открыть журнал">
-              Логи
-              <span class="log-counter" id="logCounter">0</span>
-            </button>
-          </div>
-        </section>
-
-        <section class="stats-grid">
-          <article class="card metric-card">
-            <span class="metric-card__label">Текущее время</span>
-            <strong class="metric-card__value" id="time">--:--:--</strong>
-          </article>
-
-          <article class="card metric-card">
-            <span class="metric-card__label">Статус драйвера</span>
-            <strong class="metric-card__value" id="status">
-              <span class="status-chip">Проверка...</span>
-            </strong>
-          </article>
-
-          <article class="card metric-card">
-            <span class="metric-card__label">Кол-во камер</span>
-            <strong class="metric-card__value" id="count_cams">0</strong>
-            <span class="metric-card__hint">Устройства, найденные в сети</span>
-          </article>
-
-          <article class="card metric-card" id="autostartCard">
-            <span class="metric-card__label">Автозапуск</span>
-            <label class="switch-toggle" title="Запускать программу при входе в Windows (задача планировщика с правами администратора)">
-              <span class="switch">
-                <input type="checkbox" id="autostartSwitch" />
-                <span class="switch-track"></span>
-              </span>
-              <span class="switch-label" id="autostartLabel">Проверка…</span>
+        <nav class="d-nav" aria-label="Разделы">
+          <a data-w="multi" class="card d-tile d-tile--multi" href="/multi" title="Мультипросмотр камер">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><rect class="a" x="6" y="9" width="16" height="13" rx="3"/><rect class="b" x="26" y="9" width="16" height="13" rx="3"/><rect class="c" x="6" y="26" width="16" height="13" rx="3"/><rect class="d" x="26" y="26" width="16" height="13" rx="3"/></svg>
+            <b>Мультипросмотр</b><small>все камеры и зоны</small>
+          </a>
+          <div data-w="micro" class="card d-tile d-tile--micro">
+            <a href="/microscope" id="microBtn" class="d-tile__link" title="Микроскоп варки" aria-label="Микроскоп"></a>
+            <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="lens" cx="21" cy="21" r="13"/><path d="M31 31l10 10"/><path class="cr" d="M21 14l6 4v7l-6 4-6-4v-7z"/></svg>
+            <b>Микроскоп</b><small>варка и кристаллы</small>
+            <label class="d-mini" title="Включить/выключить микроскоп (плата, ПЛК, автоцикл). Выкл — приложение не связывается с платой микроскопа.">
+              <input type="checkbox" id="microEnabledChk" /><span></span>
             </label>
-            <span class="metric-card__hint" id="autostartHint">При входе в Windows</span>
+          </div>
+          <a data-w="scan" class="card d-tile d-tile--scan" href="/scan" title="Найти RTSP-камеры в подсети и добавить">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><circle class="in" cx="24" cy="24" r="8"/><path class="sw" d="M24 24L36 12"/><circle class="hit" cx="31" cy="30" r="2.5"/></svg>
+            <b>Поиск камер</b><small>найти и добавить</small>
+          </a>
+          <a data-w="net" class="card d-tile d-tile--net" href="/network" title="Оптимизация сети для нескольких GigE-камер">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path class="l" d="M24 12L11 34M24 12l13 22M11 34h26"/><circle class="n1" cx="24" cy="12" r="5"/><circle class="n2" cx="11" cy="34" r="5"/><circle class="n3" cx="37" cy="34" r="5"/></svg>
+            <b>Сеть камер</b><small>ускорение приёма</small>
+          </a>
+          <a data-w="mon" class="card d-tile d-tile--mon" href="/monitor" title="Пульс ПК: перезапуски, тревоги, связь с сервером">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="9" width="36" height="28" rx="5"/><path class="beat" d="M10 24h8l3-8 6 15 3-7h8"/></svg>
+            <b>Мониторинг</b><small>пульс ПК и тревоги</small>
+          </a>
+        </nav>
+
+        <section class="d-grid">
+          <article data-w="sys" class="card d-card d-sys">
+            <div class="d-clock"><strong id="dTime">--:--</strong><i id="dSec">--</i></div>
+            <p class="d-date" id="dDate"></p>
+            <div id="status"><span class="d-pill"><u></u>Проверяю драйвер…</span></div>
+            <dl class="d-facts">
+              <div><dt>без перезапуска</dt><dd id="dUptime">—</dd></div>
+              <div><dt>свободно на диске</dt><dd id="dDisk">—</dd></div>
+            </dl>
           </article>
 
-          <article class="card metric-card metric-card--update" id="updateCard">
-            <span class="metric-card__label">Версия</span>
-            <strong class="metric-card__value" id="updateCurrent">—</strong>
-            <div class="update-status" id="updateStatus"></div>
-            <div class="update-actions" id="updateActions"></div>
-            <button type="button" id="updateCheckBtn" class="btn-secondary update-check-btn">Проверить обновления</button>
-            <button type="button" id="updateChooseBtn" class="btn-secondary update-check-btn" title="Выбрать, что обновлять: основное приложение и дополнения">Что обновить…</button>
+          <article data-w="cams" class="card d-card d-cams">
+            <header><h3>Камеры</h3>
+              <button type="button" id="refreshCamsBtn" class="d-icon" title="Обновить список камер" aria-label="Обновить список камер"><svg viewBox="0 0 24 24"><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15M23 4v6h-6M1 20v-6h6"/></svg></button></header>
+            <div class="d-cams__body">
+              <div class="d-donut">
+                <svg viewBox="0 0 120 120">
+                  <circle class="bg" cx="60" cy="60" r="48"/>
+                  <circle class="seg gige" id="dSegGige" cx="60" cy="60" r="48" pathLength="100" stroke-dasharray="0 100"/>
+                  <circle class="seg rtsp" id="dSegRtsp" cx="60" cy="60" r="48" pathLength="100" stroke-dasharray="0 100"/>
+                </svg>
+                <div><b id="dCamTotal">0</b><small>камер</small></div>
+              </div>
+              <ul class="d-legend">
+                <li title="GigE-камеры, найденные в сети"><i class="gige"></i><span>GigE</span><b id="count_cams">0</b></li>
+                <li title="RTSP-камеры в базе программы"><i class="rtsp"></i><span>RTSP</span><b id="dCamRtsp">0</b></li>
+                <li title="Сколько камер этот ПК принимает прямо сейчас"><i class="live"></i><span>в приёме сейчас</span><b id="dCamLive">—</b></li>
+              </ul>
+            </div>
+          </article>
+
+          <article data-w="auto" class="card d-card d-auto" id="autostartCard">
+            <h3>Автозапуск</h3>
+            <label class="d-power" title="Запускать программу при входе в Windows (задача планировщика с правами администратора)">
+              <input type="checkbox" id="autostartSwitch" aria-label="Автозапуск" />
+              <svg class="ring" viewBox="0 0 120 120"><circle cx="60" cy="60" r="54" pathLength="100"/></svg>
+              <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></svg>
+            </label>
+            <p><b id="autostartLabel">Проверка…</b><small id="autostartHint">При входе в Windows</small></p>
+          </article>
+
+          <article data-w="micro" class="card d-card d-micro" id="dMicro">
+            <header><h3>Микроскоп</h3>
+              <span class="d-pill" id="dPlate"><u></u>плата</span><span class="d-pill" id="dPlc"><u></u>ПЛК</span><span class="d-pill" id="dCv"><u></u>анализ</span></header>
+            <div class="d-micro__body">
+              <div class="d-boil">
+                <p class="d-stage">Стадия <b id="dStage">—</b></p>
+                <p class="d-stage">Идёт варка <b id="dCook">—</b></p>
+                <div class="d-bar"><i id="dStageBar"></i></div>
+                <div class="d-probe">
+                  <small id="dProbeAge">проб пока нет</small>
+                  <div><span><b id="dProbeSize">—</b> мкм</span><span><b id="dProbeFines">—</b> % мука</span></div>
+                </div>
+              </div>
+              <div class="d-params">
+                <div><small>СВ</small><b data-plc="sv" data-d="1">—</b><em>%</em></div>
+                <div><small>Температура</small><b data-plc="temp_app" data-d="0">—</b><em>°C</em></div>
+                <div><small>Разрежение</small><b data-plc="press_top" data-d="1">—</b><em>бар</em></div>
+                <div><small>Давление снизу</small><b data-plc="press_bot" data-d="1">—</b><em>бар</em></div>
+                <div><small>Уровень</small><b data-plc="level" data-d="0">—</b><em>%</em></div>
+                <div><small>Ток циркулятора</small><b data-plc="current" data-d="0">—</b><em>A</em></div>
+              </div>
+              <div class="d-valves">
+                <div data-valve="v_syrup" hidden><span>Сироп</span><i><u></u></i><b></b></div>
+                <div data-valve="v_water" hidden><span>Вода</span><i><u></u></i><b></b></div>
+                <div data-valve="v_product" hidden><span>Продукт</span><i><u></u></i><b></b></div>
+              </div>
+            </div>
+            <div class="d-micro__off">Микроскоп выключен<small>включается переключателем на плитке «Микроскоп»</small></div>
+          </article>
+
+          <article data-w="srv" class="card d-card d-srv" id="updateCard">
+            <header><h3>Версии и сервисы</h3>
+              <button type="button" id="updateCheckBtn" class="d-icon" title="Проверить обновления" aria-label="Проверить обновления"><svg viewBox="0 0 24 24"><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15M23 4v6h-6M1 20v-6h6"/></svg></button>
+              <button type="button" id="updateChooseBtn" class="d-icon d-gear" title="Что обновить: основное приложение и дополнения" aria-label="Что обновить"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5l1.4 2.7 3-.6.6 3 2.7 1.4-1.6 2.5 1.6 2.5-2.7 1.4-.6 3-3-.6-1.4 2.7-1.4-2.7-3 .6-.6-3-2.7-1.4 1.6-2.5L4.3 9l2.7-1.4.6-3 3 .6z"/></svg></button></header>
+            <div class="d-app">
+              <img src="/static/icon/maxvision.svg" alt="" />
+              <div><b>MaxVision</b><small>основное приложение</small></div>
+              <strong id="updateCurrent">—</strong>
+            </div>
+            <div class="d-upd"><div class="update-status" id="updateStatus"></div><div class="update-actions" id="updateActions"></div></div>
+            <ul class="d-services" id="dServices"></ul>
+          </article>
+
+          <article data-w="load" class="card d-card d-load">
+            <header><h3>Нагрузка ПК</h3><span class="d-note">процессор за 2 минуты</span></header>
+            <div class="d-gauges">
+              <div class="d-gauge" style="--c:#0080f8"><svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="32" pathLength="100"/><circle class="v" id="gCpu" cx="40" cy="40" r="32" pathLength="100"/></svg><b id="vCpu">—</b><small>процессор</small></div>
+              <div class="d-gauge" style="--c:#ff2b2b"><svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="32" pathLength="100"/><circle class="v" id="gGpu" cx="40" cy="40" r="32" pathLength="100"/></svg><b id="vGpu">—</b><small>видеоядро</small></div>
+              <div class="d-net"><b id="vNet">—</b><small>Мбит/с с камер</small></div>
+            </div>
+            <svg class="d-spark" viewBox="0 0 300 60" preserveAspectRatio="none"><path class="area" id="sparkArea"/><path class="line" id="sparkLine"/></svg>
+          </article>
+
+          <article data-w="table" class="card d-card d-table">
+            <header><h3>Устройства</h3>
+              <label class="d-mini d-mini--text" title="Показать все записи интерфейсов камеры"><input type="checkbox" id="showAllCamsBtn" /><span></span>все записи</label></header>
+            <div class="d-scroll"><table><tbody id="table"></tbody><tbody id="dRtspRows"></tbody></table></div>
+          </article>
+
+          <article data-w="log" class="card d-card d-log" id="dLogCard">
+            <header><h3>События</h3>
+              <div class="d-chips"><button type="button" class="on" data-f="all">все</button><button type="button" data-f="warn">важные</button></div>
+              <button type="button" id="logsBtn" class="d-chips__more" title="Подробный журнал: фильтры, данные событий, сохранить в файл">подробно <span class="log-counter" id="logCounter">0</span></button></header>
+            <ol id="dLog"></ol>
+          </article>
+
+          <article data-w="alerts" class="card d-card d-alerts">
+            <header><h3>Тревоги и связь</h3><span class="d-pill" id="dSend"><u></u>—</span></header>
+            <a class="d-calm" id="dCalm" href="/monitor"><svg viewBox="0 0 48 48"><path d="M24 5l15 6v11c0 10-6.5 17-15 21-8.5-4-15-11-15-21V11z"/><path class="tick" d="M16.5 24l5.5 5.5 10-11"/><path class="bang" d="M24 15v12M24 33v.5"/></svg><div><b id="dAlertTitle">—</b><small id="dAlertNote"></small></div></a>
+            <ul class="d-starts" id="dStarts"></ul>
           </article>
         </section>
 
-        <section class="card table-card">
-          <div class="section-header">
-            <div>
-              <p class="section-subtitle">Обнаруженные устройства</p>
-              <h2>Камеры</h2>
-            </div>
-            <div class="section-header__tools">
-              <button type="button" id="refreshCamsBtn" class="icon-btn" title="Обновить список камер" aria-label="Обновить список камер">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
-              </button>
-              <label class="show-all-toggle" title="Показать все записи интерфейсов камеры">
-                <input type="checkbox" id="showAllCamsBtn" />
-                <span class="show-all-toggle__switch"></span>
-              </label>
-            </div>
-          </div>
-
-          <div class="table-wrap">
-            <table class="camera-table">
-              <thead>
-                <tr>
-                  <th>Камера / серийник</th>
-                  <th>Статус</th>
-                  <th>IP-адрес</th>
-                  <th>Действия</th>
-                </tr>
-              </thead>
-              <tbody id="table"></tbody>
-            </table>
-          </div>
-        </section>
+        <div class="d-foot">
+          <button type="button" id="dWebBtn">Паутина: вкл</button>
+          <button type="button" id="dCursorBtn">Своя мышка: вкл</button>
+          <button type="button" id="mvReset">Сбросить расположение</button>
+        </div>
 
         <section class="card debug-console hidden" id="debugConsoleSection" aria-live="polite">
           <div class="debug-console__header">
@@ -308,6 +339,10 @@
   <script src="/static/js/api.js"></script>
   <script src="/static/js/update-state.js"></script>
   <script src="/static/js/ui.js"></script>
+  <script src="/static/js/stage-names.js"></script>
+  <script src="/static/js/home/web.js" defer></script>
+  <script src="/static/js/home/widgets.js" defer></script>
+  <script src="/static/js/home/dash.js" defer></script>
   <script src="/static/js/index.js"></script>
 </body>
 </html>

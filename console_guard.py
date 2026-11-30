@@ -1,6 +1,6 @@
 """Защита консольного окна и файловый журнал собранного exe.
 
-Зачем. web_MVS.exe — консольное приложение: у него есть окно консоли, и вывод uvicorn/print идёт туда. Две беды:
+Зачем. MaxVision.exe — консольное приложение: у него есть окно консоли, и вывод uvicorn/print идёт туда. Две беды:
 
 1. QuickEdit. Клик мышью по окну консоли включает «выделение», и ближайшая запись в консоль зависает, пока не нажмут Enter/Esc.
    uvicorn пишет строку на каждый запрос прямо в потоке обработки — замирает весь сервер: страница «Failed to fetch», пульса нет.
@@ -196,7 +196,7 @@ def install(data_dir, version: str = "", crash_dump: bool = True, register_exit:
         except Exception:
             pass
     log_thread_errors()
-    print("=== web_MVS %s: запуск, pid %d, аргументы %s ===" % (version or "?", os.getpid(), sys.argv[1:]))
+    print("=== MaxVision %s: запуск, pid %d, аргументы %s ===" % (version or "?", os.getpid(), sys.argv[1:]))
     if register_exit:
         atexit.register(lambda: print("=== выход (штатный) ==="))
     return path

@@ -1,5 +1,5 @@
 @echo off
-rem Update web_MVS from the latest GitHub release (also first-time install).
+rem Update MaxVision from the latest GitHub release (also first-time install).
 rem Shows installed and latest version, stops the app, replaces files, starts it again and waits until it answers.
 rem Lives in the install root next to run.bat. User data (dataset\, Videos\, cv_history\, plate_config.json ...) is kept.
 rem Without options it shows a menu: main app + add-ons (CV microscope, microscope video, CV RTSP / motion); the last choice is remembered.

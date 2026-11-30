@@ -1,7 +1,7 @@
-﻿# Обновление web_MVS одним запуском (update.bat): показывает установленную и последнюю версию, останавливает приложение,
+﻿# Обновление MaxVision одним запуском (update.bat): показывает установленную и последнюю версию, останавливает приложение,
 # заменяет файлы, запускает его снова и ждёт, пока оно поднимется. Если новая версия не поднялась — откатывает старую.
 # Данные (dataset\, Videos\, rtsp_cameras.json, cv_history\, cv_results\, plate_config.json) не трогает: заменяются только
-# web_MVS.exe, _internal\ и файлы из архива (run.bat, UpdaterCV...). Работает и как первичная установка.
+# MaxVision.exe (и его копия web_MVS.exe), _internal\ и файлы из архива (run.bat, UpdaterCV...). Работает и как первичная установка.
 #
 # Параметры (обычно не нужны):
 #   -ZipPath <файл>   готовый архив web_MVS_v*.zip вместо скачивания (когда GitHub недоступен: скачали на другой машине)
@@ -248,13 +248,27 @@ function Save-Download([string]$url, [string]$out, [int64]$size = 0, [string]$sh
 }
 
 # ---------- запуск и остановка приложения ----------
-function Stop-App([string]$exePath) {
-    $procs = @(Get-Process -Name 'web_MVS' -ErrorAction SilentlyContinue)
+# MaxVision.exe — основное имя, web_MVS.exe — прежнее (копия лежит в каждом архиве). Приложение может работать под любым.
+$ExeNames = @('MaxVision.exe', 'web_MVS.exe')
+
+function Get-AppExe([string]$root) {
+    foreach ($n in $ExeNames) { $f = Join-Path $root $n; if (Test-Path -LiteralPath $f) { return $f } }
+    return $null
+}
+
+function Get-AppProcess {
+    # web_MVS — как раньше, все; MaxVision — только из папки установки (так может называться и чужая программа)
+    @(Get-Process -Name 'web_MVS' -ErrorAction SilentlyContinue)
+    @(Get-Process -Name 'MaxVision' -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) })
+}
+
+function Stop-App {
+    $procs = @(Get-AppProcess)
     if ($procs.Count -eq 0) { Log 'приложение не запущено'; return }
-    Log ("останавливаю web_MVS (процессов: {0})..." -f $procs.Count)
+    Log ("останавливаю приложение (процессов: {0})..." -f $procs.Count)
     $procs | Stop-Process -Force -ErrorAction SilentlyContinue
     for ($i = 0; $i -lt 40; $i++) {                      # до 20 с ждём, пока процесс исчезнет и освободит файлы
-        if (@(Get-Process -Name 'web_MVS' -ErrorAction SilentlyContinue).Count -eq 0) { Start-Sleep -Milliseconds 500; Log 'приложение остановлено'; return }
+        if (@(Get-AppProcess).Count -eq 0) { Start-Sleep -Milliseconds 500; Log 'приложение остановлено'; return }
         Start-Sleep -Milliseconds 500
     }
     throw 'приложение не остановилось за 20 секунд'
@@ -273,7 +287,7 @@ function Write-CrashDiag([string]$root, [datetime]$since, $proc) {
     } else { Log 'журнала приложения (logs\app.log) нет — приложение ничего не успело записать или это версия без журнала' 'Yellow' }
     try {
         $ev = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; StartTime = $since } -MaxEvents 10 -ErrorAction Stop |
-            Where-Object { $_.Message -match 'web_MVS' } | Select-Object -First 1
+            Where-Object { $_.Message -match 'web_MVS|MaxVision' } | Select-Object -First 1
         if ($ev) { Log ('запись Windows о падении: ' + ((($ev.Message -split "`r?`n") | Select-Object -First 4) -join ' | ')) 'Yellow' }
     } catch {}
 }
@@ -287,22 +301,22 @@ function Test-AppCrashed([string]$root, [datetime]$since) {
 function Start-AppAndWait([string]$root, [string]$expectVersion, [int]$stableSec = 0) {
     # Запускает exe и ждёт ответа сервера нужной версии, затем $stableSec секунд следит, что процесс жив и отвечает.
     # $true — поднялось и держится. При сбое пишет в update.log, что известно о причине (Write-CrashDiag).
-    $exe = Join-Path $root 'web_MVS.exe'
-    if (-not (Test-Path -LiteralPath $exe)) { Log 'ОШИБКА: web_MVS.exe не найден' 'Red'; return $false }
+    $exe = Get-AppExe $root
+    if (-not $exe) { Log 'ОШИБКА: MaxVision.exe не найден' 'Red'; return $false }
     Log 'запускаю приложение...'
     $started = Get-Date
     # Окно консоли приложения — СВЁРНУТЫМ. Обычное всплывало поверх экрана ровно тогда, когда оператор смотрит на страницу, клик
     # попадал в консоль, включался QuickEdit и приложение замирало на записи в консоль («Failed to fetch», пульса нет).
     $sp = @{ FilePath = $exe; WorkingDirectory = $root; WindowStyle = 'Minimized'; PassThru = $true }
     if ($NoBrowser) { $sp.ArgumentList = @('--no-open') }
-    try { $p = Start-Process @sp } catch { Log ("не удалось запустить web_MVS.exe: " + $_.Exception.Message) 'Yellow'; return $false }
+    try { $p = Start-Process @sp } catch { Log ("не удалось запустить приложение: " + $_.Exception.Message) 'Yellow'; return $false }
     $null = $p.Handle                                    # без этого Windows PowerShell 5.1 не отдаёт ExitCode после выхода процесса
     $deadline = $started.AddSeconds(90)
     $answered = $false
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 2
         if ($p.HasExited) {
-            Log ("процесс web_MVS завершился через {0:N0} с после запуска" -f ((Get-Date) - $started).TotalSeconds) 'Yellow'
+            Log ("процесс приложения завершился через {0:N0} с после запуска" -f ((Get-Date) - $started).TotalSeconds) 'Yellow'
             Write-CrashDiag $root $started $p
             return $false
         }
@@ -346,6 +360,28 @@ function Start-AppAndWait([string]$root, [string]$expectVersion, [int]$stableSec
     return $true
 }
 
+function Restore-OldAutostart([string]$root) {
+    # через XML schtasks: Get-ScheduledTask на части ПК задач в корне планировщика не видит
+    $f = $null
+    try {
+        $ErrorActionPreference = 'Continue'
+        $xml = (& schtasks.exe /Query /TN MaxVision /XML 2>$null) -join "`r`n"
+        if ($LASTEXITCODE -ne 0 -or -not $xml) { return }
+        $m = [regex]::Match($xml, '<Command>(.*?)</Command>')
+        $cur = [System.Net.WebUtility]::HtmlDecode($m.Groups[1].Value).Trim().Trim('"')
+        if ($cur -ne (Join-Path $root 'MaxVision.exe')) { return }                # задача про другую установку
+        $cmd = [System.Security.SecurityElement]::Escape('"' + (Join-Path $root 'web_MVS.exe') + '"')
+        $xml = $xml.Replace($m.Value, "<Command>$cmd</Command>") -replace '<URI>.*?</URI>', '<URI>\web_MVS</URI>'
+        $f = [IO.Path]::GetTempFileName()
+        [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
+        & schtasks.exe /Create /TN web_MVS /XML $f /F | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "schtasks /Create вернул $LASTEXITCODE" }
+        & schtasks.exe /Delete /TN MaxVision /F | Out-Null
+        Log 'автозапуск переведён на web_MVS.exe (ставится версия до переименования)'
+    } catch { Log ("не удалось вернуть задачу автозапуска: " + $_.Exception.Message + " — включите автозапуск на главной странице заново") 'Yellow' }
+    finally { if ($f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }
+}
+
 # ---------- основной поток ----------
 $tmp = Join-Path $env:TEMP ('web_mvs_upd_' + [Guid]::NewGuid().ToString('N'))
 $backup = Join-Path $Root '.update_backup'
@@ -367,7 +403,7 @@ function Invoke-Update {
         $za = [System.IO.Compression.ZipFile]::OpenRead($zipFile)
         try {
             $ent = $za.Entries | Where-Object { $_.FullName.Replace([string][char]92, '/') -eq '_internal/VERSION' } | Select-Object -First 1
-            if (-not $ent) { throw 'в архиве нет _internal/VERSION — это не архив web_MVS' }
+            if (-not $ent) { throw 'в архиве нет _internal/VERSION — это не архив MaxVision' }
             $sr = New-Object System.IO.StreamReader($ent.Open())
             $latest = $sr.ReadToEnd().Trim()
             $sr.Close()
@@ -424,11 +460,11 @@ function Invoke-Update {
     if (-not (Test-Path -LiteralPath (Join-Path $stage 'web_MVS.exe')) -or -not (Test-Path -LiteralPath (Join-Path $stage '_internal'))) { throw 'в архиве нет web_MVS.exe или _internal — архив неполный' }
 
     # --- остановить, заменить с откатом ---
-    Stop-App (Join-Path $Root 'web_MVS.exe')
+    Stop-App
     if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
     New-Item -ItemType Directory -Force -Path $backup | Out-Null
     Log 'сохраняю прежнюю версию на случай отката...'
-    foreach ($name in @('_internal', 'web_MVS.exe')) {
+    foreach ($name in @('_internal') + $ExeNames) {
         $src = Join-Path $Root $name
         if (Test-Path -LiteralPath $src) { Move-Item -LiteralPath $src -Destination (Join-Path $backup $name) -Force }
     }
@@ -448,16 +484,15 @@ function Invoke-Update {
             # одна повторная попытка: после обновления приложение бывало пропадало разово, помогал обычный перезапуск;
             # откатывать прежнюю версию из-за разового сбоя не нужно, а если упало и второй раз — откат ниже
             Log 'приложение не удержалось после запуска — останавливаю и запускаю ещё раз' 'Yellow'
-            Stop-App (Join-Path $Root 'web_MVS.exe')
+            Stop-App
             $up = Start-AppAndWait $Root $installed $StableSec
         }
     }
     if (-not $up) {
         Log 'новая версия не поднялась — возвращаю прежнюю' 'Red'
-        Stop-App (Join-Path $Root 'web_MVS.exe')
-        Remove-Item -LiteralPath (Join-Path $Root '_internal') -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath (Join-Path $Root 'web_MVS.exe') -Force -ErrorAction SilentlyContinue
-        foreach ($name in @('_internal', 'web_MVS.exe')) {
+        Stop-App
+        foreach ($name in @('_internal') + $ExeNames) { Remove-Item -LiteralPath (Join-Path $Root $name) -Recurse -Force -ErrorAction SilentlyContinue }
+        foreach ($name in @('_internal') + $ExeNames) {
             $b = Join-Path $backup $name
             if (Test-Path -LiteralPath $b) { Move-Item -LiteralPath $b -Destination (Join-Path $Root $name) -Force }
         }
@@ -467,6 +502,9 @@ function Invoke-Update {
         Start-AppAndWait $Root $back | Out-Null
         throw 'обновление не удалось, возвращена прежняя версия (подробности выше и в update.log)'
     }
+
+    # поставили версию до переименования (нет MaxVision.exe) — задачу автозапуска вернуть под прежние имя и exe
+    if (-not (Test-Path -LiteralPath (Join-Path $stage 'MaxVision.exe'))) { Restore-OldAutostart $Root }
 
     # скрипт обновления обновляем последним
     foreach ($name in @('update.ps1', 'update.bat')) {
@@ -571,7 +609,7 @@ function Test-VenvBroken([string]$venvDir) {
 # Один релиз GitHub несёт все архивы одной версии: web_MVS_v*.zip, cv_service_v*.zip, video_service_v*.zip, motion_service_v*.zip, level_service_v*.zip.
 # Что обновлять — выбирает меню (или -Components main,cv,video,motion,level); прошлый выбор помнится в update_choice.json.
 $ComponentDefs = @(
-    @{ Key = 'main';   Title = 'Основное приложение (web_MVS)';           Dir = '';               Asset = 'web_MVS_*.zip';       Marker = '';                Heavy = $false },
+    @{ Key = 'main';   Title = 'Основное приложение (MaxVision)';           Dir = '';               Asset = 'web_MVS_*.zip';       Marker = '';                Heavy = $false },
     @{ Key = 'cv';     Title = 'CV микроскопа (cv_service)';               Dir = 'cv_service';     Asset = 'cv_service_*.zip';    Marker = 'detector.py';     Heavy = $true },
     @{ Key = 'video';  Title = 'Видео-ролик микроскопа (video_service)';   Dir = 'video_service';  Asset = 'video_service_*.zip'; Marker = 'render.py';       Heavy = $false },
     @{ Key = 'motion'; Title = 'CV RTSP / движение (motion_service)';      Dir = 'motion_service'; Asset = 'motion_service_*.zip'; Marker = 'motion_engine.py'; Heavy = $false },
@@ -750,7 +788,7 @@ function Show-Menu {
 
 function Stop-Addon([string]$dir) {
     # останавливает сервис дополнения (процессы из его .venv и их дочерние) — файлы можно заменять;
-    # web_MVS (сторож services.py) сам поднимет сервис заново в течение минуты, а при перезапуске приложения — сразу
+    # приложение (сторож services.py) само поднимет сервис заново в течение минуты, а при перезапуске приложения — сразу
     $venv = (Join-Path $dir '.venv') + '\'
     $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($venv, [StringComparison]::OrdinalIgnoreCase) })
     if ($procs.Count -eq 0) { return }
@@ -911,7 +949,7 @@ function Invoke-All {
     foreach ($r in $script:addonResults) { $c = switch ($r.Status) { 'updated' { 'Green' } 'fail' { 'Red' } default { '' } }; Log ("{0}: {1}" -f (Get-ComponentDef $r.Key).Title, $r.Text) $c }
     $changed = @($script:addonResults | Where-Object { $_.Status -eq 'updated' }).Count
     if ($script:exitCode -eq 2 -and $changed -gt 0) { $script:exitCode = 0 }
-    if ($changed -gt 0 -and -not ($sel -contains 'main')) { Log 'сервисы дополнений поднимет web_MVS (в течение минуты); если приложение закрыто — запустите его' }
+    if ($changed -gt 0 -and -not ($sel -contains 'main')) { Log 'сервисы дополнений поднимет MaxVision (в течение минуты); если приложение закрыто — запустите его' }
 }
 
 try { Invoke-All }
@@ -920,9 +958,8 @@ catch {
     if ($script:swapped) {
         # сбой посреди замены: вернуть сохранённое, чтобы приложение не осталось без файлов
         try {
-            Remove-Item -LiteralPath (Join-Path $Root '_internal') -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath (Join-Path $Root 'web_MVS.exe') -Force -ErrorAction SilentlyContinue
-            foreach ($name in @('_internal', 'web_MVS.exe')) {
+            foreach ($name in @('_internal') + $ExeNames) { Remove-Item -LiteralPath (Join-Path $Root $name) -Recurse -Force -ErrorAction SilentlyContinue }
+            foreach ($name in @('_internal') + $ExeNames) {
                 $b = Join-Path $backup $name
                 if (Test-Path -LiteralPath $b) { Move-Item -LiteralPath $b -Destination (Join-Path $Root $name) -Force }
             }

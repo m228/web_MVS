@@ -52,6 +52,7 @@ import fracture_lab
 import cv_store
 import db
 import autostart
+import ui_store
 from paths import read_version, BUNDLE_DIR, DATA_DIR
 
 
@@ -142,6 +143,7 @@ async def lifespan(app: FastAPI):
     day_cap.start()
     # задачу автозапуска, созданную прежними версиями, Windows завершала бы через 3 дня — поправляем фоном
     threading.Thread(target=autostart.ensure_settings, name="autostart-settings", daemon=True).start()
+    autostart.migrate_later()                          # брандмауэр сразу, задача через 5 минут — на MaxVision.exe
     if crash_guard.restarted():
         _reopen_page_after_crash()
     yield
@@ -2017,6 +2019,18 @@ def cv_analyze():
     res = micro.analyze_last_probe()
     api_log("api.cv.analyze", "Ручной запуск CV-анализа пробы", payload=res)
     return res
+
+
+# --- расположение блоков главной страницы (ui_store.py) ---
+
+@app.get("/api/ui/layout")
+def api_ui_layout():
+    return ui_store.load()
+
+
+@app.put("/api/ui/layout")
+def api_ui_layout_set(req: dict = Body(...)):
+    return {"ok": ui_store.save(req)}
 
 
 # --- автозапуск вместе с Windows (Планировщик задач, см. autostart.py) ---

@@ -205,6 +205,24 @@ def test_download_latest_delta_only_does_not_fall_back_to_full_download(server, 
     assert updater.staged_zip() is None and not (tmp_path / "stg").exists()
 
 
+def test_twin_files_are_downloaded_once(server, tmp_path):
+    """MaxVision.exe и web_MVS.exe — одно содержимое: по сети идёт один экземпляр, в собранном архиве лежат оба."""
+    exe = os.urandom(2_000_000)
+    old = dict(OLD, **{"MaxVision.exe": OLD["web_MVS.exe"]})
+    new = dict(NEW, **{"web_MVS.exe": exe, "MaxVision.exe": exe})
+    app = tmp_path / "app"
+    for name, data in old.items():
+        (app / name).parent.mkdir(parents=True, exist_ok=True)
+        (app / name).write_bytes(data)
+    zp = server.root / "twins.zip"
+    _mkzip(zp, new)
+    out = tmp_path / "out.zip"
+    st = du.fetch_delta(server.base + "/twins.zip", zp.stat().st_size, app, out)
+    with zipfile.ZipFile(out) as z:
+        assert z.read("MaxVision.exe") == exe == z.read("web_MVS.exe") and z.testzip() is None
+    assert st["fetched"] < 3_000_000, st
+
+
 REAL_OLD, REAL_NEW = ROOT / "dist" / "web_MVS_v2.0.3.zip", ROOT / "dist" / "web_MVS_v2.0.6.zip"
 
 

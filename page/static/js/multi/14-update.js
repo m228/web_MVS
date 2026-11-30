@@ -136,11 +136,11 @@ async function muWatch(before, latest, noBrowser, since) {
     }
     if (wentDown) {
       // приложение перезапускалось, но версия прежняя — апдейтер откатился: вернуть камеры и объяснить на перезагруженной странице
-      muPatchFlag({ note: `Обновление до v${latest || '?'} не удалось, возвращена v${v}.${lg.failed ? ' ' + lg.failed + '.' : ''} Подробности в update.log рядом с web_MVS.exe.` });
+      muPatchFlag({ note: `Обновление до v${latest || '?'} не удалось, возвращена v${v}.${lg.failed ? ' ' + lg.failed + '.' : ''} Подробности в update.log в папке программы.` });
       if (noBrowser) window.location.reload();
       else {
         muDropFlag();
-        muSay(`Обновление не удалось, возвращена v${v}.${lg.failed ? ' ' + lg.failed + '.' : ''} Подробности: update.log рядом с web_MVS.exe.`, 'error');
+        muSay(`Обновление не удалось, возвращена v${v}.${lg.failed ? ' ' + lg.failed + '.' : ''} Подробности: update.log в папке программы.`, 'error');
         muFinish();
       }
       return;
@@ -148,7 +148,7 @@ async function muWatch(before, latest, noBrowser, since) {
     if (lg.failed) {
       // скрипт упал до остановки приложения (нет связи с GitHub, архив не скачался…): приложение работает как работало
       muDropFlag();
-      muSay(`Обновление не удалось: ${lg.failed}. Приложение работает как раньше. Подробности: update.log рядом с web_MVS.exe.`, 'error');
+      muSay(`Обновление не удалось: ${lg.failed}. Приложение работает как раньше. Подробности: update.log в папке программы.`, 'error');
       muFinish();
       return;
     }
@@ -163,7 +163,7 @@ async function muWatch(before, latest, noBrowser, since) {
     muSay(`Обновляю${latest ? ' до v' + latest : ''}: ${lg.last || 'запускаю апдейтер'} (камеры пока работают)`, 'warn');
   }
   muDropFlag();
-  muSay('Приложение так и не перезапустилось. Подробности: update.log рядом с web_MVS.exe.', 'error');
+  muSay('Приложение так и не перезапустилось. Подробности: update.log в папке программы.', 'error');
   muFinish();
 }
 

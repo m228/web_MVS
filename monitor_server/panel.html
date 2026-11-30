@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>web_MVS панель</title>
+<title>MaxVision панель</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
@@ -499,7 +499,7 @@ function sorted() {
 function titleBadge() {
   // число заводов, где что-то не так, — в заголовке окна: видно и в свёрнутом окне на панели задач
   const n = plants.filter((p) => p.status === 'offline' || live(p).some((a) => a.level === 'critical' || a.level === 'high')).length;
-  document.title = (n ? '(' + n + ') ' : '') + 'web_MVS панель';
+  document.title = (n ? '(' + n + ') ' : '') + 'MaxVision панель';
 }
 
 function render() {

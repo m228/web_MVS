@@ -256,7 +256,7 @@ def test_autostart_settings_fixed_only_for_existing_task(monkeypatch):
 
     monkeypatch.setattr(autostart, "_is_frozen", lambda: True)
     monkeypatch.setattr(autostart, "_run", run)
-    assert autostart.ensure_settings() is False and calls == ["schtasks"]
+    assert autostart.ensure_settings() is False and "powershell" not in calls
     monkeypatch.setattr(autostart, "_run", lambda args, timeout=20: (0, "fixed", ""))
     assert autostart.ensure_settings() is True
 

@@ -290,7 +290,7 @@ function renderMotionDock() {
   mdEl('mdRecAll').disabled = !cams.some((c) => c.enabled);
   dock.querySelectorAll('[data-md-tab]').forEach((b) => b.classList.toggle('is-active', b.dataset.mdTab === MD.tab));
   const cap = mdEl('mdCap');
-  setCapLine(cap, MV.online, 'Сервис движения работает', 'Сервис движения не запущен (motion_service\\setup.bat, потом перезапуск web_MVS)');
+  setCapLine(cap, MV.online, 'Сервис движения работает', 'Сервис движения не запущен (motion_service\\setup.bat, потом перезапуск MaxVision)');
   mdPaintSave();
   if (key === MD.key) return;
   MD.key = key;

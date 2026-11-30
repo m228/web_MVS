@@ -127,7 +127,7 @@ def test_panel_url_and_tooltip():
         def status(self):
             return "работает"
     txt = tray.tooltip(Fake(), "2.0.45")
-    assert txt == "web_MVS панель — работает (v2.0.45), перезапусков: 2" and len(txt) < 128
+    assert txt == "MaxVision панель — работает (v2.0.45), перезапусков: 2" and len(txt) < 128
 
 
 def test_missing_tray_library_keeps_server_running(sup, monkeypatch):

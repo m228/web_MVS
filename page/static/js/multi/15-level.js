@@ -55,7 +55,7 @@ function lvPaintModel() {
   const m = s && s.online && s.service ? s.service.model : null;
   if (cap) {
     if (!s) setCapLine(cap, true, 'Проверяю сервис уровня…', '');
-    else if (!s.online) setCapLine(cap, false, '', 'Сервис уровня не запущен (level_service\\setup.bat, потом перезапуск web_MVS)');
+    else if (!s.online) setCapLine(cap, false, '', 'Сервис уровня не запущен (level_service\\setup.bat, потом перезапуск MaxVision)');
     else if (!m) setCapLine(cap, false, '', 'Сервис уровня работает, модель не загружена — загрузите .pt');
     else {
       // на каком размере считаем и на каком модель обучена: расхождение (обучена на 960, считаем на 640) занижает уровень

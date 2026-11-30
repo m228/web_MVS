@@ -1,11 +1,11 @@
-"""selfcheck — проверка, что КАЖДЫЙ модуль web_MVS живой и откликается (без железа).
+"""selfcheck — проверка, что КАЖДЫЙ модуль MaxVision живой и откликается (без железа).
 
 Запуск из ИСХОДНИКОВ:   python3 selfcheck.py
-Запуск из СОБРАННОГО:   SelfCheck.exe        (лежит рядом с web_MVS.exe, тот же бандл и _internal)
+Запуск из СОБРАННОГО:   SelfCheck.exe        (лежит рядом с MaxVision.exe, тот же бандл и _internal)
 Ключи:
     --hw         дополнительно «живые» проверки железа (GigE-камеры, плата, ПЛК, CV-сервис, RTSP-камеры):
                  только чтение/опрос, ничего не меняют. Без железа эти пункты — SKIP.
-    --force      с --hw: опрашивать плату/ПЛК, даже если web_MVS запущен (по умолчанию пропускается,
+    --force      с --hw: опрашивать плату/ПЛК, даже если MaxVision запущен (по умолчанию пропускается,
                  чтобы второй Modbus-клиент не мешал работающей варке)
     --no-pause   не ждать Enter в конце (для скриптов)
     --keep       не удалять временную песочницу
@@ -1437,7 +1437,7 @@ def _video_service():
     return "варок %d: на диске %d и %d проб; без сервиса — None" % (len(res), res[0]["on_disk"], res[1]["on_disk"])
 
 
-@check("Служебные", "сервисы: web_MVS сам поднимает установленные cv_service / video_service; нет .venv — пропуск, уже отвечает — "
+@check("Служебные", "сервисы: MaxVision сам поднимает установленные cv_service / video_service; нет .venv — пропуск, уже отвечает — "
                     "не трогает, не localhost — не наш, CV — по тумблеру; сторож ждёт грузящийся процесс и не долбит упавший")
 def _services_supervisor():
     import services
@@ -4052,12 +4052,12 @@ def _real_cfg():
 
 
 def _app_running():
-    """web_MVS уже слушает порт 8000 на этой машине (держит соединения с платой/ПЛК/камерами)."""
+    """MaxVision уже слушает порт 8000 на этой машине (держит соединения с платой/ПЛК/камерами)."""
     return _tcp("127.0.0.1", 8000, 0.3)
 
 
-_APP_RUNNING_MSG = ("web_MVS запущен (порт 8000): второй Modbus-клиент к плате/ПЛК не открываю, "
-                    "чтобы не мешать варке. Закрой web_MVS или запусти SelfCheck.exe --hw --force")
+_APP_RUNNING_MSG = ("MaxVision запущен (порт 8000): второй Modbus-клиент к плате/ПЛК не открываю, "
+                    "чтобы не мешать варке. Закрой MaxVision или запусти SelfCheck.exe --hw --force")
 
 
 def _tcp(host, port, timeout=2.0):
@@ -4276,7 +4276,7 @@ def main():
         f = None
     code = 0
     try:
-        print("web_MVS selfcheck %s · %s · %s" % (paths.read_version(), time.strftime("%Y-%m-%d %H:%M:%S"),
+        print("MaxVision selfcheck %s · %s · %s" % (paths.read_version(), time.strftime("%Y-%m-%d %H:%M:%S"),
                                                    "exe" if getattr(sys, "frozen", False) else "исходники"))
         print("песочница данных: %s" % SANDBOX)
         print("боевые данные не трогаются; железо: %s" % ("ОПРОС (--hw)" if with_hw else "не используется (эмуляторы)"))

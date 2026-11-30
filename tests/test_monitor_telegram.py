@@ -426,7 +426,7 @@ def test_api_state_and_test_message(env):
         assert TOKEN not in json.dumps(j)
         assert srv.call("POST", "/api/telegram/test")[0] == 403, "запись только из панели (X-Panel)"
         code, j = srv.call("POST", "/api/telegram/test", headers={"X-Panel": "1"})
-        assert code == 200 and j == {"ok": True, "error": ""} and env.tg.sent()[-1].startswith("✅ web_MVS панель: Telegram подключён")
+        assert code == 200 and j == {"ok": True, "error": ""} and env.tg.sent()[-1].startswith("✅ MaxVision панель: Telegram подключён")
         env.tg.mode = "401"
         code, j = srv.call("POST", "/api/telegram/test", headers={"X-Panel": "1"})
         assert j["ok"] is False and "токен" in j["error"] and TOKEN not in json.dumps(j)
@@ -515,7 +515,7 @@ def test_wizard_end_to_end(tmp_path, tg, monkeypatch, capsys):
     assert setup_mod.main(data=tmp_path, api_base=tg.url) == 0
     saved = json.loads((tmp_path / "server.json").read_text(encoding="utf-8"))
     assert saved["telegram"] == {"token": TOKEN, "chat_ids": [CHAT]}
-    assert tg.sent()[-1].startswith("✅ web_MVS панель: Telegram подключён")
+    assert tg.sent()[-1].startswith("✅ MaxVision панель: Telegram подключён")
     out = capsys.readouterr().out
     assert TOKEN not in out, "токен мастер не печатает"
 

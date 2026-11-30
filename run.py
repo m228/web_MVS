@@ -42,7 +42,7 @@ class _Tee:
 
 def run_diag():
     """Прогон диагностики В ТОМ ЖЕ frozen-окружении, что и приложение.
-    Запуск: web_MVS.exe --diag  (или env WEB_MVS_DIAG=1). Вывод дублируется в
+    Запуск: MaxVision.exe --diag  (или env WEB_MVS_DIAG=1). Вывод дублируется в
     diag_output.txt рядом с exe — этот файл удобно прислать."""
     os.chdir(BUNDLE_DIR)
     out_path = DATA_DIR / "diag_output.txt"
@@ -99,7 +99,7 @@ def _warmup():
 
 
 def run_net_diag():
-    """Диагностика связи с приёмником мониторинга: web_MVS.exe --net-diag (или NetDiag.bat). Отчёт — net_diag_<время>.txt рядом с exe."""
+    """Диагностика связи с приёмником мониторинга: MaxVision.exe --net-diag (или NetDiag.bat). Отчёт — net_diag_<время>.txt рядом с exe."""
     os.chdir(BUNDLE_DIR)
     code = 1
     try:
@@ -143,11 +143,11 @@ def main():
     # журнал событий приложения на диске (logs\events.log): память держит лишь 1000 последних и теряет их при перезапуске
     import logger
     logger.enable_file(DATA_DIR / "logs" / "events.log")
-    logger.log_event("run", "Запуск web_MVS %s" % read_version(), "info", {"pid": os.getpid()})
+    logger.log_event("run", "Запуск MaxVision %s" % read_version(), "info", {"pid": os.getpid()})
     # прогрев продюсера в главном потоке до uvicorn — иначе в exe рабочие потоки
     # видят 0 камер (см. _warmup)
     _warmup()
-    print(f"web_MVS {read_version()} -> http://localhost:{PORT}")
+    print(f"MaxVision {read_version()} -> http://localhost:{PORT}")
     # автостарт цикла: если галочка включена — открываем ВКЛАДКУ МИКРОСКОПА даже при
     # --no-browser (страница сама подключит камеру и включит «Автомат», см. microscope.js),
     # т.к. GigE-камера стримит только при открытой странице.

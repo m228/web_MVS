@@ -6,12 +6,13 @@ _internal\\VERSION, а поведение по номеру запуска бе�
 приложение ответило и тут же пропало или зависло.
 
 ВНИМАНИЕ: update.ps1 останавливает приложение по ИМЕНИ процесса (web_MVS), поэтому тест не запускается, если на машине уже
-работает настоящий web_MVS.exe, — чужой процесс он трогать не должен.
+работает настоящий web_MVS.exe, — чужой процесс он трогать не должен. MaxVision — только из папки установки.
 """
 import shutil
 import socket
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -41,6 +42,7 @@ class Stub {
         string runsFile = Path.Combine(dir, "stub_runs.txt");
         int run = (File.Exists(runsFile) ? File.ReadAllLines(runsFile).Length : 0) + 1;
         File.AppendAllText(runsFile, ver + "\r\n");
+        File.AppendAllText(Path.Combine(dir, "stub_names.txt"), AppDomain.CurrentDomain.FriendlyName + "\r\n");
         Directory.CreateDirectory(Path.Combine(dir, "logs"));
         string log = Path.Combine(dir, "logs", "app.log");
         File.AppendAllText(log, "=== stub " + ver + " run " + run + " args " + string.Join(" ", args) + " ===\r\n");
@@ -127,7 +129,7 @@ def _run_update(root: Path, zp: Path, port: int, stable: int, *extra):
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=200, stdin=subprocess.DEVNULL)
         return p.returncode, p.stdout + p.stderr
     finally:
-        _ps("Get-Process -Name web_MVS -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '%s*' } | Stop-Process -Force" % root)
+        _ps("Get-Process -Name web_MVS, MaxVision -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '%s*' } | Stop-Process -Force" % root)
 
 
 def _runs(root: Path):
@@ -197,3 +199,74 @@ def test_crash_marker_counts_as_failed_start(tmp_path, stub_exe):
     code, out = _run_update(root, zp, port, 8)
     assert code == 1, out
     assert "вылетело после запуска" in out and "откат выполнен, снова версия 2.0.0" in out, out
+
+
+# ---------- переименование: архив несёт MaxVision.exe и его копию web_MVS.exe ----------
+
+def _names(root: Path):
+    f = root / "stub_names.txt"
+    return f.read_text(encoding="utf-8").split() if f.is_file() else []
+
+
+def _add_new_exe(zp: Path, stub: Path):
+    with zipfile.ZipFile(zp, "a") as z:
+        z.write(stub, "MaxVision.exe")
+
+
+def test_old_install_moves_to_new_exe_name(tmp_path, stub_exe):
+    """Стоит и РАБОТАЕТ web_MVS.exe, ставим архив с обоими именами: прежний процесс остановлен, запущен MaxVision.exe."""
+    port = _free_port()
+    root, zp = _install(tmp_path, stub_exe, port, "run1=ok\r\nrun2=ok\r\n")
+    _add_new_exe(zp, stub_exe)
+    old = subprocess.Popen([str(root / "web_MVS.exe")], cwd=str(root), creationflags=0x08000000)
+    try:
+        for _ in range(100):
+            if _runs(root):
+                break
+            time.sleep(0.1)
+        code, out = _run_update(root, zp, port, 4)
+        assert code == 0, out
+        assert old.poll() is not None, "прежнее приложение остановлено"
+        assert _names(root) == ["web_MVS.exe", "MaxVision.exe"], out
+        assert (root / "MaxVision.exe").is_file() and (root / "web_MVS.exe").is_file()
+    finally:
+        old.kill()
+
+
+def test_running_new_name_is_stopped(tmp_path, stub_exe):
+    port = _free_port()
+    root, zp = _install(tmp_path, stub_exe, port, "run1=ok\r\nrun2=ok\r\n")
+    _add_new_exe(zp, stub_exe)
+    shutil.copy(stub_exe, root / "MaxVision.exe")
+    old = subprocess.Popen([str(root / "MaxVision.exe")], cwd=str(root), creationflags=0x08000000)
+    try:
+        for _ in range(100):
+            if _runs(root):
+                break
+            time.sleep(0.1)
+        code, out = _run_update(root, zp, port, 4)
+        assert code == 0 and old.poll() is not None, out
+    finally:
+        old.kill()
+        _ps("Get-Process -Name MaxVision -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '%s*' } | Stop-Process -Force" % root)
+
+
+def test_rollback_to_old_name_leaves_no_new_exe(tmp_path, stub_exe):
+    """Новая версия не поднялась: MaxVision.exe убран (он от новой версии), прежняя запущена из web_MVS.exe."""
+    port = _free_port()
+    root, zp = _install(tmp_path, stub_exe, port, "run1=dead\r\nrun2=dead\r\nrun3=ok\r\n")
+    _add_new_exe(zp, stub_exe)
+    code, out = _run_update(root, zp, port, 4)
+    assert code == 1 and "откат выполнен, снова версия 2.0.0" in out, out
+    assert _names(root) == ["MaxVision.exe", "MaxVision.exe", "web_MVS.exe"], out
+    assert not (root / "MaxVision.exe").exists() and (root / "web_MVS.exe").is_file()
+
+
+def test_downgrade_to_archive_without_new_exe(tmp_path, stub_exe):
+    """Ставим версию до переименования: лишний MaxVision.exe не остаётся рядом со старыми _internal."""
+    port = _free_port()
+    root, zp = _install(tmp_path, stub_exe, port, "run1=ok\r\n")
+    shutil.copy(stub_exe, root / "MaxVision.exe")
+    code, out = _run_update(root, zp, port, 0)
+    assert code == 0, out
+    assert not (root / "MaxVision.exe").exists() and _names(root) == ["web_MVS.exe"], out

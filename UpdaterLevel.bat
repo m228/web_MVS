@@ -24,6 +24,6 @@ if not exist "level_service\.venv\Scripts\python.exe" (
 )
 
 echo.
-echo === Done. web_MVS starts the service itself; upload the YOLO model on the Level tab of the KZ panel. ===
+echo === Done. MaxVision starts the service itself; upload the YOLO model on the Level tab of the KZ panel. ===
 echo Manual start: level_service\run.bat. If the service is already running, close its window and start run.bat again.
 pause

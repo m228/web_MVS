@@ -1,7 +1,8 @@
-# PyInstaller spec для web_MVS (one-folder бандл).
+# PyInstaller spec для MaxVision (one-folder бандл).
 #
 # Сборка:  pyinstaller --noconfirm web_MVS.spec   (или просто build.bat)
-# Результат: dist\web_MVS\  — самодостаточная папка с web_MVS.exe.
+# Результат: dist\web_MVS\  — самодостаточная папка с MaxVision.exe и его копией web_MVS.exe: обновлялки версий до
+# переименования принимают только архив с web_MVS.exe и запускают именно его (имя папки и архива поэтому тоже прежние).
 #
 # Особенности:
 # * ассеты (page\, Driver\, VERSION) PyInstaller кладёт в подпапку _internal\;
@@ -16,7 +17,7 @@
 #   ВАЖНО: pymodbus должен стоять в venv, которым собирает PyInstaller (см. requirements).
 # * uvicorn выбирает loop/protocol-реализации динамически по строке "app:app",
 #   поэтому тянем все его подмодули + локальные модули как hiddenimports.
-# * рядом с web_MVS.exe собирается ОТДЕЛЬНЫЙ SelfCheck.exe (selfcheck.py) — проверка всех модулей
+# * рядом с MaxVision.exe собирается ОТДЕЛЬНЫЙ SelfCheck.exe (selfcheck.py) — проверка всех модулей
 #   ТЕМ ЖЕ бандлом (общие _internal\): оба exe в одном COLLECT, зависимости не дублируются (MERGE).
 # * asyncua (OPC UA, только чтение — opcua_client.py) импортируется лениво внутри функций: PyInstaller его сам не
 #   увидит, поэтому collect_all('asyncua') (+ cryptography тянется его хуком). scripts\opcua_sim.py кладём в бандл —
@@ -33,7 +34,7 @@ if os.path.exists('enroll_key.txt'):
     datas.append(('enroll_key.txt', '.'))
 binaries = []
 hiddenimports = ['app', 'camera_core', 'rtsp_store', 'net_tools', 'paths', 'logger', 'updater', 'diag', 'net_diag',
-                 # сканер камер; scan_grab запускается отдельным процессом того же exe (web_MVS.exe --scan-grab)
+                 # сканер камер; scan_grab запускается отдельным процессом того же exe (MaxVision.exe --scan-grab)
                  'scan_service', 'scan_grab',
                  'dahua_control', 'sdk_gige', 'camera_params', 'board_guard', 'console_guard',
                  'crash_guard', 'crash_report', 'sqlite_guard',
@@ -93,7 +94,7 @@ sc = Analysis(
 )
 
 # общие зависимости обоих exe лежат в одном _internal\ и не дублируются
-MERGE((a, 'run', 'web_MVS'), (sc, 'selfcheck', 'SelfCheck'))
+MERGE((a, 'run', 'MaxVision'), (sc, 'selfcheck', 'SelfCheck'))
 
 pyz = PYZ(a.pure)
 pyz_sc = PYZ(sc.pure)
@@ -103,7 +104,8 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='web_MVS',
+    name='MaxVision',
+    icon='maxvision.ico',
     console=True,
     strip=False,
     upx=False,
@@ -136,3 +138,7 @@ coll = COLLECT(
     upx=False,
     name='web_MVS',
 )
+
+# копия под прежним именем — для обновления с версий до переименования, старых ярлыков и задач автозапуска
+import shutil
+shutil.copy2(os.path.join(DISTPATH, 'web_MVS', 'MaxVision.exe'), os.path.join(DISTPATH, 'web_MVS', 'web_MVS.exe'))

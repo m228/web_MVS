@@ -85,7 +85,7 @@ function mdOnSound(t, cam) {
   }
   if (!g) return;
   const uses = (x) => x.camera === cam.id && x.group === g.id;
-  const used = ((MV.cfg && MV.cfg.scenarios) || []).filter((s) => s.sources.some(uses));
+  const used = ((MV.cfg && MV.cfg.scenarios) || []).filter((s) => mdScLive(s).some(uses));
   if (used.length && !confirm('Звук этой камеры берёт сценарий «' + used.map((s) => s.name).join('», «') + '». Выключить «Звук»? Вычисление будет убрано из сценария: вместо этапа он будет писать в ПЛК 0.')) {
     t.checked = true;
     return;
@@ -93,7 +93,7 @@ function mdOnSound(t, cam) {
   delete MD.open['snd~' + cam.id];
   mdEdit(() => {
     cam.groups = cam.groups.filter((q) => q !== g);
-    (MV.cfg.scenarios || []).forEach((s) => { s.sources = s.sources.filter((x) => !uses(x)); });
+    mdScDropSources(uses);
   }, true);
 }
 

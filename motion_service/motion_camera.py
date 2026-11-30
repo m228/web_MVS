@@ -29,7 +29,7 @@ import numpy as np
 
 import juice_base
 from perf_stats import PERF
-from motion_engine import GAUGE_TYPES, CameraEngine, TubeRT, scale_points
+from motion_engine import GAUGE_TYPES, CameraEngine, TubeRT, plc_target, scale_points
 from motion_level import LevelInfer, nearest_trend_shot, post_infer, trend_shot_list
 from motion_webview import WebView
 from motion_store import store_for
@@ -232,6 +232,9 @@ def open_capture(url: str, transport: str = "tcp", hw_accel: str = "off"):
 
 
 class CameraWorker(threading.Thread):
+    plcs: dict = {}             # {номер: настройки ПЛК}; даёт и обновляет Manager
+    _extra_evts: tuple = ()     # «пора писать» для потоков записи в другие контроллеры
+
     def __init__(self, cam_cfg: dict, modbus_cfg: dict, links: LinkRegistry, data_dir: Path,
                  capture_factory: Callable = open_capture, level_post: Optional[Callable] = None):
         super().__init__(daemon=True, name="cam-" + cam_cfg["id"])
@@ -292,6 +295,8 @@ class CameraWorker(threading.Thread):
         self._restore_trends()
         self._writer: Optional[threading.Thread] = None
         self.plc = {"enabled": bool(self.mb.get("enable")), "ok": None, "error": ""}
+        self._plc_by: dict = {}     # номер ПЛК (None — свой) → состояние записи
+        self._writers: dict = {}    # номер ПЛК → поток записи в него
         self._web: Optional[WebView] = None   # картинка для SCADA и браузера (cam["webview"]); None — выключена
 
     def _open(self, url: str, cfg: dict):
@@ -324,7 +329,7 @@ class CameraWorker(threading.Thread):
     # ─────────── внешний API ───────────
     def stop(self):
         self._halt.set()
-        self._writes_evt.set()
+        self._wake_writers()
         self.stop_record()
         with self._lock:
             self._trend.close()
@@ -910,7 +915,7 @@ class CameraWorker(threading.Thread):
                     self._stats_add(state["ts"], {k: v for k, v in zones.items() if k not in bad} if bad else zones)
                     self._mirror_stats_add(state["ts"], state.get("groups") or [])
             self._rec_write(state["ts"], {z["id"]: z for z in state["zones"]}, "ok" if state["alive"] else (state["reason"] or "нет данных"))
-        self._writes_evt.set()
+        self._wake_writers()
         self._juice_tick(state, frame, count_frame)
 
     def _juice_tick(self, state: dict, frame: Optional[np.ndarray], count_frame: bool):
@@ -946,41 +951,108 @@ class CameraWorker(threading.Thread):
                 self._fill.add(now, self._fill_zones(st["zones"]), False)
                 self._rec_write(now, {z["id"]: z for z in st["zones"]}, "битый кадр (серая каша)")
 
-    def _plc_loop(self):
-        """Поток записи: пишет, когда значения изменились или прошло write_period_s. Недоступный ПЛК тормозит только его."""
-        link = None
+    def _wake_writers(self):
+        self._writes_evt.set()
+        for e in self._extra_evts:
+            e.set()
+
+    def update_writers(self):
+        """Поток записи на каждый контроллер, куда пишут выходы камеры. Выходы переносят на ходу — недостающие потоки запускаем."""
+        if self._writer is None:        # камера выключена или поток ещё не запущен: всё сделает run()
+            return
+        with self._lock:                # записи из последнего состояния — по новым выходам: у молчащей камеры следующий кадр придёт нескоро
+            if self._state is not None and self._writes is not None:
+                try:
+                    self._writes = self.engine.compute_writes(self._state)
+                except Exception:       # noqa: BLE001 — состояние ещё старого набора: пересчитает следующий кадр
+                    log.warning("[%s] записи в ПЛК по новым выходам пересчитает следующий кадр", self.id, exc_info=True)
+        self._start_writers()
+        self._wake_writers()
+
+    def _start_writers(self):
+        with self._lock:
+            for no in self._plc_targets():
+                if no in self._writers:
+                    continue
+                if self._writers:
+                    evt = threading.Event()
+                    self._extra_evts = tuple(self._extra_evts) + (evt,)
+                else:
+                    evt = self._writes_evt
+                t = threading.Thread(target=self._plc_loop, args=(no, evt), daemon=True, name="plc-%s-%s" % (self.id, no or ""))
+                self._writers[no] = t
+                self._writer = self._writer or t
+                t.start()
+
+    def _plc_targets(self) -> list:
+        """Номера контроллеров, куда пишут выходы камеры (None — свой ПЛК камеры или первый)."""
+        c = self.cfg
+        outs = [c["status_out"]] + [g["out"] for g in c["groups"]] + [z.get(k) for z in c["zones"] for k in ("out", "rpm_out")]
+        return sorted({o.get("plc") for o in outs if o} or {None}, key=lambda n: n or 0)
+
+    def _plc_status(self, no, **st):
+        """Состояние записи в один контроллер → общее по камере (self.plc) и по каждому (by)."""
+        self._plc_by[no] = st
+        all_ = sorted(self._plc_by.items(), key=lambda kv: kv[0] or 0)
+        if len(all_) == 1 and no is None:
+            self.plc.update(st)
+            return
+        on = [v for _, v in all_ if v["enabled"]]
+        bad = ["%s%s" % ("ПЛК %s: " % n if n else "", v["error"]) for n, v in all_ if v["ok"] is False]
+        self.plc.update(enabled=bool(on), ok=False if bad else (True if on and all(v["ok"] for v in on) else None),
+                        error="; ".join(bad), by={str(n or ""): dict(v) for n, v in all_})
+
+    def _plc_forget(self, no):
+        self._plc_by.pop(no, None)
+        self.plc.pop("by", None)
+        self.plc.update(ok=None, error="")
+        for n, st in list(self._plc_by.items()):
+            self._plc_status(n, **st)
+
+    def _plc_loop(self, no: Optional[int] = None, evt: Optional[threading.Event] = None):
+        """Поток записи в один контроллер: пишет, когда значения изменились или прошло write_period_s. Недоступный ПЛК тормозит только его."""
+        evt = evt or self._writes_evt
         sent: Optional[list] = None      # что точно лежит в ПЛК; None — неизвестно (ещё не писали или последняя запись не прошла)
         failed: Optional[list] = None    # на чём сорвалась последняя запись
         last = 0.0
-        period = float(self.mb.get("write_period_s", 1.0))
+        period = 1.0
         while not self._halt.is_set():
-            self._writes_evt.wait(timeout=min(period, 1.0))      # не реже раза в секунду: замолчавший поток камеры события не пришлёт
-            self._writes_evt.clear()
+            evt.wait(timeout=min(period, 1.0))      # не реже раза в секунду: замолчавший поток камеры события не пришлёт
+            evt.clear()
             if self._halt.is_set():
                 break
-            if not self.mb.get("enable"):
-                self.plc.update(enabled=False, ok=None, error="")
+            mb = plc_target(self.plcs, self.mb, no)         # настройки читаются на ходу: правка ПЛК камеры не перезапускает
+            if mb is None:
+                self._plc_status(no, enabled=True, ok=False, error="ПЛК %s не найден" % no)
+                continue
+            period = float(mb.get("write_period_s", 1.0))
+            if not mb.get("enable"):
+                sent = failed = None
+                self._plc_status(no, enabled=False, ok=None, error="")
                 continue
             try:
                 writes = self._current()[1]
+                writes = writes and [w for w in writes if getattr(w, "plc", None) == no]
             except Exception:  # noqa: BLE001 — поток записи не должен умирать
                 log.exception("[%s] записи в ПЛК не посчитаны", self.id)
                 self._halt.wait(FAIL_LOG_S)
                 continue
             if not writes:
+                if writes is not None and no in self._plc_by:   # все выходы этого ПЛК перенесли или убрали
+                    self._plc_forget(no)
+                    sent = failed = None
                 continue
             now = time.time()
             if writes == sent and now - last < period:
                 continue
             if writes == failed and now - last < min(period, 1.0):   # те же значения повторяем не чаще раза в секунду, а не на каждом кадре
                 continue
-            if link is None:
-                link = self.links.get(self.mb["host"], self.mb["port"], self.mb["device_id"])
-            ok = link.write(writes, multi=bool(self.mb.get("multi_write")))
+            link = self.links.get(mb["host"], mb["port"], mb["device_id"])
+            ok = link.write(writes, multi=bool(mb.get("multi_write")))
             last = now
             # после сбоя в регистрах может лежать что угодно (часть записи прошла, ПЛК перезапустился) — не считаем ничего отправленным
             sent, failed = (writes, None) if ok else (None, writes)
-            self.plc.update(enabled=True, ok=ok, error="" if ok else link.last_error)
+            self._plc_status(no, enabled=True, ok=ok, error="" if ok else link.last_error)
 
     def run(self):
         cfg = self.cfg
@@ -988,8 +1060,7 @@ class CameraWorker(threading.Thread):
         if not cfg["enabled"] or not url:
             self._error = "камера выключена" if not cfg["enabled"] else "не задан адрес потока"
             return
-        self._writer = threading.Thread(target=self._plc_loop, daemon=True, name="plc-" + self.id)
-        self._writer.start()
+        self._start_writers()
         for gid, lv in self.engine.levels.items():     # группы-уровни: свой поток модели на каждую (обычно одна — декантатор)
             LevelInfer(lv, self._level_frame, self._halt, self.level_post, save_dir=self.data_dir / "level_frames",
                        shots_dir=self.level_shots_dir(gid)).start()

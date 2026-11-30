@@ -106,6 +106,34 @@ def status():
     return data
 
 
+# schtasks /Create ставит задаче «остановить, если работает дольше 3 дней» и не запускает/гасит её от батареи (ИБП) —
+# приложение должно работать постоянно. Выводит fixed / ok.
+_SETTINGS_PS = (
+    "$ErrorActionPreference='Stop';"
+    "$t=Get-ScheduledTask -TaskName '%s';"
+    "$s=$t.Settings;"
+    "if($s.ExecutionTimeLimit -eq 'PT0S' -and -not $s.DisallowStartIfOnBatteries -and -not $s.StopIfGoingOnBatteries){'ok'}"
+    "else{$s.ExecutionTimeLimit='PT0S';$s.DisallowStartIfOnBatteries=$false;$s.StopIfGoingOnBatteries=$false;"
+    "Set-ScheduledTask -InputObject $t|Out-Null;'fixed'}"
+) % TASK_NAME
+
+
+def ensure_settings():
+    """Снять у существующей задачи автозапуска ограничения Windows по умолчанию. Нет задачи / из исходников — ничего."""
+    if not _is_frozen():
+        return False
+    if _run(["schtasks", "/Query", "/TN", TASK_NAME])[0] != 0:
+        return False
+    code, out, err = _run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _SETTINGS_PS], timeout=60)
+    if code != 0:
+        log_event("autostart.settings", "Не удалось снять ограничение времени работы у задачи автозапуска", "warn",
+                  {"error": err or out})
+        return False
+    if out.strip().endswith("fixed"):
+        log_event("autostart.settings", "У задачи автозапуска снято ограничение «остановить через 3 дня»", "success")
+    return True
+
+
 def enable():
     """Создать (или пересоздать) задачу автозапуска при входе в Windows."""
     if not _is_frozen():
@@ -126,6 +154,7 @@ def enable():
                   {"error": err or out, "command": app_command()})
         return {"ok": False, "error": err or out or "не удалось создать задачу"}
 
+    ensure_settings()
     log_event("autostart.enable", "Автозапуск при входе в Windows включён", "success",
               {"task": TASK_NAME, "command": app_command()})
     return {"ok": True, "enabled": True, "task": TASK_NAME, "command": app_command()}

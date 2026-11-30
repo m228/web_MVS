@@ -128,6 +128,11 @@ def main():
     if "--diag" in sys.argv or os.environ.get("WEB_MVS_DIAG"):
         run_diag()
         return
+    # собранный exe запускается надзирателем: приложение живёт в дочернем процессе, упало/зависло — поднимаем (crash_guard)
+    import crash_guard
+    if crash_guard.should_supervise(sys.argv[1:], os.environ, bool(getattr(sys, "frozen", False))):
+        sys.exit(crash_guard.run(DATA_DIR, PORT, sys.argv[1:], read_version()))
+    crash_guard.init_child()
     # ассеты (page/) ищутся относительно CWD -> переходим в каталог бандла
     os.chdir(BUNDLE_DIR)
     # собранный exe: консоль без QuickEdit (клик по окну не замораживает сервер) + журнал на диске logs\app.log и crash.log;

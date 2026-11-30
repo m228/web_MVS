@@ -368,7 +368,7 @@ MODULES = [
     "sdk_gige", "camera_params", "board_guard", "dahua_control", "net_tools", "rtsp_store",
     "save_settings", "plate_config", "sv_source", "opcua_client", "plc_source", "stage_map", "microscope_plc", "m1_blackbox", "microscope_fsm",
     "microscope_service", "cv_analyzer", "cv_volume", "substages", "db", "report", "boil_compare", "cv_fracture", "cv_client", "video_client", "motion_client", "level_client", "services", "delta_update", "cv_store", "boil_archive", "fracture_lab", "approach_advice", "cv_pipeline", "model_check", "boil_anomaly", "other_plants", "cam_events", "cam_monitor", "cam_report", "sysmon", "motion_sync", "camera_core.mjpeg", "host_load", "perf_stats", "day_capture", "enroll_client",
-    "updater", "update_health", "auto_update", "autostart", "diag", "net_diag", "console_guard", "app", "mvsdk",
+    "updater", "update_health", "auto_update", "autostart", "diag", "net_diag", "console_guard", "sqlite_guard", "crash_report", "crash_guard", "app", "mvsdk",
     "scan_service", "scan_grab",
 ]
 THIRD_PARTY = ["cv2", "numpy", "fastapi", "starlette", "uvicorn", "pymodbus", "harvesters", "genicam",

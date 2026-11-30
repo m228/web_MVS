@@ -278,6 +278,12 @@ function Write-CrashDiag([string]$root, [datetime]$since, $proc) {
     } catch {}
 }
 
+function Test-AppCrashed([string]$root, [datetime]$since) {
+    # С версии со сторожем упавшее приложение поднимается само и процесс exe не исчезает — о вылете говорит отметка отчёта.
+    $m = Join-Path $root 'logs\crashes\last_crash.txt'
+    try { return ((Test-Path -LiteralPath $m) -and ((Get-Item -LiteralPath $m).LastWriteTime -gt $since)) } catch { return $false }
+}
+
 function Start-AppAndWait([string]$root, [string]$expectVersion, [int]$stableSec = 0) {
     # Запускает exe и ждёт ответа сервера нужной версии, затем $stableSec секунд следит, что процесс жив и отвечает.
     # $true — поднялось и держится. При сбое пишет в update.log, что известно о причине (Write-CrashDiag).
@@ -300,6 +306,7 @@ function Start-AppAndWait([string]$root, [string]$expectVersion, [int]$stableSec
             Write-CrashDiag $root $started $p
             return $false
         }
+        if (Test-AppCrashed $root $started) { Log 'приложение вылетело при запуске (отчёт в logs\crashes)' 'Yellow'; Write-CrashDiag $root $started $p; return $false }
         try {
             $v = [string](Get-LocalJson "http://127.0.0.1:$Port/api/debug/info").version
             if ($v) {
@@ -324,6 +331,7 @@ function Start-AppAndWait([string]$root, [string]$expectVersion, [int]$stableSec
             Write-CrashDiag $root $started $p
             return $false
         }
+        if (Test-AppCrashed $root $started) { Log 'приложение вылетело после запуска (отчёт в logs\crashes)' 'Yellow'; Write-CrashDiag $root $started $p; return $false }
         try { $null = Get-LocalJson "http://127.0.0.1:$Port/api/version" 4000; $silent = 0 }
         catch {
             $silent++

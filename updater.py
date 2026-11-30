@@ -29,6 +29,7 @@ import zipfile
 from pathlib import Path
 
 import delta_update
+import crash_guard
 from logger import log_event
 from paths import DATA_DIR, read_version
 
@@ -539,6 +540,7 @@ def apply_update():
 
     app_dir = _app_dir()
     pid = os.getpid()
+    guard = crash_guard.guard_pid() or pid          # сторож держит те же файлы в _internal, пока не вышел
     exe = app_dir / "web_MVS.exe"
     log_file = app_dir / "update.log"
 
@@ -557,6 +559,7 @@ $log = '{_ps_quote(log_file)}'
 function W($m) {{ "$(Get-Date -Format 'HH:mm:ss') $m" | Out-File -FilePath $log -Append -Encoding utf8 }}
 W "=== apply: жду выхода приложения (pid {pid}) ==="
 try {{ Wait-Process -Id {pid} -Timeout 60 }} catch {{}}
+try {{ Wait-Process -Id {guard} -Timeout 30 }} catch {{}}
 Start-Sleep -Seconds 1
 $internal = Join-Path $app '_internal'
 # бэкап держим рядом с данными (DATA_DIR\\.update\\backup), а НЕ в %TEMP%: он должен

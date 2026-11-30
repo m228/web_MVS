@@ -21,8 +21,8 @@
 
   function every(ms, task) {
     const run = async () => {
-      let ok = true;
-      if (!document.hidden) {
+      let ok = !document.hidden;                     // вкладка открыта в фоне — не ждать полминуты после её показа
+      if (ok) {
         try { ok = await task(); } catch (error) { window.AppLog?.debug('home', 'Блок главной не обновился', { error: error.message }); }
       }
       setTimeout(run, ok === false ? Math.min(ms, 4000) : ms);   // нет ответа (приложение только поднялось) — переспросить скорее

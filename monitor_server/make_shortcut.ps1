@@ -1,10 +1,10 @@
-﻿# Creates a desktop shortcut "web_MVS панель": the panel opens in its own small window (Edge or Chrome in app mode: no tabs, no address bar).
+﻿# Creates a desktop shortcut "MaxVision панель": the panel opens in its own small window (Edge or Chrome in app mode: no tabs, no address bar).
 # Usage:  make_shortcut.bat                          -> panel at the address the receiver listens on (data\server.json, else http://127.0.0.1:8769/)
 #         make_shortcut.bat https://monitor.example.ru/   -> panel by its domain (from any PC)
 # The icon is copied to %LOCALAPPDATA%\web_MVS_panel, so the shortcut keeps working if this folder is moved.
 param(
     [string]$Url = "",
-    [string]$Name = "web_MVS панель",
+    [string]$Name = "MaxVision панель",
     [string]$OutDir = [Environment]::GetFolderPath("Desktop"),
     [int]$Width = 560,
     [int]$Height = 820
@@ -50,8 +50,11 @@ $lnk = $ws.CreateShortcut($lnkPath)
 $lnk.TargetPath = $browser
 $lnk.Arguments = "--app=$Url --window-size=$Width,$Height"
 $lnk.WorkingDirectory = Split-Path $browser
-$lnk.Description = "web_MVS панель: мониторинг заводов"
+$lnk.Description = "MaxVision панель: мониторинг заводов"
 if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
 $lnk.Save()
+# the shortcut made under the previous name would stay next to the new one with the old icon
+$old = Join-Path $OutDir "web_MVS панель.lnk"
+if ($Name -eq "MaxVision панель" -and (Test-Path -LiteralPath $old)) { Remove-Item -LiteralPath $old -Force }
 Write-Host "Shortcut created: $lnkPath"
 Write-Host "Opens: $Url  (via $browser)"

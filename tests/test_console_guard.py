@@ -119,7 +119,7 @@ def test_install_redirects_output_to_app_log(tmp_path, monkeypatch):
         logged.close()
     assert path == tmp_path / "logs" / "app.log"
     text = path.read_text(encoding="utf-8")
-    assert "web_MVS 9.9.9: запуск" in text and "обычный вывод" in text and "ошибка" in text
+    assert "MaxVision 9.9.9: запуск" in text and "обычный вывод" in text and "ошибка" in text
     assert "обычный вывод" in out.getvalue() and "ошибка" in err.getvalue(), "консоль продолжает получать вывод"
 
 

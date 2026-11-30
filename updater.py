@@ -35,6 +35,8 @@ from paths import DATA_DIR, read_version
 
 REPO = "m228/web_MVS"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+# основной exe и копия под прежним именем: она есть в каждом архиве (старые обновлялки знают только её)
+EXE_NAME, OLD_EXE_NAME = "MaxVision.exe", "web_MVS.exe"
 ASSET_PREFIX = "web_MVS_"
 MANIFEST_ASSET = "components.json"      # версии компонентов релиза (build.bat → scripts/make_manifest.py)
 URGENT_MARK = "[urgent]"                 # метка в тексте релиза: ставить сразу, без выдержки
@@ -96,7 +98,7 @@ def _safe_extract(zf: zipfile.ZipFile, dest: Path) -> None:
 
 
 def _app_dir() -> Path:
-    """Папка, где лежат web_MVS.exe и _internal\\ (рядом с exe)."""
+    """Папка, где лежат MaxVision.exe и _internal\\ (рядом с exe)."""
     return Path(sys.executable).resolve().parent
 
 
@@ -455,7 +457,7 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
 
     # архив этой версии уже скачан и проверен (фоновое автообновление или прошлое нажатие) — не стираем и не качаем заново
     tag = _component_version("main", tag)               # дальше «tag» — версия основного приложения в релизе (по манифесту)
-    if staged_version() == _norm(tag) and (not extract or (STAGED / "web_MVS.exe").is_file()):
+    if staged_version() == _norm(tag) and (not extract or (STAGED / OLD_EXE_NAME).is_file()):
         return {"ok": True, "version": _norm(tag), "already": True}
 
     # имя приходит из GitHub API — берём только basename, чтобы оно не увело файл из STAGING
@@ -535,13 +537,12 @@ def apply_update():
     процесс, чтобы апдейтер смог заменить файлы и перезапустить приложение."""
     if not is_frozen():
         return {"ok": False, "error": "Обновление доступно только в собранной версии (.exe)"}
-    if not (STAGED / "web_MVS.exe").is_file():
+    if not (STAGED / OLD_EXE_NAME).is_file():
         return {"ok": False, "error": "Сначала скачайте обновление"}
 
     app_dir = _app_dir()
     pid = os.getpid()
     guard = crash_guard.guard_pid() or pid          # сторож держит те же файлы в _internal, пока не вышел
-    exe = app_dir / "web_MVS.exe"
     log_file = app_dir / "update.log"
 
     # PowerShell-апдейтер: ждёт выхода приложения, заменяет файлы и перезапускает exe
@@ -554,7 +555,6 @@ $app = '{_ps_quote(app_dir)}'
 $staging = '{_ps_quote(STAGING)}'
 $staged = '{_ps_quote(STAGED)}'
 $backup = '{_ps_quote(BACKUP)}'
-$exe = '{_ps_quote(exe)}'
 $log = '{_ps_quote(log_file)}'
 function W($m) {{ "$(Get-Date -Format 'HH:mm:ss') $m" | Out-File -FilePath $log -Append -Encoding utf8 }}
 W "=== apply: жду выхода приложения (pid {pid}) ==="
@@ -571,6 +571,7 @@ New-Item -ItemType Directory -Path $backup -Force | Out-Null
 # бэкап текущих _internal и exe ПЕРЕМЕЩЕНИЕМ (быстро и обратимо) — чтобы при сбое
 # копирования новой версии откатиться, а не остаться без рабочего приложения.
 # Ждём освобождения файлов до $maxTries * $stepMs миллисекунд.
+$exeNames = @('{EXE_NAME}', '{OLD_EXE_NAME}')
 $maxTries = 30
 $stepMs = 500
 $ok = $true
@@ -579,8 +580,9 @@ for ($i = 0; $i -lt $maxTries; $i++) {{
         if (Test-Path -LiteralPath $internal) {{
             Move-Item -LiteralPath $internal -Destination (Join-Path $backup '_internal') -Force -ErrorAction Stop
         }}
-        if (Test-Path -LiteralPath $exe) {{
-            Move-Item -LiteralPath $exe -Destination (Join-Path $backup 'web_MVS.exe') -Force -ErrorAction Stop
+        foreach ($name in $exeNames) {{
+            $f = Join-Path $app $name
+            if (Test-Path -LiteralPath $f) {{ Move-Item -LiteralPath $f -Destination (Join-Path $backup $name) -Force -ErrorAction Stop }}
         }}
         break
     }} catch {{
@@ -601,19 +603,23 @@ if (-not $ok) {{
         Remove-Item -LiteralPath $internal -Recurse -Force -ErrorAction SilentlyContinue
         Move-Item -LiteralPath (Join-Path $backup '_internal') -Destination $internal -Force -ErrorAction SilentlyContinue
     }}
-    if (Test-Path -LiteralPath (Join-Path $backup 'web_MVS.exe')) {{
-        Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
-        Move-Item -LiteralPath (Join-Path $backup 'web_MVS.exe') -Destination $exe -Force -ErrorAction SilentlyContinue
+    foreach ($name in $exeNames) {{
+        $b = Join-Path $backup $name
+        if (Test-Path -LiteralPath $b) {{
+            Remove-Item -LiteralPath (Join-Path $app $name) -Force -ErrorAction SilentlyContinue
+            Move-Item -LiteralPath $b -Destination (Join-Path $app $name) -Force -ErrorAction SilentlyContinue
+        }}
     }}
     W "выполнен откат к предыдущей версии"
 }}
 $restarted = $false
-if (Test-Path -LiteralPath $exe) {{
+$exe = $exeNames | ForEach-Object {{ Join-Path $app $_ }} | Where-Object {{ Test-Path -LiteralPath $_ }} | Select-Object -First 1
+if ($exe) {{
     W "перезапуск $exe"
     try {{ Start-Process -FilePath $exe -WorkingDirectory $app -ErrorAction Stop; $restarted = $true }}
     catch {{ W "ОШИБКА перезапуска: $_" }}
 }} else {{
-    W "ОШИБКА: web_MVS.exe не найден после обновления"
+    W "ОШИБКА: исполняемый файл не найден после обновления"
 }}
 # бэкап удаляем ТОЛЬКО при успешном обновлении И успешном перезапуске; иначе
 # оставляем его на диске для ручного восстановления (путь пишем в лог).
@@ -701,7 +707,7 @@ _COMPONENT_KEYS = {"main"} | {a["key"] for a in ADDONS}
 
 def components_info() -> dict:
     """Что можно обновить: основное приложение + дополнения (стоят ли рядом, какой версии) и прошлый выбор из update_choice.json."""
-    items = [{"key": "main", "title": "Основное приложение (web_MVS)", "installed": True, "version": read_version(), "heavy": False}]
+    items = [{"key": "main", "title": "Основное приложение (MaxVision)", "installed": True, "version": read_version(), "heavy": False}]
     for a in ADDONS:
         d = DATA_DIR / a["dir"]
         ver = ""

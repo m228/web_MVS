@@ -134,7 +134,7 @@ def record(data_dir, kind: str, code: Optional[int], uptime_s: float, version: s
             pass
         name = "crash_%s.zip" % item["id"]
         try:
-            info = ["web_MVS %s" % (version or "?"), "время вылета: %s" % time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(now)),
+            info = ["MaxVision %s" % (version or "?"), "время вылета: %s" % time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(now)),
                     "что случилось: %s" % item["text"], "проработало до этого: %d с" % item["uptime_s"], "компьютер: %s" % os.environ.get("COMPUTERNAME", "?")]
             with zipfile.ZipFile(d / name, "w", zipfile.ZIP_DEFLATED) as z:
                 z.writestr("info.txt", "\n".join(info) + "\n")

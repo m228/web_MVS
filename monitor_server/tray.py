@@ -231,7 +231,7 @@ class Supervisor:
 # ---------------------------------------------------------------------------------------------------------------------- значок
 
 def tooltip(sup: Supervisor, version: str) -> str:
-    txt = "web_MVS панель — %s" % sup.status()
+    txt = "MaxVision панель — %s" % sup.status()
     if version:
         txt += " (v%s)" % version
     if sup.restarts:
@@ -260,27 +260,27 @@ def run_tray(sup: Supervisor, url: str, icon_path: Path, version: str) -> bool:
 
     def restart(icon=None, item=None):
         sup.restart()
-        icon.notify("Сервер перезапускается — через пару секунд будет готов", "web_MVS панель")
+        icon.notify("Сервер перезапускается — через пару секунд будет готов", "MaxVision панель")
 
     shown_version = [version]
 
     def update(icon=None, item=None):
-        icon.notify("Проверяю обновление…", "web_MVS панель")
+        icon.notify("Проверяю обновление…", "MaxVision панель")
         res = update_files(HERE.parent)
         log.info("обновление по кнопке: %s", res["message"])
         if res["changed"]:
             shown_version[0] = res["version"]
             sup.restart()
             extra = " Значок обновится после следующего запуска." if res["tray_changed"] else ""
-            icon.notify("Обновлено до v%s, сервер перезапускается.%s" % (res["version"] or "?", extra), "web_MVS панель")
+            icon.notify("Обновлено до v%s, сервер перезапускается.%s" % (res["version"] or "?", extra), "MaxVision панель")
         elif res["ok"]:
-            icon.notify("Уже последняя версия (v%s)" % (res["version"] or "?"), "web_MVS панель")
+            icon.notify("Уже последняя версия (v%s)" % (res["version"] or "?"), "MaxVision панель")
         else:
-            icon.notify("Не обновилось: " + res["message"], "web_MVS панель")
+            icon.notify("Не обновилось: " + res["message"], "MaxVision панель")
 
     def quit_(icon=None, item=None):
         if ask_yes_no("Остановить приёмник мониторинга?\nПока он остановлен, заводы не смогут присылать пульс, а в Telegram ничего не придёт.",
-                      "web_MVS панель"):
+                      "MaxVision панель"):
             log.info("выход по команде из меню")
             sup.stop()
             icon.stop()

@@ -75,8 +75,9 @@ function doStartStream(index) {
   if (!frame) return;
 
   tile.connected = true;
-  // «Только анализ»: сохранённую камеру не открываем. Новую (ещё не в базе) показываем — в базу она попадает по первым кадрам
-  tile.hidden = HOST_LOAD.analysisOnly && source.kind === 'rtsp' && !!source.saved;
+  // живую — пока есть место (не больше четырёх), остальным картинку раз в 5 с; в «Только анализ» сохранённую камеру не открываем
+  wallOnConnect(tile, source);
+  tile.hidden = source.kind === 'rtsp' && !wallLiveSet().has(index);
   tile.live = true;
   tile._lastImages = undefined;
   tile._lastFrameTs = Date.now();
@@ -85,7 +86,8 @@ function doStartStream(index) {
 
   renderTile(index);
   updateToolbar();
-  log.success('Старт потока в ячейке', { tile: index, serial: tile.serial, kind: tile.kind });
+  wallApply();
+  log.success('Старт потока в ячейке', { tile: index, serial: tile.serial, kind: tile.kind, view: tile.view });
 }
 
 // камера скрытой ячейки должна быть известна серверу и без просмотра — иначе фото, видео, свет и зум отвечают «не подключена»
@@ -95,14 +97,9 @@ function attachHiddenCamera(source) {
   fetch((source.connection || {}).fps ? url : `${url}&fps=0`).catch(() => {});
 }
 
-// «глазик»: скрыть/показать картинку RTSP-камеры. Закрывается HTTP-поток в браузер, и сервер сразу снимает зрителя.
+// скрыть/показать живой поток RTSP-камеры («глазик» и режимы ячейки). Закрывается HTTP-поток в браузер, и сервер сразу снимает зрителя.
 // Захват камеры в приложении продолжается, только пока его держит запись фото/видео или автостарт (не в «Только анализ»);
 // КЗ берёт камеру сам и от этого не зависит. При показе захват поднимается заново.
-function toggleTileHidden(index) {
-  const tile = state.tiles[index];
-  if (tile) setTileHidden(index, !tile.hidden);
-}
-
 function setTileHidden(index, hidden) {
   const tile = state.tiles[index];
   const source = tile && tile.serial ? getSource(tile.serial) : null;
@@ -140,8 +137,11 @@ async function disconnectTile(index) {
 
   const { serial, kind } = tile;
   tile.connected = false; tile.photo = false; tile.video = false;
+  tile.stopped = true;                       // отключена кнопкой: картинки раз в 5 с тоже не берём
+  wallDropPreview(tile);
 
   renderTile(index);
+  wallPaint();
   resetTileMetrics(index);
   updateToolbar();
 

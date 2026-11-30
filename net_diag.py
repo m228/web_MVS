@@ -1,7 +1,7 @@
 """Диагностика связи «завод → приёмник мониторинга»: почему пульс не доходит.
 
 Запуск на ПК завода (вручную, работает и когда пульс вообще не ходит):
-    web_MVS.exe --net-diag        (или NetDiag.bat; из исходников: python net_diag.py)
+    MaxVision.exe --net-diag        (или NetDiag.bat; из исходников: python net_diag.py)
     --fix  — после проверки предложить исправления (каждое по подтверждению, нужны права администратора)
 
 Ничего не меняет без вопроса «да/нет». Отчёт печатается в консоль и сохраняется в net_diag_<дата-время>.txt рядом с exe.
@@ -642,7 +642,7 @@ def main(argv: Optional[list[str]] = None, out: Callable[[str], None] = print, a
     rep.raw("Диагностика связи с приёмником мониторинга · %s" % datetime.now().strftime("%d.%m.%Y %H:%M:%S"))
     try:
         from paths import read_version
-        rep.raw("web_MVS %s · ПК %s" % (read_version(), socket.gethostname()))
+        rep.raw("MaxVision %s · ПК %s" % (read_version(), socket.gethostname()))
     except Exception:
         rep.raw("ПК %s" % socket.gethostname())
     facts = collect(rep)

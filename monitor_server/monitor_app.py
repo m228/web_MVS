@@ -54,7 +54,7 @@ AUTH_FAILS_MAX = 8
 AUTH_FAILS_WINDOW_S = 300
 WATCH_EVERY_S = 30
 PURGE_EVERY_S = 6 * 3600
-APP_NAME = "web_MVS панель"
+APP_NAME = "MaxVision панель"
 APP_SHORT_NAME = "MVS панель"
 
 

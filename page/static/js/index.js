@@ -6,16 +6,6 @@ const log = {
   debug: (message, payload) => window.AppLog?.debug('index', message, payload),
 };
 
-function updateTime() {
-  const now = new Date();
-  const timeString = now.toLocaleTimeString();
-  const el = document.getElementById('time');
-
-  if (el) {
-    el.textContent = timeString;
-  }
-}
-
 function openCamera(serial, interfaceId, deviceHandle) {
   log.info('Открытие страницы камеры', { serial, interfaceId, deviceHandle });
   const query = new URLSearchParams({ serial_number: serial });
@@ -55,24 +45,6 @@ function getAccessStatusText(statusCode) {
   return ACCESS_STATUS_MAP[code] ?? `Неизвестный статус (${statusCode})`;
 }
 
-function getAccessStatusVariant(statusCode) {
-  const code = Number(statusCode);
-
-  switch (code) {
-    case 1:
-      return 'status-badge--ok';
-    case 2:
-    case 6:
-      return 'status-badge--warning';
-    case 4:
-      return 'status-badge--busy';
-    case 5:
-      return 'status-badge--info';
-    default:
-      return 'status-badge--danger';
-  }
-}
-
 function canOpenCamera(statusCode) {
   const code = Number(statusCode);
   return code === 1;
@@ -99,20 +71,8 @@ function escapeHtml(value) {
 
 function getDriverStatusHtml(isOnline) {
   return isOnline
-    ? '<span class="status-chip status-chip--ok">Драйвер активен</span>'
-    : '<span class="status-chip status-chip--error">Драйвер недоступен</span>';
-}
-
-function getAccessStatusHtml(statusCode) {
-  const safeStatusText = escapeHtml(getAccessStatusText(statusCode));
-  const safeStatusCode = escapeHtml(statusCode);
-
-  return `
-    <div class="status-cell">
-      <span class="status-badge ${getAccessStatusVariant(statusCode)}">${safeStatusText}</span>
-      <span class="status-code">Код доступа: ${safeStatusCode}</span>
-    </div>
-  `;
+    ? '<span class="d-pill ok"><u></u>Драйвер камер готов</span>'
+    : '<span class="d-pill bad"><u></u>Драйвер камер недоступен</span>';
 }
 
 function getNetworkModalElements() {
@@ -791,6 +751,7 @@ async function countCams() {
   const el = document.getElementById('count_cams');
   if (el) {
     el.textContent = data.count ?? 0;
+    document.dispatchEvent(new CustomEvent('mv-cams', { detail: Number(data.count) || 0 }));   // общий счётчик — home/dash.js
   }
 }
 
@@ -839,7 +800,7 @@ async function loadCams() {
   if (!rows.length) {
     table.innerHTML = `
       <tr>
-        <td colspan="4">
+        <td colspan="2">
           <div class="table-empty-state">Камеры не найдены. Нажмите «Обновить список», чтобы повторить поиск.</div>
         </td>
       </tr>
@@ -882,7 +843,7 @@ function renderCamsTable() {
   if (!visibleRows.length) {
     table.innerHTML = `
       <tr>
-        <td colspan="4">
+        <td colspan="2">
           <div class="table-empty-state">Камеры не найдены. Нажмите «Обновить список», чтобы повторить поиск.</div>
         </td>
       </tr>
@@ -893,38 +854,39 @@ function renderCamsTable() {
   visibleRows.forEach(({ serial, entry, ip }) => {
     const statusCode = entry.access_status;
     const statusText = getAccessStatusText(statusCode);
-    // в подзаголовке показываем модель камеры (например, MV-CS050-10GC),
-    // а если её нет — название интерфейса как раньше
+    // в подзаголовке — модель камеры (например, MV-CS050-10GC), а если её нет — название интерфейса
     const subtitleText = entry.model || interfaceLabel(entry);
-    const ipText = ip || (entry.available ? 'Ошибка' : '-');
+    const ipText = ip || (entry.available ? 'ошибка IP' : '—');
     const hasIp = !!ip;
+    const ok = Number(statusCode) === 1;
 
     const actionsHtml = hasIp
       ? `
-        <div class="table-actions">
-          <button type="button" class="action-btn action-btn--primary" data-open-camera>Подключиться</button>
-          <button type="button" class="action-btn action-btn--secondary" data-network-settings>Сменить IP</button>
-          <button type="button" class="action-btn action-btn--icon" data-camera-info title="Информация о камере" aria-label="Информация о камере">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="11" x2="12" y2="16"></line><circle cx="12" cy="7.5" r="1" fill="currentColor" stroke="none"></circle></svg>
+        <div class="d-acts">
+          <button type="button" class="d-icon" data-network-settings title="Сменить IP" aria-label="Сменить IP">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"></path></svg>
           </button>
+          <button type="button" class="d-icon" data-camera-info title="Информация о камере" aria-label="Информация о камере">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7.5v.01"></path></svg>
+          </button>
+          <button type="button" class="d-open" data-open-camera>Подключиться</button>
         </div>
       `
       : `
-        <div class="table-actions">
-          <button type="button" class="action-btn action-btn--secondary" data-network-settings data-force-ip title="Камера в другой подсети — задать IP принудительно (ForceIP)">
+        <div class="d-acts">
+          <button type="button" class="d-open" data-network-settings data-force-ip title="Камера в другой подсети — задать IP принудительно (ForceIP)">
             Сменить IP
           </button>
         </div>
       `;
 
     const row = document.createElement('tr');
+    row.title = `${statusText} (код доступа ${statusCode}) · ${subtitleText}`;
     row.innerHTML = `
       <td>
-        <span class="serial-chip">${escapeHtml(serial)}</span>
-        <div class="status-code" style="margin-top:4px;">${escapeHtml(subtitleText)}</div>
+        <u class="${ok ? '' : 'bad'}"></u><b>${escapeHtml(serial)}</b> <span class="d-tag">GigE</span>
+        <small>${escapeHtml(ipText)} · ${escapeHtml(ok ? subtitleText : statusText)}</small>
       </td>
-      <td>${getAccessStatusHtml(statusCode)}</td>
-      <td><span class="ip-chip">${escapeHtml(ipText)}</span></td>
       <td>${actionsHtml}</td>
     `;
 
@@ -1251,6 +1213,7 @@ function reflectMicroEnabled(enabled) {
   const btn = document.getElementById('microBtn');
   if (chk) chk.checked = enabled;
   if (btn) btn.classList.toggle('is-disabled', !enabled);   // выкл -> серая, не кликается
+  document.getElementById('dMicro')?.classList.toggle('is-off', !enabled);   // и блок «Микроскоп» пишет, что выключен
 }
 
 async function toggleMicroEnabled() {
@@ -1383,12 +1346,11 @@ function initUpdateCard() {
 
 async function initIndexPage() {
   const table = document.getElementById('table');
-  const timeEl = document.getElementById('time');
   const statusEl = document.getElementById('status');
   const countEl = document.getElementById('count_cams');
   const refreshBtn = document.getElementById('refreshCamsBtn');
 
-  if (!table && !timeEl && !statusEl && !countEl) return;
+  if (!table && !statusEl && !countEl) return;
 
   log.info('Инициализация главной страницы');
 
@@ -1417,11 +1379,6 @@ async function initIndexPage() {
       log.debug('Режим показа списка камер изменён', { showAll: camsState.showAll });
       renderCamsTable();
     });
-  }
-
-  if (timeEl) {
-    updateTime();
-    setInterval(updateTime, 1000);
   }
 }
 

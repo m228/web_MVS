@@ -1,5 +1,5 @@
 @echo off
-rem Build the web_MVS bundle on the build machine (needs Python 3.11 + .venv with deps).
+rem Build the MaxVision bundle on the build machine (needs Python 3.11 + .venv with deps).
 rem Partial release: only components whose version is higher than in the previous release manifest are published
 rem (VERSION = main app, component_versions.json = cv/video/motion/level). The main app (PyInstaller, ~90 MB) is built only if its VERSION was raised.
 rem Output: dist\<component>_v<its version>.zip + dist\components.json + dist\release_files.txt (what release.bat publishes).
@@ -38,7 +38,7 @@ rem enrollment key for monitoring auto-registration: same key as the receiver (m
 if exist "monitor_server\data\server.json" powershell -NoProfile -Command "try { $k = (Get-Content 'monitor_server\data\server.json' -Raw -Encoding UTF8 | ConvertFrom-Json).enroll_key; if ($k) { [IO.File]::WriteAllText('enroll_key.txt', $k.Trim()) } } catch { }"
 if exist "enroll_key.txt" (echo [build] enroll_key.txt found: auto-registration will work in this build) else (echo [build] WARNING: no enroll_key.txt - this build will NOT auto-register on the monitor. Start the receiver once, then rebuild.)
 
-echo [build] Building web_MVS %VER_main% ...
+echo [build] Building MaxVision %VER_main% ...
 pyinstaller --noconfirm web_MVS.spec || (echo [build] BUILD FAILED & exit /b 1)
 
 echo [build] Adding run.bat + update + UpdaterCV + UpdaterVideo + UpdaterMotion + UpdaterLevel to the bundle ...

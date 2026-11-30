@@ -18,11 +18,12 @@ import urllib.error
 import urllib.request
 import zipfile
 import zlib
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from pathlib import Path
 
 BLOCK = 256 * 1024              # блоки по 256 КБ: мелкий файл не тянет за собой мегабайт, а на каждый кусок zipfile HTTP-запрос не делаем
 CACHE_BLOCKS = 8
+TWIN_MIN = 1 << 20              # одинаковые файлы архива крупнее этого (MaxVision.exe и его копия web_MVS.exe) качаются один раз
 ATTEMPTS = 3
 UA = {"User-Agent": "web_MVS-update"}
 
@@ -165,7 +166,9 @@ def fetch_delta(url: str, size: int, app_dir: Path, out_path: Path, deadline: fl
         with zf:
             same, fetch = plan(zf, app_dir)
             total = sum(i.compress_size for i in zf.infolist())
-            need = sum(i.compress_size for i in fetch)
+            need = sum({(i.CRC, i.file_size): i.compress_size for i in fetch}.values())
+            counts = Counter((i.CRC, i.file_size) for i in fetch)
+            twins = {}                              # содержимое уже докачанного файла, у которого есть двойник
             if total <= 0 or need > total * (1.0 - min_gain):
                 raise DeltaError("выигрыш мал (нужно %d из %d байт) — проще скачать целиком" % (need, total))
             fetch_names = {i.filename for i in fetch}
@@ -178,8 +181,15 @@ def fetch_delta(url: str, size: int, app_dir: Path, out_path: Path, deadline: fl
                     zi.external_attr = info.external_attr
                     if info.filename in fetch_names:
                         zi.compress_type = zipfile.ZIP_DEFLATED
-                        with zf.open(info) as src, out.open(zi, "w") as dst:      # CRC32 сверяет zipfile на конце чтения
-                            shutil.copyfileobj(src, dst, 1 << 20)
+                        key = (info.CRC, info.file_size)
+                        if counts[key] > 1 and info.file_size >= TWIN_MIN:
+                            if key not in twins:
+                                twins[key] = zf.read(info)                        # CRC32 сверяет zipfile
+                            with out.open(zi, "w") as dst:
+                                dst.write(twins[key])
+                        else:
+                            with zf.open(info) as src, out.open(zi, "w") as dst:  # CRC32 сверяет zipfile на конце чтения
+                                shutil.copyfileobj(src, dst, 1 << 20)
                     else:
                         zi.compress_type = zipfile.ZIP_STORED
                         local = _local_path(app_dir, info.filename)

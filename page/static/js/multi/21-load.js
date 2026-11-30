@@ -11,10 +11,14 @@ function applyAnalysisOnly(on) {
   if (box) box.checked = on;
   if (HOST_LOAD.analysisOnly === on) return;
   HOST_LOAD.analysisOnly = on;
-  // новую камеру (ещё не в базе) не прячем: в базу она попадает по первым кадрам, а у скрытой их нет
-  state.tiles.forEach((tile, i) => {
-    if (tile.connected && tile.kind === 'rtsp' && (!on || getSource(tile.serial)?.saved)) setTileHidden(i, on);
+  // новую камеру (ещё не в базе) не прячем: в базу она попадает по первым кадрам, а у скрытой их нет.
+  // Включили — все камеры в «анализ»; выключили — возвращаются выбранные до этого режимы
+  state.tiles.forEach((tile) => {
+    if (tile.kind !== 'rtsp' || (on && !getSource(tile.serial)?.saved)) return;
+    if (on) { tile.viewBefore = tile.view; tile.view = 'off'; } else { tile.view = tile.viewBefore || WALL.modes[tile.serial] || null; if (tile.connected && !tile.view) tile.view = 'shot'; }
   });
+  wallApply();
+  renderAllTiles();
 }
 
 // до расстановки камер по ячейкам: иначе потоки успели бы открыться и тут же закрыться
@@ -92,6 +96,7 @@ function renderHostLoad(r) {
   if (s.to_browsers_mbps >= 0.1) rows.push(hlRow('В браузеры', `≈ ${hlNum(s.to_browsers_mbps)} Мбит/с`, 'картинки, которые отдаёт приложение', null));
   rows.push(hlEstimate(r));
   body.innerHTML = rows.join('');
+  lwRings(r);
 }
 
 async function pollHostLoad() {

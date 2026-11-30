@@ -1,6 +1,6 @@
 """Сторож приложения: упало или зависло — поднимаем снова.
 
-Тот же web_MVS.exe запускается два раза: первый процесс (надзиратель) ничего не делает сам, только держит дочерний
+Тот же exe приложения запускается два раза: первый процесс (надзиратель) ничего не делает сам, только держит дочерний
 (само приложение) и следит за ним. Новых exe, служб и установок не нужно.
 
   вылет (любой ненулевой код)            → отчёт в logs\\crashes, пауза, запуск заново;
@@ -242,7 +242,7 @@ def take_single_instance(name: str) -> bool:
 def run(data_dir, port: int, argv, version: str = "") -> int:
     """Точка входа надзирателя (run.py, только собранный exe)."""
     if not take_single_instance("Global\\web_MVS_guard_%d" % port) or port_busy(port):
-        print("web_MVS уже запущен или порт %d занят другой программой: http://localhost:%d" % (port, port))
+        print("MaxVision уже запущен или порт %d занят другой программой: http://localhost:%d" % (port, port))
         time.sleep(5)
         return 0
     try:

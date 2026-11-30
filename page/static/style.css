@@ -5372,3 +5372,53 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .scan-dlg__error { font-size: 12px; color: var(--danger); margin: 0 0 10px; }
 .scan-dlg__error:empty { display: none; }
 .scan-dlg__btns { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* вкладка «ПЛК»: контроллеры и плитки значений (24-plc.js) */
+.pb-plc { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; }
+.pb-plc.is-on { border-color: var(--border-strong); }
+.pb-plc.is-over, .pb-pool.is-over { border-color: var(--accent); background: var(--accent-soft); }
+.pb-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; user-select: none; min-width: 0; }
+.pb-plc--own .pb-head { cursor: default; }
+.pb-no { font-weight: 700; font-size: 12px; padding: 1px 7px; border-radius: 5px; background: var(--accent-soft); white-space: nowrap; }
+.pb-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pb-name input { font: inherit; width: 180px; max-width: 100%; padding: 0 6px; }
+.pb-state { font-size: 11px; opacity: .75; white-space: nowrap; margin-left: auto; }
+.pb-state.is-ok { color: var(--success); opacity: 1; }
+.pb-state.is-bad { color: var(--danger, #ef4444); opacity: 1; }
+.pb-ip, .pb-cnt { font-size: 11px; opacity: .65; white-space: nowrap; }
+.pb-plc--own .pb-ip { margin-left: auto; }
+.pb-head .md-sw { margin: 0; }
+.pb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 5px; }
+.pb-plc .pb-grid { padding: 0 8px 8px; }
+.pb-empty { grid-column: 1 / -1; border: 1px dashed var(--border-strong); border-radius: 7px; font-size: 11px; opacity: .6; text-align: center; padding: 8px; }
+.pb-cfg { padding: 0 10px 6px; }
+.pb-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 8px; }
+.pb-t { --c: #60a5fa; position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 34px; padding: 2px 4px 2px 6px; border: 1px solid var(--border);
+  border-left: 3px solid var(--c); border-radius: 6px; cursor: grab; user-select: none; }
+.pb-t:hover { border-color: var(--border-strong); border-left-color: var(--c); }
+.pb-t.is-sel { background: var(--accent-soft); border-color: var(--accent); border-left-color: var(--c); }
+.pb-t--shaft { --c: #fbbf24; } .pb-t--glass { --c: #f472b6; } .pb-t--level { --c: #22d3ee; } .pb-t--group { --c: #a3e635; } .pb-t--cam { --c: #94a3b8; } .pb-t--sc { --c: #c084fc; }
+.pb-nm { flex: 1; min-width: 0; }
+.pb-nm b, .pb-nm span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.pb-nm b { font-size: 11.5px; font-weight: 600; }
+.pb-nm span { font-size: 10px; opacity: .6; }
+.pb-nm .pb-pick { cursor: pointer; text-decoration: underline dotted; }
+/* «рег.» стоит в строку с названием, поле — с подписью; gap общего label поднимал его в угол */
+.pb-reg { display: flex; flex-direction: column; align-items: center; flex: none; gap: 0; margin: 0; font-size: 9.5px; line-height: 14px; }
+.pb-reg span, .pb-reg { color: inherit; }
+.pb-reg input[type="number"] { width: calc(5ch + 6px); min-width: 0; height: 14px; line-height: 12px; min-height: 0; margin: 0; padding: 0 2px; border-radius: 4px; font: 600 11px ui-monospace, Consolas, monospace;
+  text-align: center; -moz-appearance: textfield; appearance: textfield; }
+.pb-reg input::-webkit-inner-spin-button, .pb-reg input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.pb-t.is-bad .pb-reg input { border-color: var(--danger, #ef4444); color: var(--danger, #ef4444); }
+.pb-t button.pb-x { position: absolute; right: -4px; top: -5px; display: none; width: 14px; height: 14px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: #475569; color: #fff;
+  font-size: 11px; line-height: 12px; cursor: pointer; }
+.pb-t:hover button.pb-x { display: block; }
+.pb-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.pb-chips button.pb-chip { min-height: 0; padding: 2px 9px; font-size: 11px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: inherit; cursor: pointer; }
+.pb-chips button.pb-chip.is-on { background: var(--accent-soft); border-color: var(--accent); }
+.pb-chip i { font-style: normal; opacity: .6; }
+.pb-pool { border: 1px solid transparent; border-radius: 10px; padding: 2px; min-height: 50px; }
+.pb-sec { font-size: 11px; opacity: .6; margin: 6px 0 3px; }
+.pb-bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 7px 9px; border: 1px solid var(--accent); border-radius: 9px;
+  background: var(--bg); font-size: 12px; }
+.pb-bar button, .pb-foot button, .pb-cfg button { width: auto !important; }

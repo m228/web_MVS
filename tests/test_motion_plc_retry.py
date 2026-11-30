@@ -101,7 +101,7 @@ def _camera_loop(link, values, period=PERIOD):
     """Настоящий CameraWorker._plc_loop без камеры: значения берутся из values."""
     mc = pytest.importorskip("motion_camera")
     w = mc.CameraWorker.__new__(mc.CameraWorker)
-    w.id, w.plc = "a", {}
+    w.id, w.plc, w._plc_by = "a", {}, {}
     w.mb = dict(mb("p"), write_period_s=period)
     w.links = type("L", (), {"get": lambda self, *a: link})()
     w._halt, w._writes_evt = threading.Event(), threading.Event()

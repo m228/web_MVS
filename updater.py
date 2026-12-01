@@ -701,6 +701,7 @@ ADDONS = [
     {"key": "video", "title": "Видео-ролик микроскопа (video_service)", "dir": "video_service", "marker": "render.py", "heavy": False},
     {"key": "motion", "title": "CV RTSP / движение (motion_service)", "dir": "motion_service", "marker": "motion_engine.py", "heavy": False},
     {"key": "level", "title": "Уровень жидкости / YOLO (level_service)", "dir": "level_service", "marker": "seg_model.py", "heavy": True},
+    {"key": "voice", "title": "Звуки камеры / PT-модель (voice_service)", "dir": "voice_service", "marker": "cls_model.py", "heavy": True},
 ]
 _COMPONENT_KEYS = {"main"} | {a["key"] for a in ADDONS}
 

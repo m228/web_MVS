@@ -248,9 +248,9 @@ class AutoUpdater:
         return "выдержка релиза: ещё %d мин" % math.ceil(left / 60) if left > 0 else ""
 
     def _addon_window(self, key: str, cfg: dict) -> tuple:
-        """Окно обновления сервиса. motion (и все сервисы на клиентах без микроскопа) — по часам service_from…service_to (днём: если что-то
+        """Окно обновления сервиса. motion и voice (оба слушают камеры; и все сервисы на клиентах без микроскопа) — по часам service_from…service_to (днём: если что-то
         пойдёт не так, можно посмотреть); cv/video/level при работающем микроскопе — окно микроскопа (варки нет)."""
-        if key == "motion" or (self._micro_fn is not None and not self._micro_fn()):
+        if key in ("motion", "voice") or (self._micro_fn is not None and not self._micro_fn()):
             return self._service_fn(cfg)
         return self._window_fn()
 

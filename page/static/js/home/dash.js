@@ -170,7 +170,7 @@
   });
 
   // ── версии и сервисы ──
-  const SERVICES = [['cv', 'Анализ кристаллов'], ['motion', 'Контроль движения'], ['level', 'Уровень'], ['video', 'Видео']];
+  const SERVICES = [['cv', 'Анализ кристаллов'], ['motion', 'Контроль движения'], ['level', 'Уровень'], ['voice', 'Звуки'], ['video', 'Видео']];
   every(20000, async () => {
     const [parts, ...health] = await Promise.all([get('/api/update/components'), ...SERVICES.map(([key]) => get(`/api/${key}/health`))]);
     const version = await get('/api/version');

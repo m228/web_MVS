@@ -369,11 +369,13 @@ DEFAULTS = {
     # СЕРВИС УРОВНЯ (level_service\): держит YOLO-модель (декантатор и т.п.) и отдаёт контуры найденного; кадры у него берёт motion_service,
     # уровень по зонам и запись в ПЛК считает он. Модель грузится на вкладке «Уровень» панели «КЗ» (хранится в level_service\model).
     "level": {"service_url": "http://127.0.0.1:8770"},
+    # VOICE_SERVICE (voice_service\\): слушает камеры с галочкой «Звук» и PT-моделью называет, что за звук (voice_service\\data\\voice.db).
+    "voice": {"service_url": "http://127.0.0.1:8775"},
 
     # САЙДКАРЫ: web_MVS сам поднимает установленные рядом cv_service\, video_service\, motion_service\ и level_service\ (services.py) — при старте
     # и сторожем раз в минуту. Не установлен (нет .venv) — пропуск; уже отвечает — не трогаем; CV — только при включённом тумблере CV.
     # autostart: False — этот сервис поднимать руками (run.bat).
-    "services": {"cv": {"autostart": True}, "video": {"autostart": True}, "motion": {"autostart": True}, "level": {"autostart": True}},
+    "services": {"cv": {"autostart": True}, "video": {"autostart": True}, "motion": {"autostart": True}, "level": {"autostart": True}, "voice": {"autostart": True}},
 
     # СОВЕТЫ ПО ПОДВОДУ от разломов (approach_advice.py), в обе стороны. Пробы копят строку СВ-таблицы, её SP и датчики подвода (в журнале
     # и в ленте слева), на вкладке «Разломы» — совет «дальше» (SP + step_um, была разломная проба) или «ближе» (SP − step_um, подряд

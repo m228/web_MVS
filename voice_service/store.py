@@ -1,0 +1,63 @@
+"""store — что распознала модель: data\\voice.db. Звук и картинки не хранятся, только ответ модели."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+_FIELDS = ("id", "ts", "camera", "camera_name", "cls", "conf", "probs", "peak_db", "dur_s", "model")
+
+
+class Store:
+    def __init__(self, path: Path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._c = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._c.execute("PRAGMA journal_mode=WAL")
+        self._c.execute("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, camera TEXT NOT NULL, "
+                        "camera_name TEXT, cls TEXT NOT NULL, conf REAL NOT NULL, probs TEXT NOT NULL, peak_db REAL, dur_s REAL, model TEXT)")
+        self._c.execute("CREATE INDEX IF NOT EXISTS events_ts ON events (ts)")
+        self._c.commit()
+
+    def add(self, ts: float, camera: str, camera_name: str, cls: str, conf: float, probs: dict, peak_db: float, dur_s: float, model: str):
+        with self._lock:
+            self._c.execute("INSERT INTO events (ts, camera, camera_name, cls, conf, probs, peak_db, dur_s, model) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (ts, camera, camera_name, cls, conf, json.dumps(probs, ensure_ascii=False), peak_db, dur_s, model))
+            self._c.commit()
+
+    def last(self, limit: int = 50, camera: Optional[str] = None) -> list:
+        """Последние события, свежие первыми."""
+        sql, args = "SELECT %s FROM events" % ", ".join(_FIELDS), []
+        if camera:
+            sql, args = sql + " WHERE camera=?", [camera]
+        with self._lock:
+            rows = self._c.execute(sql + " ORDER BY ts DESC, id DESC LIMIT ?", args + [max(1, min(int(limit), 1000))]).fetchall()
+        out = [dict(zip(_FIELDS, r)) for r in rows]
+        for r in out:
+            r["probs"] = json.loads(r["probs"])
+        return out
+
+    def csv_text(self) -> str:
+        """Вся таблица в CSV для Excel: разделитель «;», вероятности — по колонке на класс."""
+        with self._lock:
+            rows = self._c.execute("SELECT %s FROM events ORDER BY ts, id" % ", ".join(_FIELDS)).fetchall()
+        items = [dict(zip(_FIELDS, r)) for r in rows]
+        for r in items:
+            r["probs"] = json.loads(r["probs"])
+        classes = sorted({c for r in items for c in r["probs"]})
+        out = io.StringIO()
+        w = csv.writer(out, delimiter=";", lineterminator="\r\n")
+        w.writerow(["время", "камера", "класс", "уверенность", "пик, дБ над фоном", "длительность, с", "модель", *classes])
+        for r in items:
+            w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])), r["camera_name"] or r["camera"], r["cls"],
+                        round(r["conf"], 4), r["peak_db"], r["dur_s"], r["model"], *[r["probs"].get(c, "") for c in classes]])
+        return out.getvalue()
+
+    def close(self):
+        with self._lock:
+            self._c.close()

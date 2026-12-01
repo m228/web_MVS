@@ -1,0 +1,8 @@
+# Voice_Service (звук камеры -> PT-модель). Ставится в СВОЙ venv рядом с web_MVS (как level_service).
+# torch и ultralytics ставит setup.bat отдельным шагом.
+fastapi>=0.110
+uvicorn>=0.27
+numpy>=1.24,<3
+pillow>=9
+matplotlib>=3.7
+imageio-ffmpeg>=0.4.9

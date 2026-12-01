@@ -9,7 +9,7 @@ from typing import Optional
 GOOD_SERVICE = ("healthy",)
 PENDING_SERVICE = ("started",)
 BAD_SERVICE = ("gave_up", "spawn_error")
-SERVICE_NAMES = {"cv": "CV", "video": "видео", "motion": "КЗ"}
+SERVICE_NAMES = {"cv": "CV", "video": "видео", "motion": "КЗ", "voice": "звуки"}
 
 
 def default_sources() -> dict:

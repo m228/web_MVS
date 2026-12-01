@@ -1,9 +1,9 @@
-"""services — web_MVS сам поднимает сайдкары (cv_service, video_service, motion_service, level_service), которые установлены рядом.
+"""services — web_MVS сам поднимает сайдкары (cv_service, video_service, motion_service, level_service, voice_service), которые установлены рядом.
 
 Установлен = есть папка <DATA_DIR>\\<сервис> с server.py и .venv\\Scripts\\python.exe (setup.bat отработал). Нет —
 пропускаем (одна запись в журнал). /health уже отвечает (запущен руками run.bat или остался с прошлого запуска web_MVS)
 — не трогаем. Адрес в конфиге не localhost — сервис на другом компе, не наш. CV — только при включённом тумблере CV.
-Выключить по одному: plate_config → services.<cv|video|motion|level>.autostart = false.
+Выключить по одному: plate_config → services.<cv|video|motion|level|voice>.autostart = false.
 
 Запуск — отдельный процесс без окна, своя группа + CREATE_BREAKAWAY_FROM_JOB с откатом (как helper в updater.py):
 переживает перезапуск и автообновление web_MVS, модель на GPU не перегружается. Вывод — в <папка сервиса>\\service.log.
@@ -25,6 +25,7 @@ import level_client
 import motion_client
 import plate_config
 import video_client
+import voice_client
 from logger import log_event
 from paths import DATA_DIR
 
@@ -52,6 +53,11 @@ SPECS = {
               "url": lambda cfg: (cfg.get("level") or {}).get("service_url"),
               "enabled": lambda cfg: True,
               "health": lambda url: level_client.health(url, timeout=1.0) is not None},
+    "voice": {"title": "Voice_Service", "dir": "voice_service", "default_url": voice_client.DEFAULT_URL, "port_env": "VOICE_PORT",
+              "host_env": "VOICE_HOST",
+              "url": lambda cfg: (cfg.get("voice") or {}).get("service_url"),
+              "enabled": lambda cfg: True,
+              "health": lambda url: voice_client.health(url, timeout=1.0) is not None},
 }
 
 
@@ -89,6 +95,8 @@ def decide(name: str, cfg: dict, base: Path = DATA_DIR) -> tuple[str, str, Optio
            "PYTHONUNBUFFERED": "1"}
     if name == "cv":                                   # как в cv_service\run.bat: есть model\best.pt — он, нет — classic (без GPU)
         env["CV_MODEL"] = "model\\best.pt" if (d / "model" / "best.pt").is_file() else "classic"
+    if name == "voice":                                # камеры и пороги звука Voice_Service берёт у сервиса движения
+        env["MOTION_URL"] = (cfg.get("motion") or {}).get("service_url") or motion_client.DEFAULT_URL
     return "start", url, {"python": str(py), "cwd": str(d), "env": env, "log": str(d / "service.log")}
 
 

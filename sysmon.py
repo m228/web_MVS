@@ -93,7 +93,7 @@ START_LEVEL = {"pc_reboot": "critical", "app_restart": "critical", "app_update":
 PARAM_LABELS = {"exposure_time": "экспозиция", "gain": "усиление", "exposure_auto": "авто-экспозиция", "gain_auto": "авто-усиление",
                 "pixel_format": "формат кадра", "width": "ширина кадра", "height": "высота кадра", "offset_x": "смещение X",
                 "offset_y": "смещение Y"}
-SERVICE_LABELS = {"cv": "CV-сервис", "video": "Видео-сервис", "motion": "Сервис движения"}
+SERVICE_LABELS = {"cv": "CV-сервис", "video": "Видео-сервис", "motion": "Сервис движения", "voice": "Voice_Service"}
 
 
 # ---------------------------------------------------------------------------------------------------------------- вспомогательное

@@ -1,4 +1,4 @@
-"""Выбор компонентов обновления: основное приложение + дополнения (cv_service, video_service, motion_service, level_service).
+"""Выбор компонентов обновления: основное приложение + дополнения (cv_service, video_service, motion_service, level_service, voice_service).
 
 Бэкенд (updater.components_info / parse_components / run_update_script) и сам update.ps1 — на «песочнице»: фальшивый
 дополнительный сервис в zip (с маркером, VERSION и своим setup.bat, который создаёт .venv), без сети и без админа.
@@ -29,7 +29,7 @@ def test_components_info_versions_installed_and_remembered(tmp_path, monkeypatch
     (tmp_path / "update_choice.json").write_text('{"components": ["main", "video", "bogus"]}', encoding="utf-8")
     info = updater.components_info()
     by = {c["key"]: c for c in info["components"]}
-    assert list(by) == ["main", "cv", "video", "motion", "level"]
+    assert list(by) == ["main", "cv", "video", "motion", "level", "voice"]
     assert by["video"]["installed"] is True and by["video"]["version"] == "1.9.10"
     assert by["cv"]["installed"] is False and by["cv"]["heavy"] is True and by["motion"]["installed"] is False
     assert by["level"]["installed"] is False and by["level"]["heavy"] is True, "уровень — тяжёлое дополнение (torch): первая установка с подтверждением"
@@ -261,7 +261,7 @@ def _python_section() -> str:
 
 def test_setup_bats_take_python_exe():
     """update.ps1 передаёт найденный/поставленный Python в PYTHON_EXE (PATH после установки в запущенном процессе не обновится)."""
-    for d in ("cv_service", "video_service", "motion_service", "level_service"):
+    for d in ("cv_service", "video_service", "motion_service", "level_service", "voice_service"):
         txt = (ROOT / d / "setup.bat").read_text(encoding="utf-8", errors="replace")
         assert "if defined PYTHON_EXE set \"PY=%PYTHON_EXE%\"" in txt and '"%PY%" -m venv .venv' in txt, d
         assert "\npython -m venv" not in txt, d + ": голый python вне запасного значения"
@@ -303,7 +303,7 @@ def test_uninstall_ps1_venvs_and_addons(tmp_path):
                        capture_output=True, text=True, timeout=60)
     assert p.stdout.strip() == "0", p.stdout + p.stderr
     root = tmp_path / "каталог с пробелом"
-    for d in ("cv_service", "video_service", "motion_service", "level_service"):
+    for d in ("cv_service", "video_service", "motion_service", "level_service", "voice_service"):
         (root / d / ".venv" / "Scripts").mkdir(parents=True)
         (root / d / ".venv" / "Scripts" / "python.exe").write_text("", encoding="utf-8")
         (root / d / "server.py").write_text("# code", encoding="utf-8")
@@ -319,14 +319,14 @@ def test_uninstall_ps1_venvs_and_addons(tmp_path):
         return r.returncode, r.stdout + r.stderr
 
     code, out = run("-Venvs")
-    assert code == 0 and "удалено окружений: 4" in out, out
-    assert not any((root / d / ".venv").exists() for d in ("cv_service", "video_service", "motion_service", "level_service"))
+    assert code == 0 and "удалено окружений: 5" in out, out
+    assert not any((root / d / ".venv").exists() for d in ("cv_service", "video_service", "motion_service", "level_service", "voice_service"))
     assert (root / "cv_service" / "server.py").is_file() and (root / "cv_service" / "model" / "best.pt").is_file(), "код и модель остаются"
     code, out = run("-Venvs")
     assert code == 0 and "окружений дополнений нет" in out, out
     code, out = run("-Addons")
-    assert code == 0 and "удалено дополнений: 4" in out, out
-    assert not any((root / d).exists() for d in ("cv_service", "video_service", "motion_service", "level_service"))
+    assert code == 0 and "удалено дополнений: 5" in out, out
+    assert not any((root / d).exists() for d in ("cv_service", "video_service", "motion_service", "level_service", "voice_service"))
     assert (root / "web_MVS.exe").is_file() and (root / "plate_config.json").is_file(), "основное приложение и данные не трогаем"
 
 
@@ -361,7 +361,7 @@ def test_build_and_release_scripts_ship_level_service():
     build = (ROOT / "build.bat").read_text(encoding="utf-8", errors="replace")
     rel = (ROOT / "release.bat").read_text(encoding="utf-8", errors="replace")
     assert "dist\\level_service_v%VER_level%.zip" in build and "UpdaterLevel.bat" in build and "UpdaterLevel.ps1" in build
-    for z, ver in (("web_MVS", "main"), ("cv_service", "cv"), ("video_service", "video"), ("motion_service", "motion"), ("level_service", "level")):
+    for z, ver in (("web_MVS", "main"), ("cv_service", "cv"), ("video_service", "video"), ("motion_service", "motion"), ("level_service", "level"), ("voice_service", "voice")):
         assert "dist\\%s_v%%VER_%s%%.zip" % (z, ver) in build, "архив назван по версии компонента: " + z
     assert "make_manifest.py --write-versions" in build and "make_manifest.py --dist dist" in build, "версии сервисов и манифест — из make_manifest"
     assert "make_manifest.py --plan" in build and 'if "%BUILD_main%"=="0"' in build, "приложение не менялось — PyInstaller не запускается"
@@ -372,3 +372,7 @@ def test_build_and_release_scripts_ship_level_service():
         assert (ROOT / f).is_file()
     ps1 = (ROOT / "UpdaterLevel.ps1").read_text(encoding="ascii")
     assert "level_service*.zip" in ps1 and "seg_model.py" in ps1 and "motion_engine" not in ps1
+    assert "UpdaterVoice.bat" in build and "UpdaterVoice.ps1" in build
+    voice = (ROOT / "UpdaterVoice.ps1").read_text(encoding="ascii")
+    assert "voice_service*.zip" in voice and "cls_model.py" in voice and "components.voice" in voice and "seg_model" not in voice
+    assert (ROOT / "voice_service" / "cls_model.py").is_file(), "маркер установленного voice_service"

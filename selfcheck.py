@@ -367,7 +367,7 @@ MODULES = [
     "camera_core.base_worker", "camera_core.gige_worker", "camera_core.rtsp_worker", "camera_core.camera_manager",
     "sdk_gige", "camera_params", "board_guard", "dahua_control", "net_tools", "rtsp_store",
     "save_settings", "plate_config", "sv_source", "opcua_client", "plc_source", "stage_map", "microscope_plc", "m1_blackbox", "microscope_fsm",
-    "microscope_service", "cv_analyzer", "cv_volume", "substages", "db", "report", "boil_compare", "cv_fracture", "cv_client", "video_client", "motion_client", "level_client", "services", "delta_update", "cv_store", "boil_archive", "fracture_lab", "approach_advice", "cv_pipeline", "model_check", "boil_anomaly", "other_plants", "cam_events", "cam_monitor", "cam_report", "sysmon", "motion_sync", "camera_core.mjpeg", "host_load", "perf_stats", "day_capture", "enroll_client",
+    "microscope_service", "cv_analyzer", "cv_volume", "substages", "db", "report", "boil_compare", "cv_fracture", "cv_client", "video_client", "motion_client", "level_client", "voice_client", "services", "delta_update", "cv_store", "boil_archive", "fracture_lab", "approach_advice", "cv_pipeline", "model_check", "boil_anomaly", "other_plants", "cam_events", "cam_monitor", "cam_report", "sysmon", "motion_sync", "camera_core.mjpeg", "host_load", "perf_stats", "day_capture", "enroll_client",
     "updater", "update_health", "auto_update", "autostart", "diag", "net_diag", "console_guard", "sqlite_guard", "crash_report", "crash_guard", "app", "mvsdk",
     "scan_service", "scan_grab", "ui_store", "preview_cache", "multi_config",
 ]
@@ -1447,7 +1447,7 @@ def _services_supervisor():
     (cvd / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
     (cvd / "server.py").write_text("", encoding="utf-8")
     cfg = {"cv": {"enabled": False, "service_url": "http://127.0.0.1:8766"}, "video": {"service_url": "http://127.0.0.1:8767"}}
-    clock, spawned, healthy = [1000.0], [], {"cv": False, "video": False, "motion": False, "level": False}
+    clock, spawned, healthy = [1000.0], [], {"cv": False, "video": False, "motion": False, "level": False, "voice": False}
 
     class Proc:                                       # вместо настоящего процесса: poll() — None, пока «жив»
         code = None
@@ -1466,7 +1466,7 @@ def _services_supervisor():
     try:
         sup = services.Supervisor(base=base, spawn_fn=fake_spawn, now=lambda: clock[0], load_cfg=lambda: cfg)
         r = sup.check_once()
-        assert r == {"cv": "off", "video": "absent", "motion": "absent", "level": "absent"}, "CV выключен тумблером, видео, движение и уровень не установлены: %s" % r
+        assert r == {"cv": "off", "video": "absent", "motion": "absent", "level": "absent", "voice": "absent"}, "CV выключен тумблером, видео, движение и уровень не установлены: %s" % r
         cfg["cv"]["enabled"] = True
         import logger
 

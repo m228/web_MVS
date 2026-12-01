@@ -30,7 +30,7 @@ function mdSndColHtml(cam) {
         <div class="md-zone__row"><span class="md-snd-pill" ${v('pill')}>–</span><span class="md-lbl" ${v('lvl')}></span></div>
         <div class="md-gl md-gl--wide"><i ${v('bar')}></i></div>
         <div class="md-snd-cnt" ${v('cnt')}></div>
-        <div class="md-snd-err" ${v('err')}></div>` : '') + '</div>';
+        <div class="md-snd-err" ${v('err')}></div>${mdVoiceHtml(cam)}` : '') + '</div>';
 }
 
 // полоска «звук» в свёрнутой шапке — рядом с «движ.» и «ярк.»
@@ -61,6 +61,7 @@ function mdSndCardHtml(cam) {
 
 // ---------- галочка и порог ----------
 function mdOnSound(t, cam) {
+  if (mdOnVoice(t)) return;
   const g = mdSndGroup(cam);
   if (t.dataset.f === 'thr') {
     if (!g) return;
@@ -101,6 +102,7 @@ function mdOnSound(t, cam) {
 function mdSndPaint(cam) {
   const g = mdSndGroup(cam);
   if (!g) return;
+  voiceRefresh();
   const res = (MV.states[cam.id] || {}).result;
   const s = MV.online ? ((res && res.groups) || []).find((q) => q.id === g.id && q.type === 'kiln_sound') : null;   // без сервиса этап в памяти устарел
   const thr = g.threshold_db || MD_SND_THR;

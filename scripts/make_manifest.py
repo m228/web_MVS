@@ -2,7 +2,7 @@
 
 Источники версий (все в git):
   VERSION                 — основное приложение (web_MVS);
-  component_versions.json — сервисы: {"cv": "3.0.0", "video": ..., "motion": ..., "level": ...};
+  component_versions.json — сервисы: {"cv": "3.0.0", "video": ..., "motion": ..., "level": ..., "voice": ...};
   RELEASE                 — номер релиза (тег v<RELEASE>); растёт на каждый релиз.
 
 Релиз частичный: в него попадают только компоненты, версия которых выше, чем в прошлом манифесте. Архив назван по версии
@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVICES = {"cv": "cv_service", "video": "video_service", "motion": "motion_service", "level": "level_service"}
+SERVICES = {"cv": "cv_service", "video": "video_service", "motion": "motion_service", "level": "level_service", "voice": "voice_service"}
 VER_RE = re.compile(r"^\d+(\.\d+){1,3}$")
 
 

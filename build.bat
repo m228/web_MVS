@@ -1,7 +1,7 @@
 @echo off
 rem Build the MaxVision bundle on the build machine (needs Python 3.11 + .venv with deps).
 rem Partial release: only components whose version is higher than in the previous release manifest are published
-rem (VERSION = main app, component_versions.json = cv/video/motion/level). The main app (PyInstaller, ~90 MB) is built only if its VERSION was raised.
+rem (VERSION = main app, component_versions.json = cv/video/motion/level/voice). The main app (PyInstaller, ~90 MB) is built only if its VERSION was raised.
 rem Output: dist\<component>_v<its version>.zip + dist\components.json + dist\release_files.txt (what release.bat publishes).
 rem After the build release.bat checks the tree and, after a Y/N question, publishes the release. "build.bat nopush" skips that.
 rem run.bat is bundled INTO the archive so the zip is self-sufficient to run.
@@ -41,7 +41,7 @@ if exist "enroll_key.txt" (echo [build] enroll_key.txt found: auto-registration 
 echo [build] Building MaxVision %VER_main% ...
 pyinstaller --noconfirm web_MVS.spec || (echo [build] BUILD FAILED & exit /b 1)
 
-echo [build] Adding run.bat + update + UpdaterCV + UpdaterVideo + UpdaterMotion + UpdaterLevel to the bundle ...
+echo [build] Adding run.bat + update + UpdaterCV + UpdaterVideo + UpdaterMotion + UpdaterLevel + UpdaterVoice to the bundle ...
 copy /Y run.bat "dist\web_MVS\" >nul
 copy /Y UpdaterCV.bat "dist\web_MVS\" >nul
 copy /Y UpdaterCV.ps1 "dist\web_MVS\" >nul
@@ -51,6 +51,8 @@ copy /Y UpdaterMotion.bat "dist\web_MVS\" >nul
 copy /Y UpdaterMotion.ps1 "dist\web_MVS\" >nul
 copy /Y UpdaterLevel.bat "dist\web_MVS\" >nul
 copy /Y UpdaterLevel.ps1 "dist\web_MVS\" >nul
+copy /Y UpdaterVoice.bat "dist\web_MVS\" >nul
+copy /Y UpdaterVoice.ps1 "dist\web_MVS\" >nul
 copy /Y SelfCheck_HW.bat "dist\web_MVS\" >nul
 copy /Y NetDiag.bat "dist\web_MVS\" >nul
 copy /Y UpdateDiag.bat "dist\web_MVS\" >nul
@@ -82,6 +84,10 @@ powershell -NoProfile -Command "$f=Get-ChildItem 'motion_service' | Where-Object
 rem same: top-level items; .venv, model\ (uploaded YOLO models) and logs must never go into the zip
 echo [build] Packing level add-on (level_service, code only) ...
 powershell -NoProfile -Command "$f=Get-ChildItem 'level_service' | Where-Object { $_.Name -notin @('.venv','venv','model','__pycache__','bench_ov','bench_result.txt') -and $_.Name -notlike 'service.log*' }; Compress-Archive -Path $f.FullName -DestinationPath 'dist\level_service_v%VER_level%.zip' -Force" || exit /b 1
+
+rem same: top-level items; .venv, model\ (uploaded PT models), data\ (recognized sounds) and logs must never go into the zip
+echo [build] Packing voice add-on (voice_service, code only) ...
+powershell -NoProfile -Command "$f=Get-ChildItem 'voice_service' | Where-Object { $_.Name -notin @('.venv','venv','model','data','__pycache__') -and $_.Name -notlike 'service.log*' }; Compress-Archive -Path $f.FullName -DestinationPath 'dist\voice_service_v%VER_voice%.zip' -Force" || exit /b 1
 
 rem manifest: per-component versions (+ tag/asset: which release holds each archive), check that a changed service got a new version, list of files to publish
 python scripts\make_manifest.py --dist dist --prev "dist\prev_components.json" || (echo [build] MANIFEST CHECK FAILED & exit /b 1)

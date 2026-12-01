@@ -40,6 +40,7 @@ import cv_client
 import video_client
 import motion_client
 import level_client
+import voice_client
 from perf_stats import PERF
 import cam_events
 import cam_monitor
@@ -1769,6 +1770,62 @@ def level_model_load(req: dict = Body(...)):
     if not name:
         return {"error": "не указано имя модели"}
     return level_client.model_load(_level_url(), os.path.join("model", name))
+
+
+# --- Voice_Service (voice_service/): PT-модель называет звуки камер. Модель грузится из браузера, колонка «Звук» панели «КЗ» ---
+def _voice_url() -> str:
+    return (plate_config.load().get("voice") or {}).get("service_url") or voice_client.DEFAULT_URL
+
+
+@app.get("/api/voice/health")
+def voice_health():
+    url = _voice_url()
+    h = voice_client.health(url)
+    return {"service_url": url, "online": h is not None, "service": h}
+
+
+@app.get("/api/voice/state")
+def voice_state():
+    """Загруженная модель, камеры, которые слушаются, и последнее распознанное; online=False — сервис не запущен."""
+    r = voice_client.state(_voice_url())
+    return {"online": "cameras" in r, **r}
+
+
+@app.get("/api/voice/events")
+def voice_events(limit: int = 50, camera: str = ""):
+    return voice_client.events(_voice_url(), limit, camera)
+
+
+@app.get("/api/voice/events.csv")
+def voice_events_csv():
+    data = voice_client.events_csv(_voice_url())
+    if data is None:
+        return Response("Voice_Service не отвечает", status_code=502, media_type="text/plain; charset=utf-8")
+    return Response(data, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="voice_events.csv"'})
+
+
+@app.get("/api/voice/models")
+def voice_models():
+    return voice_client.models(_voice_url())
+
+
+@app.post("/api/voice/model/upload")
+async def voice_model_upload(request: Request, name: str = "model.pt"):
+    """Залить .pt из браузера → сервис сохранит и горячо загрузит."""
+    raw = await request.body()
+    res = await asyncio.to_thread(voice_client.model_upload, _voice_url(), raw, name=name)
+    log_event("voice", "Загрузка модели в Voice_Service: %s (%d байт) — %s" % (name, len(raw or b""), "ошибка: %s" % res["error"] if "error" in res else "ок"),
+              "warn" if "error" in res else "info")
+    return res
+
+
+@app.post("/api/voice/model/load")
+def voice_model_load(req: dict = Body(...)):
+    """Загрузить другую уже лежащую в model\\ модель (по имени файла)."""
+    name = os.path.basename(str(req.get("name") or ""))
+    if not name:
+        return {"error": "не указано имя модели"}
+    return voice_client.model_load(_voice_url(), os.path.join("model", name))
 
 
 # --- видео-сервис (video_service/): ролик варки. Сервис отвечает — на странице микроскопа видна вкладка «Ролик» ---

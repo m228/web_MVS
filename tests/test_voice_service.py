@@ -83,7 +83,9 @@ def test_store_and_csv(tmp_path):
     s.add(2000.0, "c2", "", "4_shum", 0.8, {"1_pervyj": 0.2, "4_shum": 0.8}, 33.0, 1.0, "best.pt")
     assert [e["camera"] for e in s.last()] == ["c2", "c1"] and s.last(5, "c1")[0]["probs"]["4_shum"] == 0.1
     lines = s.csv_text().splitlines()
-    assert len(lines) == 3 and lines[0].endswith("1_pervyj;4_shum") and "ИОП 2;1_pervyj;0.9" in lines[1]
+    assert len(lines) == 3 and lines[0].endswith("1_pervyj;4_shum")
+    assert lines[1].split(";")[1:] == ["ИОП 2", "1_pervyj", "0,9", "44,0", "3,0", "best.pt", "0,9", "0,1"], "дробные — с запятой, иначе Excel делает даты"
+    assert s.history("c1", 0) == [[1000.0, "1_pervyj", 0.9, 44.0]] and s.history("c1", 1001) == [] and s.history("c2", 0, 5)[0][1] == "4_shum"
     s.close()
 
 
@@ -130,6 +132,9 @@ def test_server_upload_classify_and_events(tmp_path):
         app.state.classify(dict(event))
         e = c.get("/events").json()["events"][0]
         assert (e["cls"], e["conf"], e["camera"], e["model"]) == ("1_pervyj", 0.7, "c1", "best.pt")
+        assert c.get("/history?camera=c1&window=604800").json()["events"] == [], "событие старше 7 суток в тренд не идёт"
+        app.state.classify(dict(event, ts=__import__("time").time() - 100))
+        assert c.get("/history?camera=c1&window=3600").json()["events"][0][1] == "1_pervyj"
         assert "1_pervyj" in c.get("/events.csv").content.decode("utf-8-sig")
     again = server.create_app(model_dir=tmp_path / "model", data_dir=tmp_path / "data", model_factory=FakeModel, listen=False)
     with TestClient(again) as c:
@@ -143,5 +148,5 @@ def test_app_starts_voice_service_with_motion_address(tmp_path):
     (d / ".venv" / "Scripts" / "python.exe").write_text("")
     (d / "server.py").write_text("")
     act, url, launch = services.decide("voice", {"motion": {"service_url": "http://127.0.0.1:9001"}}, tmp_path)
-    assert (act, url) == ("start", "http://127.0.0.1:8775")
-    assert launch["env"]["VOICE_PORT"] == "8775" and launch["env"]["MOTION_URL"] == "http://127.0.0.1:9001"
+    assert (act, url) == ("start", "http://127.0.0.1:18775")
+    assert launch["env"]["VOICE_PORT"] == "18775" and launch["env"]["MOTION_URL"] == "http://127.0.0.1:9001"

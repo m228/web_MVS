@@ -1796,6 +1796,11 @@ def voice_events(limit: int = 50, camera: str = ""):
     return voice_client.events(_voice_url(), limit, camera)
 
 
+@app.get("/api/voice/history")
+def voice_history(camera: str, window: float = 3600.0):
+    return voice_client.history(_voice_url(), camera, window)
+
+
 @app.get("/api/voice/events.csv")
 def voice_events_csv():
     data = voice_client.events_csv(_voice_url())

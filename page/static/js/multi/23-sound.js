@@ -40,7 +40,8 @@ function mdSndGlHtml(cam) {
   return `<div class="md-gl" title="Звук камеры, дБ над фоном; метка — порог"><span>звук</span><i data-sv="bar" data-sndcam="${c}"></i><em data-sv="num" data-sndcam="${c}">–</em></div>`;
 }
 
-const mdSndChartHtml = (cam, id) => mdBigChartHtml('sound', id, 'звук', `data-sndchart="${escapeHtml(cam.id)}"`, MD_SND_LEGEND);
+// под уровнем звука — тренд того, что назвала PT-модель (24-voice.js): своя длинная история из Voice_Service
+const mdSndChartHtml = (cam, id) => mdBigChartHtml('sound', id, 'звук', `data-sndchart="${escapeHtml(cam.id)}"`, MD_SND_LEGEND) + mdVoiceTrendHtml(cam);
 
 // камера без окон: выключенный звук — одна строка с галочкой, включённый — такая же раскрывающаяся карточка, как у окна
 function mdSndCardHtml(cam) {

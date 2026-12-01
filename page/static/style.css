@@ -4960,6 +4960,8 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .md-snd-cnt:empty, .md-snd-err:empty { display: none; }
 .md-voice { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--surface-strong); }   /* что называет PT-модель (24-voice.js) */
 .md-voice__body { display: flex; flex-direction: column; gap: 3px; }
+.md-vtr select { margin-left: 8px; width: auto; padding: 1px 6px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+.md-vtr__cv { width: 100%; display: block; background: var(--surface-muted); border-radius: 10px; }          /* тренд распознанных звуков */
 .md-voice__last { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .md-snd-lg { display: inline-flex; gap: 10px; margin-left: 12px; text-transform: none; letter-spacing: 0; }
 .md-snd-lg span { display: inline-flex; align-items: center; gap: 4px; }

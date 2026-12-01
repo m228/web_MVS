@@ -5,18 +5,64 @@ const VOICE_HELP = 'Отдельный Voice_Service: на каждый звук
   '«Модель…» — залить .pt (YOLO-cls) с этого компьютера. «CSV» — всё распознанное таблицей.';
 const voiceTime = (ts) => new Date(ts * 1000).toLocaleTimeString('ru-RU');
 
-// классы модели по-русски и цвет метки; порядок — как строки на тренде. Незнакомый класс показывается как есть
-const VOICE_CLASSES = {
-  '1_pervyj': ['первый', '#f59e0b'], '5_pervyj_dovesok': ['довесок первого', '#fcd34d'],
-  '6_vtoroj_dovesok': ['довесок второго', '#86efac'], '2_vtoroj': ['второй', '#22c55e'],
-  '3_sosed': ['сосед', '#a78bfa'], '4_shum': ['шум', '#94a3b8'],
+// что за звук — по-русски и цветом; порядок — как строки на тренде. own — своя печь (подписывается именем камеры), n — соседняя
+const VOICE_KINDS = {
+  drop: ['сброс', '#f59e0b', 'own'], drop_tail: ['после сброса', '#fcd34d', 'own'],
+  load_pre: ['перед засыпкой', '#86efac', 'own'], load: ['засыпка', '#22c55e', 'own'],
+  n_drop: ['сброс', '#c084fc', 'n'], n_load: ['засыпка', '#38bdf8', 'n'], n_one: ['один звук', '#64748b', 'n'],
+  noise: ['шум', '#94a3b8', ''],
 };
-const voiceName = (cls) => (VOICE_CLASSES[cls] ? VOICE_CLASSES[cls][0] : cls);
+const VOICE_BY_CLASS = { '1_pervyj': 'drop', '5_pervyj_dovesok': 'drop_tail', '6_vtoroj_dovesok': 'load_pre', '2_vtoroj': 'load', '4_shum': 'noise' };
+const VOICE_NEIGHBOR = '3_sosed';
+// у соседней печи модель знает один класс; её сброс и засыпку различаем по паузе между двумя звуками (по разметке — 17–18 с, у своей около 34)
+const VOICE_PAIR_S = [12, 25];
+
+// items — [{ts, cls}] по возрастанию времени → вид каждого (ключ VOICE_KINDS; незнакомый класс — как есть)
+function voiceKinds(items) {
+  const kinds = items.map((e) => VOICE_BY_CLASS[e.cls] || e.cls);
+  let open = -1;                                             // звук соседа, которому ещё нет пары
+  items.forEach((e, i) => {
+    if (e.cls !== VOICE_NEIGHBOR) return;
+    const gap = open < 0 ? -1 : e.ts - items[open].ts;
+    if (gap >= VOICE_PAIR_S[0] && gap <= VOICE_PAIR_S[1]) { kinds[open] = 'n_drop'; kinds[i] = 'n_load'; open = -1; return; }
+    kinds[i] = 'n_one';
+    open = i;
+  });
+  return kinds;
+}
+
+// как подписать печь: own — имя камеры; n — имя камеры соседней печи: единственной, чьё имя отличается только номером («ИОП» и «ИОП 2»),
+// такой нет или их несколько — «сосед»
+function voiceFurnace(who, cid) {
+  const own = (mvCam(cid) || {}).name || 'своя печь';
+  if (who === 'own') return own;
+  const stem = (name) => String(name || '').replace(/[\s№#-]*\d+$/, '').trim().toLowerCase();
+  const twins = ((MV.cfg && MV.cfg.cameras) || []).filter((c) => c.id !== cid && c.name !== own && stem(c.name) === stem(own));
+  return twins.length === 1 ? twins[0].name : 'сосед';
+}
+
+function voiceName(kind, cid) {
+  const k = VOICE_KINDS[kind];
+  if (!k) return kind;
+  return k[2] ? voiceFurnace(k[2], cid) + ' · ' + k[0] : k[0];
+}
+
+// строки тренда: заголовок печи, под ним её звуки; потом шум и незнакомые классы
+function voiceLines(kinds, cid) {
+  const lines = [];
+  ['own', 'n'].forEach((who) => {
+    lines.push({ head: voiceFurnace(who, cid), who });
+    Object.keys(VOICE_KINDS).filter((k) => VOICE_KINDS[k][2] === who).forEach((kind) => lines.push({ kind }));
+  });
+  Object.keys(VOICE_KINDS).filter((k) => !VOICE_KINDS[k][2]).concat(Array.from(new Set(kinds)).filter((k) => !VOICE_KINDS[k]))
+    .forEach((kind) => lines.push({ kind, alone: true }));
+  return lines;
+}
 
 // ---------- тренд распознанных звуков ----------
 const VOICE_WINS = [[3600, '1 час'], [28800, '8 часов'], [86400, 'сутки'], [604800, '7 дней']];
 const VOICE_WIN_KEY = 'mvVoiceWin';
-const VOICE_ROW = 15, VOICE_LEFT = 140, VOICE_EVERY_MS = 10000;
+const VOICE_ROW = 16, VOICE_LEFT = 150, VOICE_EVERY_MS = 10000;
 const voiceHist = {};                                      // камера → { at, win, data }
 let voiceWin = (() => {
   let v = 0;
@@ -28,7 +74,7 @@ function mdVoiceTrendHtml(cam) {
   const c = escapeHtml(cam.id);
   const opts = VOICE_WINS.map(([v, t]) => `<option value="${v}"${v === voiceWin ? ' selected' : ''}>${t}</option>`).join('');
   return `<div class="md-zc md-vtr"><div class="md-zr__t">распознанные звуки <select data-md="snd" data-cam="${c}" data-f="voice_win" title="За какое время показывать">${opts}</select></div>
-    <canvas class="md-vtr__cv" data-voicechart="${c}" height="${VOICE_ROW * Object.keys(VOICE_CLASSES).length + 16}"></canvas></div>`;
+    <canvas class="md-vtr__cv" data-voicechart="${c}" height="${VOICE_ROW * (Object.keys(VOICE_KINDS).length + 2) + 18}"></canvas></div>`;
 }
 
 function voiceDraw(cv) {
@@ -36,44 +82,72 @@ function voiceDraw(cv) {
   if (!w) return;
   const h = voiceHist[cv.dataset.voicechart], data = h && h.data;
   const events = (data && data.events) || [];
-  const rows = Object.keys(VOICE_CLASSES).concat(Array.from(new Set(events.map((e) => e[1]))).filter((k) => !VOICE_CLASSES[k]));
-  const hh = VOICE_ROW * rows.length + 16;
+  const cid = cv.dataset.voicechart, kinds = voiceKinds(events.map((e) => ({ ts: e[0], cls: e[1] })));
+  const lines = voiceLines(kinds, cid);
+  const hh = VOICE_ROW * lines.length + 18;
   if (cv.width !== w) cv.width = w;
   if (cv.height !== hh) cv.height = hh;
   const g = cv.getContext('2d');
   g.clearRect(0, 0, w, hh);
-  g.font = '11px sans-serif';
   const win = (data && data.window) || voiceWin, end = (data && data.now) || Date.now() / 1000;
-  const plotW = Math.max(10, w - VOICE_LEFT - 4);
+  const plotW = Math.max(10, w - VOICE_LEFT - 6);
   const X = (ts) => VOICE_LEFT + (1 - (end - ts) / win) * plotW;
-  rows.forEach((k, i) => {
-    const y = i * VOICE_ROW, n = events.filter((e) => e[1] === k).length;
+  lines.forEach((l, i) => {
+    const y = i * VOICE_ROW, base = y + VOICE_ROW - 4;
+    if (l.head) {                                            // название печи крупнее, над ним черта
+      g.fillStyle = 'rgba(148,163,184,.30)';
+      if (i) g.fillRect(6, y, w - 12, 1);
+      g.font = 'bold 12px sans-serif'; g.fillStyle = '#94a3b8';
+      g.fillText(l.head, 8, base, VOICE_LEFT - 12);
+      return;
+    }
+    const color = (VOICE_KINDS[l.kind] || [l.kind, '#38bdf8'])[1], n = kinds.filter((q) => q === l.kind).length;
     g.fillStyle = 'rgba(148,163,184,.10)';
-    if (i % 2 === 0) g.fillRect(VOICE_LEFT, y, plotW, VOICE_ROW);
-    g.fillStyle = '#94a3b8';
-    g.fillText(voiceName(k) + (data ? ' · ' + n : ''), 3, y + VOICE_ROW - 4);
+    g.fillRect(VOICE_LEFT, y + 2, plotW, VOICE_ROW - 4);
+    g.fillStyle = color;
+    g.fillRect(l.alone ? 8 : 16, y + 5, 7, 7);
+    g.font = '11px sans-serif'; g.fillStyle = '#94a3b8';
+    g.fillText((VOICE_KINDS[l.kind] || [l.kind])[0] + (data ? ' — ' + n : ''), l.alone ? 20 : 28, base, VOICE_LEFT - 34);
   });
   const marks = [];
-  events.forEach((e) => {
-    const row = rows.indexOf(e[1]), x = X(e[0]);
+  const mark = (row, x, color, e, name) => {
+    g.fillStyle = color;
+    g.fillRect(x - 1.5, row * VOICE_ROW + 2, 3, VOICE_ROW - 4);
+    marks.push({ x, row, e, name });
+  };
+  events.forEach((e, i) => {
+    const row = lines.findIndex((l) => l.kind === kinds[i]), x = X(e[0]);
     if (row < 0 || x < VOICE_LEFT) return;
-    g.fillStyle = (VOICE_CLASSES[e[1]] || [e[1], '#38bdf8'])[1];
-    g.fillRect(x - 1, row * VOICE_ROW + 2, 3, VOICE_ROW - 4);
-    marks.push({ x, row, e });
+    mark(row, x, (VOICE_KINDS[kinds[i]] || [kinds[i], '#38bdf8'])[1], e, voiceName(kinds[i], cid));
+  });
+  // в строке с названием печи — её циклы: полоса от сброса до засыпки
+  ['own', 'n'].forEach((who) => {
+    const row = lines.findIndex((l) => l.who === who);
+    let from = null;
+    events.forEach((e, i) => {
+      const k = VOICE_KINDS[kinds[i]];
+      if (!k || k[2] !== who) return;
+      if (kinds[i] === 'drop' || kinds[i] === 'n_drop') { from = e[0]; return; }
+      if ((kinds[i] === 'load' || kinds[i] === 'n_load') && from !== null && e[0] - from < 60 && X(from) >= VOICE_LEFT) {
+        g.fillStyle = who === 'own' ? 'rgba(245,158,11,.55)' : 'rgba(192,132,252,.55)';
+        g.fillRect(X(from), row * VOICE_ROW + 5, Math.max(3, X(e[0]) - X(from)), VOICE_ROW - 9);
+        from = null;
+      }
+    });
   });
   cv._marks = marks;
   const stamp = (ts) => {
     const d = new Date(ts * 1000), t = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     return win > 43200 ? d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + t : t;
   };
-  g.fillStyle = '#94a3b8';
+  g.font = '11px sans-serif'; g.fillStyle = '#94a3b8';
   [0, 0.5, 1].forEach((f) => {
     g.textAlign = f === 0 ? 'left' : f === 1 ? 'right' : 'center';
     g.fillText(stamp(end - win * (1 - f)), VOICE_LEFT + plotW * f, hh - 3);
   });
   g.textAlign = 'center';
   const note = !h ? 'загружаю…' : !data ? h.error : events.length ? '' : 'за это время звуков нет';
-  if (note) g.fillText(note, VOICE_LEFT + plotW / 2, (VOICE_ROW * rows.length) / 2 + 4);
+  if (note) g.fillText(note, VOICE_LEFT + plotW / 2, (VOICE_ROW * lines.length) / 2 + 4);
   g.textAlign = 'left';
 }
 
@@ -85,7 +159,7 @@ document.addEventListener('mousemove', (ev) => {
   const row = Math.floor(((ev.clientY - r.top) * (cv.height / r.height)) / VOICE_ROW);
   let best = null;
   (cv._marks || []).forEach((m) => { if (m.row === row && Math.abs(m.x - x) <= 5 && (!best || Math.abs(m.x - x) < Math.abs(best.x - x))) best = m; });
-  cv.title = best ? new Date(best.e[0] * 1000).toLocaleString('ru-RU') + ' · ' + voiceName(best.e[1]) + ' · ' + Math.round(best.e[2] * 100) + ' % · ' +
+  cv.title = best ? new Date(best.e[0] * 1000).toLocaleString('ru-RU') + ' · ' + best.name + ' · ' + Math.round(best.e[2] * 100) + ' % · ' +
     Math.round(best.e[3]) + ' дБ' : '';
 });
 
@@ -125,8 +199,9 @@ function voiceBody(cid) {
   if (s.error) out += line(s.error, 'md-snd-err');
   else if (cam && !cam.ok) out += line(cam.error || cam.state, 'md-snd-err');
   else if (cam && cam.state !== 'слушаю') out += line(cam.state, 'md-snd-cnt');
-  const list = VOICE.events[cid] || [];
-  return out + list.map((e, i) => line(voiceTime(e.ts) + ' · ' + voiceName(e.cls) + ' · ' + Math.round(e.conf * 100) + ' %', i ? 'md-snd-cnt' : 'md-voice__last')).join('');
+  const old = (VOICE.events[cid] || []).slice().reverse(), kinds = voiceKinds(old);          // пары соседа ищутся от старых к новым
+  const list = old.map((e, i) => voiceTime(e.ts) + ' · ' + voiceName(kinds[i], cid) + ' · ' + Math.round(e.conf * 100) + ' %').reverse().slice(0, 5);
+  return out + list.map((text, i) => line(text, i ? 'md-snd-cnt' : 'md-voice__last')).join('');
 }
 
 function voicePaint() {
@@ -147,7 +222,7 @@ async function voiceRefresh(force) {
     VOICE.state = s && s.online ? s : { online: false };
     if (VOICE.state.online) {
       for (const cid of new Set(boxes.map((b) => b.dataset.voice))) {
-        const r = await mvApi('/api/voice/events?limit=5&camera=' + encodeURIComponent(cid));
+        const r = await mvApi('/api/voice/events?limit=20&camera=' + encodeURIComponent(cid));
         if (r && r.events) VOICE.events[cid] = r.events;
       }
     }

@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 from typing import Optional
 
-DEFAULT_URL = "http://127.0.0.1:8775"
+DEFAULT_URL = "http://127.0.0.1:18775"
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -55,6 +55,11 @@ def state(service_url: str, timeout: float = 2.0) -> dict:
 
 def events(service_url: str, limit: int = 50, camera: str = "", timeout: float = 3.0) -> dict:
     return _call(service_url, "/events?" + urllib.parse.urlencode({"limit": int(limit), "camera": camera}), timeout=timeout)
+
+
+def history(service_url: str, camera: str, window: float, timeout: float = 5.0) -> dict:
+    """Распознанное камерой за последние window секунд — для тренда."""
+    return _call(service_url, "/history?" + urllib.parse.urlencode({"camera": camera, "window": float(window)}), timeout=timeout)
 
 
 def events_csv(service_url: str, timeout: float = 30.0) -> Optional[bytes]:

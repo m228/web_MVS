@@ -1,10 +1,11 @@
 """Voice_Service — сервис звука (сайдкар): слушает звук камер, на громкий звук спрашивает PT-модель «что это» и записывает ответ.
-Порт по умолчанию 8775 (VOICE_PORT). Отдельный процесс рядом с web_MVS, со своим venv (torch + ultralytics, см. README).
+Порт по умолчанию 18775 (VOICE_PORT). Отдельный процесс рядом с web_MVS, со своим venv (torch + ultralytics, см. README).
 
 Эндпоинты:
   GET  /health                   — жив ли, какая модель, версия.
   GET  /state                    — камеры, что сейчас слышно, последнее распознанное по каждой.
   GET  /events?limit=&camera=    — последние распознанные звуки.
+  GET  /history?camera=&window=  — распознанное камерой за период (до 7 суток) для тренда.
   GET  /events.csv               — все распознанные звуки файлом.
   GET  /models                   — файлы в model/ и какой из них загружен.
   POST /model/upload?name=x.pt   — залить .pt (сырые байты), сохранить в model/ и сразу загрузить.
@@ -141,6 +142,13 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
     def events(limit: int = 50, camera: str = ""):
         return {"events": store.last(limit, camera or None)}
 
+    @app.get("/history")
+    def history(camera: str, window: float = 3600.0):
+        """Распознанное камерой за последние window секунд (до 7 суток) — для тренда в панели."""
+        window = max(60.0, min(float(window), 7 * 86400.0))
+        now = time.time()
+        return {"now": now, "window": window, "events": store.history(camera, now - window)}
+
     @app.get("/events.csv")
     def events_csv():
         return Response(("﻿" + store.csv_text()).encode("utf-8"), media_type="text/csv; charset=utf-8",
@@ -192,7 +200,7 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
 def main():
     import uvicorn
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    port = int(os.environ.get("VOICE_PORT", "8775"))
+    port = int(os.environ.get("VOICE_PORT", "18775"))
     host = os.environ.get("VOICE_HOST", "127.0.0.1")
     uvicorn.run(create_app(), host=host, port=port, log_level="warning")
 

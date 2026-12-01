@@ -13,6 +13,11 @@ from typing import Optional
 _FIELDS = ("id", "ts", "camera", "camera_name", "cls", "conf", "probs", "peak_db", "dur_s", "model")
 
 
+def _num(v) -> str:
+    """Число для CSV с запятой: русский Excel «3.1» читает как дату «03.янв». Значения нет — пусто."""
+    return "" if v is None else str(v).replace(".", ",")
+
+
 class Store:
     def __init__(self, path: Path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -42,6 +47,13 @@ class Store:
             r["probs"] = json.loads(r["probs"])
         return out
 
+    def history(self, camera: str, since: float, limit: int = 30000) -> list:
+        """Для тренда: [[время, класс, уверенность, пик дБ], …] камеры с момента since, по возрастанию времени. Не влезло — самые свежие."""
+        with self._lock:
+            rows = self._c.execute("SELECT ts, cls, conf, peak_db FROM events WHERE camera=? AND ts>=? ORDER BY ts DESC LIMIT ?",
+                                   (camera, since, limit)).fetchall()
+        return [list(r) for r in reversed(rows)]
+
     def csv_text(self) -> str:
         """Вся таблица в CSV для Excel: разделитель «;», вероятности — по колонке на класс."""
         with self._lock:
@@ -55,7 +67,7 @@ class Store:
         w.writerow(["время", "камера", "класс", "уверенность", "пик, дБ над фоном", "длительность, с", "модель", *classes])
         for r in items:
             w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])), r["camera_name"] or r["camera"], r["cls"],
-                        round(r["conf"], 4), r["peak_db"], r["dur_s"], r["model"], *[r["probs"].get(c, "") for c in classes]])
+                        _num(round(r["conf"], 4)), _num(r["peak_db"]), _num(r["dur_s"]), r["model"], *[_num(r["probs"].get(c)) for c in classes]])
         return out.getvalue()
 
     def close(self):

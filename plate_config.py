@@ -370,7 +370,7 @@ DEFAULTS = {
     # уровень по зонам и запись в ПЛК считает он. Модель грузится на вкладке «Уровень» панели «КЗ» (хранится в level_service\model).
     "level": {"service_url": "http://127.0.0.1:8770"},
     # VOICE_SERVICE (voice_service\\): слушает камеры с галочкой «Звук» и PT-моделью называет, что за звук (voice_service\\data\\voice.db).
-    "voice": {"service_url": "http://127.0.0.1:8775"},
+    "voice": {"service_url": "http://127.0.0.1:18775"},
 
     # САЙДКАРЫ: web_MVS сам поднимает установленные рядом cv_service\, video_service\, motion_service\ и level_service\ (services.py) — при старте
     # и сторожем раз в минуту. Не установлен (нет .venv) — пропуск; уже отвечает — не трогаем; CV — только при включённом тумблере CV.

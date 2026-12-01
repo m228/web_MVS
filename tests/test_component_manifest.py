@@ -149,7 +149,7 @@ def test_main_asset_fallbacks(monkeypatch):
 def _repo(tmp_path, release="3.0.1", main="3.0.0", **svc):
     (tmp_path / "RELEASE").write_text(release, encoding="utf-8")
     (tmp_path / "VERSION").write_text(main, encoding="utf-8")
-    versions = {"cv": "3.0.0", "video": "3.0.0", "motion": "3.0.0", "level": "3.0.0"}
+    versions = {"cv": "3.0.0", "video": "3.0.0", "motion": "3.0.0", "level": "3.0.0", "voice": "3.0.0"}
     versions.update(svc)
     (tmp_path / "component_versions.json").write_text(json.dumps(versions), encoding="utf-8")
     return tmp_path
@@ -158,7 +158,7 @@ def _repo(tmp_path, release="3.0.1", main="3.0.0", **svc):
 def _zips(dist: Path, code="a", **versions):
     """Архивы сервисов, названные по версии компонента (по умолчанию 3.0.0), и main, если указана его версия (main="3.0.5")."""
     dist.mkdir(exist_ok=True)
-    ver = {"cv": "3.0.0", "video": "3.0.0", "motion": "3.0.0", "level": "3.0.0"}
+    ver = {"cv": "3.0.0", "video": "3.0.0", "motion": "3.0.0", "level": "3.0.0", "voice": "3.0.0"}
     ver.update({k: v for k, v in versions.items() if k != "main"})
     for key in mm.SERVICES:
         with zipfile.ZipFile(dist / mm.asset_name(key, ver[key]), "w") as z:
@@ -193,11 +193,11 @@ def test_build_manifest_and_checks(tmp_path):
     assert mm.check_against_prev(cur, prev) == []                                          # ничего не менялось
     _zips(dist, code="b")                                                                  # код всех сервисов изменился, версии те же → стоп
     errs = mm.check_against_prev(mm.build_manifest(dist, repo), prev)
-    assert len(errs) == 4 and "версия та же" in errs[0], errs
+    assert len(errs) == 5 and "версия та же" in errs[0], errs
     _repo(tmp_path, cv="3.1.0")                                                            # поднять версию cv → ошибка только у остальных
     _zips(dist, code="b", cv="3.1.0")
     errs = mm.check_against_prev(mm.build_manifest(dist, tmp_path), prev)
-    assert len(errs) == 3 and not any(e.startswith("cv:") for e in errs)
+    assert len(errs) == 4 and not any(e.startswith("cv:") for e in errs)
     assert any("RELEASE" in e for e in mm.check_against_prev(cur, json.loads(json.dumps(cur)))), "RELEASE не вырос"
 
 
@@ -210,7 +210,7 @@ def test_main_writes_components_json(tmp_path, monkeypatch):
     prev.write_text(json.dumps({"release": "3.0.0", "components": {"main": {"version": "3.0.0"}}}), encoding="utf-8")
     assert mm.main(["--dist", str(dist), "--prev", str(prev)]) == 0
     data = json.loads((dist / "components.json").read_text(encoding="utf-8"))
-    assert data["release"] == "3.0.1" and set(data["components"]) == {"main", "cv", "video", "motion", "level"}
+    assert data["release"] == "3.0.1" and set(data["components"]) == {"main", "cv", "video", "motion", "level", "voice"}
     prev.write_text(json.dumps({"release": "3.0.1", "components": {}}), encoding="utf-8")
     assert mm.main(["--dist", str(dist), "--prev", str(prev)]) == 1, "RELEASE не вырос — сборка останавливается"
 
@@ -219,18 +219,18 @@ def _prev_v304():
     """Манифест выложенного релиза v3.0.4: без tag/asset (их ещё не было), у сервисов хеши."""
     return {"release": "3.0.4", "components": {
         "main": {"version": "3.0.4"}, "cv": {"version": "3.0.0", "sha": "c"}, "video": {"version": "3.0.0", "sha": "v"},
-        "motion": {"version": "3.0.1", "sha": "m"}, "level": {"version": "3.0.0", "sha": "l"}}}
+        "motion": {"version": "3.0.1", "sha": "m"}, "level": {"version": "3.0.0", "sha": "l"}, "voice": {"version": "3.0.0", "sha": "s"}}}
 
 
 def test_make_plan_builds_only_raised_versions(tmp_path):
     prev = _prev_v304()
     plan = mm.make_plan(_repo(tmp_path, release="3.0.5", main="3.0.4", motion="3.0.2"), prev)
     assert plan["main"] is False and plan["motion"] is True
-    assert not plan["cv"] and not plan["video"] and not plan["level"]
+    assert not plan["cv"] and not plan["video"] and not plan["level"] and not plan["voice"]
     assert plan["versions"]["motion"] == "3.0.2" and plan["versions"]["main"] == "3.0.4"
     assert mm.make_plan(_repo(tmp_path, release="3.0.5", main="3.0.10"), prev)["main"] is True, "3.0.10 > 3.0.4 (числами, не строкой)"
     allp = mm.make_plan(tmp_path, None)
-    assert all(allp[k] for k in ("main", "cv", "video", "motion", "level")), "нет прошлого манифеста — собираем всё"
+    assert all(allp[k] for k in ("main", "cv", "video", "motion", "level", "voice")), "нет прошлого манифеста — собираем всё"
     cmd = tmp_path / "plan.cmd"
     mm.write_plan_cmd(cmd, mm.make_plan(_repo(tmp_path, release="3.0.5", main="3.0.4", motion="3.0.2"), prev))
     text = cmd.read_text(encoding="ascii")
@@ -246,7 +246,7 @@ def test_partial_release_only_changed_zip_is_published(tmp_path, monkeypatch, ca
     prev = tmp_path / "prev.json"
     prev_data = _prev_v304()
     cur = mm.build_manifest(dist, repo)
-    for key in ("cv", "video", "level"):
+    for key in ("cv", "video", "level", "voice"):
         prev_data["components"][key]["sha"] = cur["components"][key]["sha"]      # код тот же, что в прошлом релизе
     prev.write_text(json.dumps(prev_data), encoding="utf-8")
     assert mm.main(["--dist", str(dist), "--prev", str(prev)]) == 0, capsys.readouterr().out
@@ -261,6 +261,25 @@ def test_partial_release_only_changed_zip_is_published(tmp_path, monkeypatch, ca
     assert "motion 3.0.2" in notes.splitlines()[0] and "cv 3.0.0" in notes and "приложение 3.0.4" in notes.splitlines()[1]
 
 
+def test_new_component_absent_in_previous_release_is_published(tmp_path, monkeypatch, capsys):
+    """Компонента в прошлом манифесте ещё не было (voice) — он собирается и выкладывается, остальные не трогаются."""
+    repo = _repo(tmp_path, release="3.0.5", main="3.0.6", motion="3.0.1")
+    monkeypatch.setattr(mm, "ROOT", repo)
+    dist = tmp_path / "dist"
+    _zips(dist, main="3.0.6", motion="3.0.1")
+    prev_data = _prev_v304()
+    del prev_data["components"]["voice"]
+    cur = mm.build_manifest(dist, repo)
+    for key in ("cv", "video", "motion", "level"):
+        prev_data["components"][key]["sha"] = cur["components"][key]["sha"]
+    prev = tmp_path / "prev.json"
+    prev.write_text(json.dumps(prev_data), encoding="utf-8")
+    assert mm.make_plan(repo, prev_data)["voice"] is True
+    assert mm.main(["--dist", str(dist), "--prev", str(prev)]) == 0, capsys.readouterr().out
+    assert (dist / "release_files.txt").read_text(encoding="utf-8").split() == [
+        "dist\\web_MVS_v3.0.6.zip", "dist\\voice_service_v3.0.0.zip", "dist\\components.json"]
+
+
 def test_partial_release_with_main_and_nothing_changed(tmp_path, monkeypatch, capsys):
     repo = _repo(tmp_path, release="3.0.5", main="3.0.6")
     monkeypatch.setattr(mm, "ROOT", repo)
@@ -270,7 +289,7 @@ def test_partial_release_with_main_and_nothing_changed(tmp_path, monkeypatch, ca
     prev_data = _prev_v304()
     prev_data["components"]["motion"]["version"] = "3.0.0"
     cur = mm.build_manifest(dist, repo)
-    for key in ("cv", "video", "motion", "level"):
+    for key in ("cv", "video", "motion", "level", "voice"):
         prev_data["components"][key]["sha"] = cur["components"][key]["sha"]
     prev.write_text(json.dumps(prev_data), encoding="utf-8")
     assert mm.main(["--dist", str(dist), "--prev", str(prev)]) == 0
@@ -309,7 +328,7 @@ def test_write_service_versions(tmp_path):
 
 def test_repo_versions_are_consistent():
     v = mm.load_versions(ROOT)
-    assert set(v) == {"release", "main", "cv", "video", "motion", "level"}
+    assert set(v) == {"release", "main", "cv", "video", "motion", "level", "voice"}
 
 
 # ───────────────────────────── update.ps1: версии по манифесту ─────────────────────────────

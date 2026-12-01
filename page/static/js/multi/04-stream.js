@@ -75,7 +75,7 @@ function doStartStream(index) {
   if (!frame) return;
 
   tile.connected = true;
-  // живую — пока есть место (не больше четырёх), остальным картинку раз в 5 с; в «Только анализ» сохранённую камеру не открываем
+  // сохранённой камере — картинка раз в 5 с (живую включают вручную, не больше четырёх); в «Только анализ» её не открываем
   wallOnConnect(tile, source);
   tile.hidden = source.kind === 'rtsp' && !wallLiveSet().has(index);
   tile.live = true;

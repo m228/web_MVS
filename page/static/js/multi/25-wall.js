@@ -9,14 +9,17 @@ const WALL = {
 };
 (() => {
   const saved = (typeof VIEW === 'object' && VIEW.wall) || {};
-  if (Array.isArray(saved.big)) WALL.big = saved.big.slice(0, 4);
   if (saved.pos === 'bottom') WALL.pos = 'bottom';
-  if (saved.modes && typeof saved.modes === 'object') WALL.modes = { ...saved.modes };
+  // после загрузки страницы живых потоков нет: выбор «Живая» и раскрытые крупно камеры действуют только до перезагрузки,
+  // помним лишь «5 с» и «только анализ»
+  if (saved.modes && typeof saved.modes === 'object') {
+    WALL.modes = Object.fromEntries(Object.entries(saved.modes).filter(([, mode]) => mode !== 'live'));
+  }
   if ([1, 2, 4].includes(saved.overN)) WALL.overN = saved.overN;
 })();
 
 function wallSave() {
-  saveView({ wall: { big: WALL.big, pos: WALL.pos, modes: WALL.modes, overN: WALL.overN } });
+  saveView({ wall: { pos: WALL.pos, modes: WALL.modes, overN: WALL.overN } });
 }
 
 const WALL_ARROWS = '<svg class="out" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 10l6-6M14 4h6v6M10 14l-6 6M4 14v6h6"/></svg>'
@@ -101,13 +104,13 @@ function wallSetMode(index, mode) {
   wallRender();
 }
 
-// что выбрать камере при подключении (кнопка, автостарт): живую, пока есть места, дальше — картинку
+// что выбрать камере при подключении (кнопка, автостарт): картинку раз в 5 с; живую включает только человек
 function wallOnConnect(tile, source) {
   tile.stopped = false;
   if (source.kind !== 'rtsp') return true;
   if (!source.saved) tile.view = 'live';                    // новую камеру показываем: в базу она попадает по первым кадрам
   else if (HOST_LOAD.analysisOnly && tile.view !== 'shot') tile.view = tile.view === 'live' ? 'live' : 'off';
-  else if (!tile.view) tile.view = wallLiveSet().size < WALL.maxLive ? 'live' : 'shot';
+  else if (!tile.view) tile.view = 'shot';
   if (tile.view === 'live') tile.liveSince = Date.now();
   return false;
 }

@@ -6,20 +6,22 @@ const VOICE_HELP = 'Отдельный Voice_Service: на каждый звук
 const voiceTime = (ts) => new Date(ts * 1000).toLocaleTimeString('ru-RU');
 
 // что за звук — по-русски и цветом; порядок — как строки на тренде. own — своя печь (подписывается именем камеры), n — соседняя
+// цвета сброса и засыпки у обеих печей те же, что на графике уровня звука (MD_SND_COLOR)
 const VOICE_KINDS = {
-  drop: ['сброс', '#f59e0b', 'own'], drop_tail: ['после сброса', '#fcd34d', 'own'],
-  load_pre: ['перед засыпкой', '#86efac', 'own'], load: ['засыпка', '#22c55e', 'own'],
-  n_drop: ['сброс', '#c084fc', 'n'], n_load: ['засыпка', '#38bdf8', 'n'], n_one: ['один звук', '#64748b', 'n'],
+  drop: ['сброс', '#f59e0b', 'own'], load: ['засыпка', '#4ade80', 'own'],
+  n_drop: ['сброс', '#f59e0b', 'n'], n_load: ['засыпка', '#4ade80', 'n'], n_one: ['один звук', '#64748b', 'n'],
   noise: ['шум', '#94a3b8', ''],
 };
-const VOICE_BY_CLASS = { '1_pervyj': 'drop', '5_pervyj_dovesok': 'drop_tail', '6_vtoroj_dovesok': 'load_pre', '2_vtoroj': 'load', '4_shum': 'noise' };
+// короткие звуки рядом с основными (после сброса и перед засыпкой) модель называет, в базу и CSV они идут, но на экране не нужны
+const VOICE_HIDDEN = ['5_pervyj_dovesok', '6_vtoroj_dovesok'];
+const VOICE_BY_CLASS = { '1_pervyj': 'drop', '2_vtoroj': 'load', '4_shum': 'noise', '5_pervyj_dovesok': '', '6_vtoroj_dovesok': '' };   // '' — не показываем
 const VOICE_NEIGHBOR = '3_sosed';
 // у соседней печи модель знает один класс; её сброс и засыпку различаем по паузе между двумя звуками (по разметке — 17–18 с, у своей около 34)
 const VOICE_PAIR_S = [12, 25];
 
 // items — [{ts, cls}] по возрастанию времени → вид каждого (ключ VOICE_KINDS; незнакомый класс — как есть)
 function voiceKinds(items) {
-  const kinds = items.map((e) => VOICE_BY_CLASS[e.cls] || e.cls);
+  const kinds = items.map((e) => (e.cls in VOICE_BY_CLASS ? VOICE_BY_CLASS[e.cls] : e.cls));
   let open = -1;                                             // звук соседа, которому ещё нет пары
   items.forEach((e, i) => {
     if (e.cls !== VOICE_NEIGHBOR) return;
@@ -52,36 +54,46 @@ function voiceLines(kinds, cid) {
   const lines = [];
   ['own', 'n'].forEach((who) => {
     lines.push({ head: voiceFurnace(who, cid), who });
-    Object.keys(VOICE_KINDS).filter((k) => VOICE_KINDS[k][2] === who).forEach((kind) => lines.push({ kind }));
+    Object.keys(VOICE_KINDS).filter((k) => VOICE_KINDS[k][2] === who && (k !== 'n_one' || kinds.includes(k))).forEach((kind) => lines.push({ kind }));
   });
-  Object.keys(VOICE_KINDS).filter((k) => !VOICE_KINDS[k][2]).concat(Array.from(new Set(kinds)).filter((k) => !VOICE_KINDS[k]))
-    .forEach((kind) => lines.push({ kind, alone: true }));
+  Array.from(new Set(kinds)).filter((k) => k && (!VOICE_KINDS[k] || !VOICE_KINDS[k][2])).forEach((kind) => lines.push({ kind, alone: true }));
   return lines;
+}
+
+// сбросы и засыпки обеих печей для графика уровня звука: [{ts, dur, kind, furnace, name, color}]; нет истории — пусто
+const VOICE_DUR_S = { drop: 3, n_drop: 3, load: 9, n_load: 5 };         // длина полосы, если сервис её не прислал
+function voiceSoundMarks(cid) {
+  const h = typeof voiceHist !== 'undefined' && voiceHist[cid], events = (h && h.data && h.data.events) || [];
+  const kinds = voiceKinds(events.map((e) => ({ ts: e[0], cls: e[1] })));
+  return events.map((e, i) => ({ ts: e[0], dur: e[4] || VOICE_DUR_S[kinds[i]], kind: kinds[i] }))
+    .filter((m) => m.kind in VOICE_DUR_S)
+    .map((m) => ({ ...m, furnace: voiceFurnace(VOICE_KINDS[m.kind][2], cid), name: voiceName(m.kind, cid), color: VOICE_KINDS[m.kind][1] }));
 }
 
 // ---------- тренд распознанных звуков ----------
 const VOICE_WINS = [[3600, '1 час'], [28800, '8 часов'], [86400, 'сутки'], [604800, '7 дней']];
 const VOICE_WIN_KEY = 'mvVoiceWin';
-const VOICE_ROW = 16, VOICE_LEFT = 150, VOICE_EVERY_MS = 10000;
+const VOICE_ROW = 16, VOICE_LEFT = 130, VOICE_EVERY_MS = 10000;
 const voiceHist = {};                                      // камера → { at, win, data }
 let voiceWin = (() => {
   let v = 0;
   try { v = Number(localStorage.getItem(VOICE_WIN_KEY)); } catch (err) { /* не критично */ }
-  return VOICE_WINS.some((w) => w[0] === v) ? v : 28800;
+  return VOICE_WINS.some((w) => w[0] === v) ? v : 3600;
 })();
 
 function mdVoiceTrendHtml(cam) {
   const c = escapeHtml(cam.id);
   const opts = VOICE_WINS.map(([v, t]) => `<option value="${v}"${v === voiceWin ? ' selected' : ''}>${t}</option>`).join('');
   return `<div class="md-zc md-vtr"><div class="md-zr__t">распознанные звуки <select data-md="snd" data-cam="${c}" data-f="voice_win" title="За какое время показывать">${opts}</select></div>
-    <canvas class="md-vtr__cv" data-voicechart="${c}" height="${VOICE_ROW * (Object.keys(VOICE_KINDS).length + 2) + 18}"></canvas></div>`;
+    <canvas class="md-vtr__cv" data-voicechart="${c}" height="${VOICE_ROW * 6 + 18}"></canvas></div>`;
 }
 
 function voiceDraw(cv) {
   const w = cv.clientWidth;
   if (!w) return;
   const h = voiceHist[cv.dataset.voicechart], data = h && h.data;
-  const events = (data && data.events) || [];
+  const since = ((data && data.now) || 0) - voiceWin;
+  const events = ((data && data.events) || []).filter((e) => e[0] >= since);
   const cid = cv.dataset.voicechart, kinds = voiceKinds(events.map((e) => ({ ts: e[0], cls: e[1] })));
   const lines = voiceLines(kinds, cid);
   const hh = VOICE_ROW * lines.length + 18;
@@ -89,7 +101,7 @@ function voiceDraw(cv) {
   if (cv.height !== hh) cv.height = hh;
   const g = cv.getContext('2d');
   g.clearRect(0, 0, w, hh);
-  const win = (data && data.window) || voiceWin, end = (data && data.now) || Date.now() / 1000;
+  const win = voiceWin, end = (data && data.now) || Date.now() / 1000;
   const plotW = Math.max(10, w - VOICE_LEFT - 6);
   const X = (ts) => VOICE_LEFT + (1 - (end - ts) / win) * plotW;
   lines.forEach((l, i) => {
@@ -129,7 +141,7 @@ function voiceDraw(cv) {
       if (!k || k[2] !== who) return;
       if (kinds[i] === 'drop' || kinds[i] === 'n_drop') { from = e[0]; return; }
       if ((kinds[i] === 'load' || kinds[i] === 'n_load') && from !== null && e[0] - from < 60 && X(from) >= VOICE_LEFT) {
-        g.fillStyle = who === 'own' ? 'rgba(245,158,11,.55)' : 'rgba(192,132,252,.55)';
+        g.fillStyle = 'rgba(148,163,184,.65)';
         g.fillRect(X(from), row * VOICE_ROW + 5, Math.max(3, X(e[0]) - X(from)), VOICE_ROW - 9);
         from = null;
       }
@@ -167,11 +179,10 @@ document.addEventListener('mousemove', (ev) => {
 async function voiceTrendRefresh(force) {
   const cams = new Set(Array.from(document.querySelectorAll('#mdBody canvas[data-voicechart]'), (c) => c.dataset.voicechart));
   for (const cid of cams) {
-    const h = voiceHist[cid], win = voiceWin;
+    const h = voiceHist[cid], win = Math.max(voiceWin, Math.round((typeof MD !== 'undefined' && MD.win) || 0));
     if (!force && h && h.win === win && Date.now() - h.at < VOICE_EVERY_MS) continue;
     voiceHist[cid] = { ...(h && h.win === win ? h : {}), at: Date.now(), win };      // метка до запроса: второй такой же не уйдёт
     const r = await mvApi('/api/voice/history?camera=' + encodeURIComponent(cid) + '&window=' + win);
-    if (win !== voiceWin) return;
     const ok = r && r.events;
     voiceHist[cid] = { at: Date.now(), win, data: ok ? r : null, error: ok ? '' : r && r.error === 'HTTP 404' ? 'обновите Voice_Service' : 'Voice_Service не запущен' };
   }
@@ -199,7 +210,7 @@ function voiceBody(cid) {
   if (s.error) out += line(s.error, 'md-snd-err');
   else if (cam && !cam.ok) out += line(cam.error || cam.state, 'md-snd-err');
   else if (cam && cam.state !== 'слушаю') out += line(cam.state, 'md-snd-cnt');
-  const old = (VOICE.events[cid] || []).slice().reverse(), kinds = voiceKinds(old);          // пары соседа ищутся от старых к новым
+  const old = (VOICE.events[cid] || []).filter((e) => !VOICE_HIDDEN.includes(e.cls)).reverse(), kinds = voiceKinds(old);   // пары соседа — от старых к новым
   const list = old.map((e, i) => voiceTime(e.ts) + ' · ' + voiceName(kinds[i], cid) + ' · ' + Math.round(e.conf * 100) + ' %').reverse().slice(0, 5);
   return out + list.map((text, i) => line(text, i ? 'md-snd-cnt' : 'md-voice__last')).join('');
 }
@@ -222,7 +233,7 @@ async function voiceRefresh(force) {
     VOICE.state = s && s.online ? s : { online: false };
     if (VOICE.state.online) {
       for (const cid of new Set(boxes.map((b) => b.dataset.voice))) {
-        const r = await mvApi('/api/voice/events?limit=20&camera=' + encodeURIComponent(cid));
+        const r = await mvApi('/api/voice/events?limit=40&camera=' + encodeURIComponent(cid));
         if (r && r.events) VOICE.events[cid] = r.events;
       }
     }

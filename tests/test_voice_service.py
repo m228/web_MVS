@@ -85,7 +85,7 @@ def test_store_and_csv(tmp_path):
     lines = s.csv_text().splitlines()
     assert len(lines) == 3 and lines[0].endswith("1_pervyj;4_shum")
     assert lines[1].split(";")[1:] == ["ИОП 2", "1_pervyj", "0,9", "44,0", "3,0", "best.pt", "0,9", "0,1"], "дробные — с запятой, иначе Excel делает даты"
-    assert s.history("c1", 0) == [[1000.0, "1_pervyj", 0.9, 44.0]] and s.history("c1", 1001) == [] and s.history("c2", 0, 5)[0][1] == "4_shum"
+    assert s.history("c1", 0) == [[1000.0, "1_pervyj", 0.9, 44.0, 3.0]] and s.history("c1", 1001) == [] and s.history("c2", 0, 5)[0][1] == "4_shum"
     s.close()
 
 

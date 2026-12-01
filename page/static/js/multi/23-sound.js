@@ -7,7 +7,8 @@ const MD_SND_KEY = { drop: 1, load: 2, noise: 3 };                            //
 const MD_SND_THR = 30;
 const MD_SND_HELP = 'Звук камеры: уровень в полосе камней (2–8 кГц) над фоном. Громче порога не меньше 1 с — событие: первое — сброс, следующее через 8–45 с — засыпка. Картинка не нужна — работает и ночью. Первые 30 с слушает фон.\n' +
   'Микрофон у камеры один: настройка общая для всех её окон. В ПЛК этап пишет сценарий (вкладка «ПЛК»), коды этапов — там же, в вычислении «этапы по звуку».\n' +
-  'График — по секундам, пунктир — порог; полоска под ним: жёлтый — сброс, зелёный — засыпка, фиолетовый — долгий шум, серый — ожидание. Хранится вместе с трендами.';
+  'График — по секундам, пунктир — порог; полоска под ним: жёлтый — сброс, зелёный — засыпка, фиолетовый — долгий шум, серый — ожидание. Хранится вместе с трендами.\n' +
+  'Если работает Voice_Service, цветные полосы на графике и подписи печей — по модели; полоска снизу — этап по громкости, он и пишется в ПЛК.';
 const MD_SND_LEGEND = `<span class="md-snd-lg">${[1, 2].map((i) => `<span><i style="background:${MD_SND_COLOR[i]}"></i>${MD_SND_STAGE[i]}</span>`).join('')}</span>`;
 
 const mdSndGroup = (cam) => ((cam && cam.groups) || []).find((g) => g.type === 'kiln_sound') || null;
@@ -172,16 +173,35 @@ function mdDrawSoundChart(cv, thr, snd, end, missing) {
   const tEnd = end || t[n - 1], step = snd.step || 1, gap = Math.max(step * 3, 5);
   const X = (ts) => w - 1 - ((tEnd - ts) / win) * (w - 2);
   const bw = Math.max(1.5, (step / win) * w + 1);
+  const named = voiceSoundMarks(cv.dataset.sndchart).filter((m) => m.ts + m.dur >= tEnd - win && m.ts <= tEnd);   // что назвала модель (24-voice.js)
   for (let i = 0; i < n; i += 1) {
     const x = X(t[i]) - bw;
-    if (stage[i]) { g.globalAlpha = 0.18; g.fillStyle = MD_SND_COLOR[stage[i]]; g.fillRect(x, 0, bw, plotH); g.globalAlpha = 1; }
+    if (stage[i] && !named.length) { g.globalAlpha = 0.18; g.fillStyle = MD_SND_COLOR[stage[i]]; g.fillRect(x, 0, bw, plotH); g.globalAlpha = 1; }
     g.globalAlpha = stage[i] ? 1 : 0.45; g.fillStyle = MD_SND_COLOR[stage[i]] || MD_SND_COLOR[0];
     g.fillRect(x, plotH + 3, bw, strip);
     g.globalAlpha = 1;
   }
+  named.forEach((m) => {
+    g.globalAlpha = 0.28; g.fillStyle = m.color;
+    g.fillRect(X(m.ts), 0, Math.max(2, X(m.ts + m.dur) - X(m.ts)), plotH);
+    g.globalAlpha = 1;
+  });
   g.strokeStyle = '#38bdf8'; g.lineWidth = 1.6; g.beginPath();
   vals.forEach((v, i) => (i && t[i] - t[i - 1] <= gap ? g.lineTo(X(t[i]), Y(v)) : g.moveTo(X(t[i]), Y(v))));
   g.stroke();
+  if (!mini) {                                              // чья печь: подпись над полосой; не помещается в строку — на строку ниже
+    const ends = [0, 0, 0];
+    g.font = 'bold 10px sans-serif';
+    named.forEach((m) => {
+      const width = g.measureText(m.furnace).width, x = Math.max(36, Math.min(w - width - 2, X(m.ts)));
+      const row = ends.findIndex((right) => x > right + 4);
+      if (row < 0) return;                                  // слишком густо (длинное окно) — имя есть в подсказке
+      ends[row] = x + width;
+      g.fillStyle = m.color; g.fillText(m.furnace, x, 10 + row * 11);
+    });
+    g.font = '10px sans-serif';
+  }
+  const said = (ts) => { const m = named.find((q) => ts >= q.ts - 1 && ts <= q.ts + q.dur + 1); return m ? '<b>' + escapeHtml(m.name) + '</b> · ' : ''; };
   cv._hv = { t, vals, ok: t.map(() => 1), win, w, tEnd, dt: step,                 // подсказка при наведении (mdOnChartHover)
-    tip: (i) => 'звук <b>' + Math.round(vals[i]) + ' дБ</b> · ' + (MD_SND_STAGE[stage[i]] || '') };
+    tip: (i) => said(t[i]) + 'звук <b>' + Math.round(vals[i]) + ' дБ</b>' + (named.length ? '' : ' · ' + (MD_SND_STAGE[stage[i]] || '')) };
 }

@@ -48,9 +48,9 @@ class Store:
         return out
 
     def history(self, camera: str, since: float, limit: int = 30000) -> list:
-        """Для тренда: [[время, класс, уверенность, пик дБ], …] камеры с момента since, по возрастанию времени. Не влезло — самые свежие."""
+        """Для тренда: [[время, класс, уверенность, пик дБ, длительность с], …] камеры с момента since, по возрастанию времени. Не влезло — самые свежие."""
         with self._lock:
-            rows = self._c.execute("SELECT ts, cls, conf, peak_db FROM events WHERE camera=? AND ts>=? ORDER BY ts DESC LIMIT ?",
+            rows = self._c.execute("SELECT ts, cls, conf, peak_db, dur_s FROM events WHERE camera=? AND ts>=? ORDER BY ts DESC LIMIT ?",
                                    (camera, since, limit)).fetchall()
         return [list(r) for r in reversed(rows)]
 

@@ -148,7 +148,10 @@ class Listener(threading.Thread):
             try:
                 for e in self.detector.feed(x):
                     # время события — «сейчас» минус то, сколько звука прошло с его начала
-                    ts = time.time() - (self.detector.seconds - e.pop("at_s"))
+                    at = e.pop("at_s")
+                    ts = time.time() - (self.detector.seconds - at)
+                    for p in e.get("parts") or []:
+                        p["ts"] = ts + (p.pop("at_s") - at)
                     self.emit({**e, "ts": ts, "camera": self.cid, "camera_name": self.title})
             except Exception:  # noqa: BLE001 — сбой разбора не должен останавливать приём звука
                 log.exception("[%s] сбой разбора звука", self.cid)

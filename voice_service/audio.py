@@ -30,6 +30,9 @@ BG_MIN_S = 30.0                  # раньше этого фона ещё не�
 BG_EVERY = 25                    # в фон идёт каждый 25-й шаг (раз в 0,5 с)
 GAP_S = 0.7
 MIN_S = 0.6
+SPLIT_DEPTH = 6.0                # провал уровня внутри события не меньше стольких дБ от предыдущего пика …
+SPLIT_RISE = 8.0                 # … и за ним подъём не меньше стольких дБ: начался второй звук поверх первого
+FADE_S = 0.05
 MAX_S = 10.0                     # дольше — классифицируем начало, не дожидаясь конца
 BUFFER_S = 30.0
 SILENT_DB = -85.0                # тише — не звук, а нули (микрофон выключен): в фон не берём
@@ -74,13 +77,33 @@ def main_offset(rel: np.ndarray) -> float:
     return (int(hit[0]) if len(hit) else int(np.argmax(rel))) * STEP
 
 
+def split_points(rel: np.ndarray, depth: Optional[float] = None, rise: Optional[float] = None) -> list:
+    """Шаги, где один звук кончается и сразу, без тишины, начинается другой: локальный минимум уровня, до которого уровень падал
+    не меньше чем на depth дБ от пика левой части, а после него поднялся не меньше чем на rise дБ (в пределах 3 с)."""
+    depth = SPLIT_DEPTH if depth is None else depth
+    rise = SPLIT_RISE if rise is None else rise
+    n, win, look = len(rel), int(0.75 / STEP), int(3.0 / STEP)
+    pts, last = [], 0
+    for m in range(win, n - win):
+        if rel[m] > rel[m - win:m + win + 1].min():
+            continue
+        if (m - last) * STEP < MIN_S:
+            continue
+        if rel[last:m].max() - rel[m] >= depth and rel[m:m + look].max() - rel[m] >= rise:
+            pts.append(m)
+            last = m
+    return pts
+
+
 class Detector:
     """Чистая логика: feed(отсчёты) → список готовых событий {at_s, dur_s, peak_db, clip}.
 
     at_s — начало события в секундах от начала потока; clip — WINDOW_S секунд звука для картинки."""
 
-    def __init__(self, threshold_db: float = 30.0, bg_s: float = BG_S, bg_min_s: float = BG_MIN_S):
+    def __init__(self, threshold_db: float = 30.0, bg_s: float = BG_S, bg_min_s: float = BG_MIN_S, gap_s: float = GAP_S, split: bool = True):
         self.threshold = float(threshold_db)
+        self.split = split                       # делить событие, где второй звук поднялся поверх первого (см. split_points)
+        self.gap_s = float(gap_s)                # тише дольше этого — событие кончилось
         self.bg_hist: deque = deque(maxlen=int(bg_s / (STEP * BG_EVERY)))
         self.bg_min = max(1, int(bg_min_s / (STEP * BG_EVERY)))
         self.bg: Optional[float] = None
@@ -147,7 +170,7 @@ class Detector:
         loud = self.rel > self.threshold
         if self._skip:
             self._quiet = 0 if loud else self._quiet + 1
-            if self._quiet * STEP > GAP_S:
+            if self._quiet * STEP > self.gap_s:
                 self._skip = False
             return
         ev = self._ev
@@ -158,7 +181,7 @@ class Detector:
         ev["rel"].append(self.rel)
         if loud:
             ev["last"] = i
-        ended = (i - ev["last"]) * STEP > GAP_S
+        ended = (i - ev["last"]) * STEP > self.gap_s
         long = (i - ev["from"]) * STEP >= MAX_S
         if ended or long:
             self._close(ev)
@@ -172,20 +195,50 @@ class Detector:
             return
         rel = np.asarray(ev["rel"][:n], np.float32)
         start = ev["from"] * STEP
-        a = max(start + main_offset(rel) - LEAD_S, 0.0)
-        self._ready.append({"at_s": start, "dur_s": round(dur, 2), "peak_db": round(float(rel.max()), 1), "clip_from": a})
+        item = {"at_s": start, "dur_s": round(dur, 2), "peak_db": round(float(rel.max()), 1), "clip_from": max(start + main_offset(rel) - LEAD_S, 0.0), "rel": rel}
+        bounds = [0] + (split_points(rel) if self.split else []) + [n]
+        parts = []                                   # куски окна, если в нём второй звук поднялся поверх первого (см. overlap.py)
+        for k, (i, j) in enumerate(zip(bounds, bounds[1:])):
+            seg = rel[i:j]
+            sdur = (len(seg) - 1) * STEP
+            if sdur < MIN_S - 1e-9:
+                continue
+            s0 = (ev["from"] + i) * STEP
+            parts.append({"at_s": s0, "dur_s": round(sdur, 2), "peak_db": round(float(seg.max()), 1), "clip_from": max(s0 + main_offset(seg) - LEAD_S, 0.0),
+                          "mask_to": s0 if k else None, "mask_from": (ev["from"] + j) * STEP if j < n else None})
+        if len(parts) > 1:
+            item["parts"] = parts
+        self._ready.append(item)
+
+    def _cut(self, clip_from: float, mask_to: Optional[float] = None, mask_from: Optional[float] = None) -> np.ndarray:
+        """WINDOW_S секунд звука от clip_from; прежний звук (до mask_to) и следующий (после mask_from) гасятся с короткой плавной кромкой."""
+        i = max(int(clip_from * SR) - self._base, 0)
+        clip = self._audio[i:i + int(WINDOW_S * SR)].copy()
+        fade = int(FADE_S * SR)
+        if mask_to is not None:
+            cut = int((mask_to - clip_from) * SR)
+            if cut > 0:
+                lo = max(cut - fade, 0)
+                clip[:lo] = 0.0
+                clip[lo:cut] *= np.linspace(0.0, 1.0, cut - lo, dtype=np.float32)
+        if mask_from is not None:
+            cut = int((mask_from - clip_from) * SR)
+            if cut < len(clip):
+                hi = min(cut + fade, len(clip))
+                clip[hi:] = 0.0
+                clip[max(cut, 0):hi] *= np.linspace(1.0, 0.0, hi - max(cut, 0), dtype=np.float32)
+        return clip
 
     def _collect(self) -> list:
         out = []
         while self._ready:
             e = self._ready[0]
-            first = int(e["clip_from"] * SR)
-            last = first + int(WINDOW_S * SR)
-            if last > self._base + len(self._audio):
+            need = max([e["clip_from"]] + [p["clip_from"] for p in e.get("parts", [])])
+            if int((need + WINDOW_S) * SR) > self._base + len(self._audio):
                 break
             self._ready.pop(0)
-            i = max(first - self._base, 0)
-            e["clip"] = self._audio[i:max(last - self._base, 0)].copy()
-            del e["clip_from"]
+            e["clip"] = self._cut(e.pop("clip_from"))
+            for p in e.get("parts", []):
+                p["clip"] = self._cut(p.pop("clip_from"), p.pop("mask_to"), p.pop("mask_from"))
             out.append(e)
         return out

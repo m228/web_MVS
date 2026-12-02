@@ -115,6 +115,11 @@ def mirror_table(service_url: str, cam: str, group: str) -> dict:
     return _call(service_url, "/cameras/%s/mirror_table" % urllib.parse.quote(cam, safe=""), {"group": str(group)}, timeout=10.0)
 
 
+def belt_sample(service_url: str, cam: str, zone: str, seconds: float = 20.0) -> dict:
+    """Эталон «пустая лента» по клеткам зоны-ленты."""
+    return _call(service_url, "/cameras/%s/belt_sample" % urllib.parse.quote(cam, safe=""), {"zone": zone, "seconds": float(seconds)}, timeout=10.0)
+
+
 def clarity_sample(service_url: str, cam: str, zones: list, seconds: float = 30.0) -> dict:
     """Цвет кругов-прозрачности за последние секунды (медиана Lab) — эталон «чистый» / «грязный»; сохраняет интерфейс."""
     return _call(service_url, "/cameras/%s/clarity_sample" % urllib.parse.quote(cam, safe=""), {"zones": list(zones or []), "seconds": float(seconds)}, timeout=10.0)

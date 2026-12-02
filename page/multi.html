@@ -516,6 +516,11 @@
           <button type="button" class="md-tab" role="tab" data-mm-kind="glass" title="Два мерных стекла: уровень жидкости по модели — нижнее, потом верхнее">Стёкла</button>
           <button type="button" class="md-tab" role="tab" data-mm-kind="juice" title="Стаканы с соком: кружок на каждом, по цвету считается мутность 0–100">Стаканы</button>
           <button type="button" class="md-tab" role="tab" data-mm-kind="gauge" title="Уровень 0–100 % по картинке: столбик (уровень виден цветом) или стрелка (указатель рядом с линейкой)">Уровнемер</button>
+          <button type="button" class="md-tab" role="tab" data-mm-kind="belt" title="Лента по клеткам: четыре угла, в каждой клетке — пусто, жом стоит или идёт">Лента</button>
+        </div>
+        <div class="motion-mark__gauge" id="mmBelt" hidden>
+          <label class="net-hint">клеток поперёк <input type="number" id="mmBeltCols" min="2" max="40" value="12" /></label>
+          <label class="net-hint">вдоль <input type="number" id="mmBeltRows" min="2" max="40" value="16" /></label>
         </div>
         <div class="motion-mark__gauge" id="mmGauge" hidden>
           <div class="sh-seg"><button type="button" data-ggk="tube" title="Уровень виден цветом: от начала шкалы «заполнено», дальше «пусто» — магнитный указатель, стекло">Столбик</button><button type="button" data-ggk="gate" title="Неподвижная линейка и цветной указатель, который ходит рядом (шибер)">Стрелка</button></div>
@@ -586,6 +591,7 @@
   <script src="/static/js/multi/24-plc.js"></script>
   <script src="/static/js/multi/25-wall.js"></script>
   <script src="/static/js/multi/26-panels.js"></script>
+  <script src="/static/js/multi/27-belt.js"></script>
   <script src="/static/js/multi/12-autostart.js"></script>
   <script src="/static/js/multi/13-journal.js"></script>
   <script src="/static/js/multi/14-update.js"></script>

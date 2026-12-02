@@ -395,6 +395,7 @@ function mdZoneCardHtml(cam, z, i) {
   const a = `data-md="z" data-cam="${escapeHtml(cam.id)}" data-i="${i}"`;
   const k = escapeHtml(cam.id + '-' + z.id);
   if (ggIs(z)) return ggCardHtml(cam, z, i);
+  if (z.type === 'belt') return blCardHtml(cam, z, i);
   if (z.type === 'cycle') {
     return `<div class="md-zone">
     <div class="md-zone__ctl">
@@ -647,7 +648,7 @@ function mdCamsTabHtml() {
   const rows = info.map(({ c, u }) => {
     const ip = mdIp(c.url);
     const twins = (byIp[ip] || []).filter((x) => x.id !== c.id);
-    const flows = c.zones.filter((z) => z.type !== 'level' && z.type !== 'clarity' && !ggIs(z) && z.motion !== false && (z.metric === 'flow' || z.track_flow !== false)).length;
+    const flows = c.zones.filter((z) => z.type !== 'level' && z.type !== 'clarity' && z.type !== 'belt' && !ggIs(z) && z.motion !== false && (z.metric === 'flow' || z.track_flow !== false)).length;
     const inUi = state.cameras.some((q) => q.serial === c.id);
     const use = u.used
       ? [u.scen.length ? 'сценарии: ' + u.scen.map(escapeHtml).join(', ') : '', u.plc.length ? 'в ПЛК: ' + u.plc.map(escapeHtml).join(', ') : ''].filter(Boolean).join('<br>')
@@ -716,6 +717,7 @@ function mdOnZone(t, cam) {
   if (!z) return;
   if (mdOnLearn(t, cam, z) || mdOnBright(t, cam, z)) return;
   if (ggIs(z) && ggOnZone(t, cam, z)) return;
+  if (z.type === 'belt' && blOnZone(t, cam, z)) return;
   if (f === 'hsvreset') {
     mdEdit(() => { z.red_hsv = SH_RED_DEF.slice(); z.blue_hsv = SH_BLUE_DEF.slice(); z.red_more = []; z.blue_more = []; z.red_not = []; z.blue_not = []; }, true);
     return;
@@ -928,6 +930,7 @@ function mdZoneStatHtml(z, cur, st) {
     const txt = `${m}: сейчас <b class="md-zstat__cur">${c}</b>` + (s ? ` · ср ${mdNumFmt(s.avg)} · мин ${mdNumFmt(s.min)} · макс ${mdNumFmt(s.max)}` : ' · ср – · мин – · макс –');
     return `<div class="md-zstat__row${z.metric === m ? ' is-main' : ''}">${txt}</div>`;
   };
+  if (z.type === 'belt') return '';
   return row('diff') + row('flow');
 }
 
@@ -1132,6 +1135,7 @@ function mdDrawChart(cam, z, d, t, ok, end) {
   const cv = mdEl('md-ch-' + cam.id + '-' + z.id);
   if (!cv || !d) return;
   if (ggIs(z)) { ggDrawChart(cv, d, t, ok); return; }
+  if (z.type === 'belt') { blDrawChart(cam, z, d, t, ok, end); return; }
   if (z.type === 'cycle') { mdDrawSeries(cv, t, d.flow.map((v, i) => (d.bit[i] ? v : null)), ok, 0, 360, { wrap: true, lines: [{ v: 180, color: '#64748b' }] }); return; }
   if (z.motion === false) return;           // без движения: в шапке и справа — график яркости (mdDrawFillChart)
   mdDrawMotionChart(cv, z, d, t, ok, end);
@@ -1803,7 +1807,8 @@ function paintMotionDockLive() {
       const fl = mdEl('md-zf-' + c.id + '-' + z.id);
       if (fl) fl.textContent = mdFillText(z);
       const zc = c.zones.find((q) => q.id === z.id);
-      if (zc && zc.type !== 'cycle') mdPaintZoneRow(c.id + '-' + z.id, zc, z, !!res.alive);
+      if (zc && zc.type === 'belt') blPaintLive(c, zc, z, !!res.alive);
+      else if (zc && zc.type !== 'cycle') mdPaintZoneRow(c.id + '-' + z.id, zc, z, !!res.alive);
     });
     ((res && res.groups) || []).forEach((g) => {
       const b = mdEl('md-gv-' + c.id + '-' + g.id);
@@ -2098,7 +2103,7 @@ async function mdLoadMarkFrame() {
 }
 
 // вкладки окна разметки: одна кнопка «Разметить», внутри — что размечаем
-function mdMarkKindOf(kind) { return kind === true || kind === 'rods' ? 'rods' : kind === 'glass' || kind === 'juice' || kind === 'gauge' ? kind : 'zone'; }   // false/событие click → зона
+function mdMarkKindOf(kind) { return kind === true || kind === 'rods' ? 'rods' : kind === 'glass' || kind === 'juice' || kind === 'gauge' || kind === 'belt' ? kind : 'zone'; }   // false/событие click → зона
 
 function openMarkModal(kind, opts) {                      // opts: { camera, replace } — «разметить заново» из карточки уровнемера (в том числе из общего вида)
   const own = opts && opts.camera ? mvCam(opts.camera) : null;
@@ -2118,16 +2123,17 @@ function openMarkModal(kind, opts) {                      // opts: { camera, rep
 
 // переключить вид разметки (вкладка): точки и форма сбрасываются, кадр и камера остаются
 function mdMarkSetKind(kind) {
-  const rods = kind === 'rods', glass = kind === 'glass', juice = kind === 'juice', gauge = kind === 'gauge';
-  Object.assign(MD.mark, { kind, pts: [], cursor: null, closed: false, rods, glass, juice, gauge, ruler: null, polys: [] });   // тот же объект: загрузка кадра держит на него ссылку
+  const rods = kind === 'rods', glass = kind === 'glass', juice = kind === 'juice', gauge = kind === 'gauge', belt = kind === 'belt';
+  Object.assign(MD.mark, { kind, pts: [], cursor: null, closed: false, rods, glass, juice, gauge, belt, ruler: null, polys: [] });   // тот же объект: загрузка кадра держит на него ссылку
   if (gauge) ggMarkReset(MD.mark, MD.mark.opts);
   document.querySelectorAll('#mmTabs [data-mm-kind]').forEach((b) => b.classList.toggle('is-active', b.dataset.mmKind === kind));
-  mdEl('mmTitle').textContent = gauge ? 'Разметка уровнемера' : rods ? 'Разметка валов' : glass ? 'Разметка стёкол' : juice ? 'Разметка стаканов' : 'Разметка зоны';
+  mdEl('mmTitle').textContent = belt ? 'Разметка ленты' : gauge ? 'Разметка уровнемера' : rods ? 'Разметка валов' : glass ? 'Разметка стёкол' : juice ? 'Разметка стаканов' : 'Разметка зоны';
   mdEl('mmOk').textContent = rods ? 'Добавить валы' : glass ? 'Готово' : juice ? 'Добавить стаканы' : 'Добавить зону';
   mdEl('mmClose').textContent = 'Замкнуть (Enter)';
   mdEl('mmForm').hidden = true;
   mdEl('mmOk').hidden = true;
-  mdEl('mmClose').hidden = rods || juice;
+  mdEl('mmClose').hidden = rods || juice || belt;
+  mdEl('mmBelt').hidden = !belt;
   mdEl('mmHint').textContent = juice
     ? 'Кликайте по центру каждого стакана по порядку: первый клик — стакан 1, и так далее. ПКМ — убрать последнюю точку. Радиус кружка — ползунком ниже (кружок должен лежать внутри стакана, на соке, без стенки). Enter — готово.'
     : rods
@@ -2136,6 +2142,7 @@ function mdMarkSetKind(kind) {
       ? 'Обведите НИЖНЕЕ (рабочее) стекло: клики по углам внутри стекла. ПКМ — убрать точку. Enter — замкнуть (минимум 3 точки). Потом обведите верхнее; если стекло одно — «Готово».'
       : 'Кликайте по углам зоны. ПКМ — убрать точку. «Замкнуть» или Enter — готово (минимум 3 точки). Кадр замирает после первой точки.';
   if (gauge) { mdEl('mmHint').textContent = ggMarkHint(MD.mark); mdEl('mmOk').textContent = 'Готово'; }
+  if (belt) { mdEl('mmHint').textContent = 'Кликните четыре угла ленты (в любом порядке) — внутри появятся клетки. Борта и ролики лучше не захватывать. ПКМ — убрать точку, Enter — готово.'; mdEl('mmOk').textContent = 'Добавить ленту'; }
   ggMarkSetSub(MD.mark);
   MD.mark.hint = mdEl('mmHint').textContent;
   MD.mark.rodPct = juice ? 2 : 17;                 // стакан — маленький кружок (2 % ширины кадра: ролик 19.11, 1920 px — стакан ≈ 40 px), вал — большая окружность
@@ -2159,7 +2166,10 @@ function closeMarkModal() {
 function mdMarkUi() {
   const m = MD.mark;
   if (!m) return;
-  if (m.gauge) {
+  if (m.belt) {
+    mdEl('mmOk').hidden = m.pts.length !== 4;
+    mdEl('mmUndo').disabled = !m.pts.length;
+  } else if (m.gauge) {
     ggMarkUi(m);
   } else if (m.rods) {
     mdEl('mmOk').hidden = m.pts.length < 2;
@@ -2246,6 +2256,7 @@ function mdPaintMark(g, u) {
     g.closePath(); g.fill(); g.stroke();
   });
   if (m.gauge) { ggPaintMark(g, u, m, sx, sy); return; }
+  if (m.belt) { blMarkPaint(g, m, sx, sy); return; }
   g.strokeStyle = m.glass && m.polys.length ? '#fbbf24' : '#38bdf8'; g.fillStyle = g.strokeStyle;
   g.beginPath();
   m.pts.forEach((p, i) => (i ? g.lineTo(p[0] * sx, p[1] * sy) : g.moveTo(p[0] * sx, p[1] * sy)));
@@ -2307,6 +2318,7 @@ function mdMarkUndo() {
 
 function mdMarkClose() {
   const m = MD.mark;
+  if (m && m.belt) { mdMarkSave(); return; }
   if (m && m.gauge) { ggMarkNext(m); return; }
   if (m && m.glass) {                                  // стёкла: замкнули полигон — следующий; второй замкнут — сохраняем
     if (m.pts.length < 3) return;
@@ -2356,6 +2368,7 @@ function mdMarkSave() {
   const fw = m.fw || mdEl('mmImg').naturalWidth, fh = m.fh || mdEl('mmImg').naturalHeight;
   if (m.rods) { mdMarkSaveRods(m, cam, fw, fh); return; }
   if (m.gauge) { ggMarkSave(m, cam, fw, fh); return; }
+  if (m.belt) { blMarkSave(m, cam, fw, fh); return; }
   if (m.juice) { jcMarkSave(m, cam, fw, fh); return; }
   if (m.glass) { lvMarkSave(m, cam, fw, fh); return; }
   const metric = mdEl('mmMetric').value, type = mdEl('mmType').value;
@@ -2479,7 +2492,7 @@ function initMotionDock() {
   const cv = mdEl('mmCanvas');
   cv?.addEventListener('click', (e) => {
     const m = MD.mark;
-    if (!m || m.closed || (m.rods && m.pts.length >= 2)) return;
+    if (!m || m.closed || (m.rods && m.pts.length >= 2) || (m.belt && m.pts.length >= 4)) return;
     m.pts.push(mdMarkPoint(e));
     if (m.gauge) ggMarkClicked(m);
     mdMarkUi();
@@ -2514,6 +2527,7 @@ function initMotionDock() {
     else if (MD.mark.rods) { if (e.key === 'Enter' && MD.mark.pts.length >= 2) mdMarkSave(); }
     else if (MD.mark.gauge) { if (e.key === 'Enter') { e.preventDefault(); ggMarkEnter(MD.mark); } }
     else if (MD.mark.juice) { if (e.key === 'Enter' && MD.mark.pts.length) mdMarkSave(); }
+    else if (MD.mark.belt) { if (e.key === 'Enter' && MD.mark.pts.length === 4) { e.preventDefault(); mdMarkSave(); } }
     else if (e.key === 'Enter' && !MD.mark.closed && !/INPUT|SELECT|TEXTAREA/.test((e.target || {}).tagName || '')) mdMarkClose();
     else if (e.key === 'Enter' && MD.mark.closed) mdMarkSave();
   });

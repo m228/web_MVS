@@ -1,0 +1,285 @@
+// Лента по клеткам (зона type=belt, motion_service/motion_belt.py): разметка по четырём углам, карточка зоны, клетки на картинке.
+// Состояние клетки в живых данных: x выключена, 0 пусто, 1 жом стоит, 2 жом идёт.
+
+const BL_VALUES = [['bit', 'жом идёт 0/1'], ['state', 'состояние 0/1/2'], ['fill', 'занято, %'], ['present', 'жом есть 0/1'], ['stop', 'лента не движется 0/1']];
+const BL_VALUE_HELP = 'Что писать в регистр:\n• жом идёт — 1, когда жом есть и движется\n• состояние — 0 пусто, 1 жом стоит, 2 идёт\n• занято — доля клеток с жомом, 0–100\n• жом есть — 1, когда занято не меньше порога\n• лента не движется — 1, когда камера жива, а движения жома нет дольше заданного времени. Пустая лента тоже считается: по картинке пустую идущую и пустую стоящую не различить';
+const BL_WHITE = [['auto', 'в темноте и в ч/б'], ['always', 'всегда'], ['never', 'никогда']];
+const BL_CELL = { 1: 'rgba(250,204,21,.38)', 2: 'rgba(74,222,128,.40)', x: 'rgba(0,0,0,.45)' };
+const BL_STATE = [['e', 'пусто'], ['p', 'жом стоит'], ['m', 'жом идёт']];
+// значения по умолчанию для полей, которых у только что размеченной зоны ещё нет (их проставит сервис)
+const BL_DEF = { cols: 12, rows: 16, fill_on_pct: 10, move_on_pct: 5, stop_s: 10, cell_flow: 0.3, grain_thr: 4.5, white_mode: 'auto', white: 140, white_ir: 112, dark_level: 80 };
+const blVal = (z, f) => (z[f] == null ? BL_DEF[f] : z[f]);
+
+// четыре угла в порядке: верх-лево, верх-право, низ-право, низ-лево (как motion_belt.order_corners)
+function blOrder(pts) {
+  const cx = pts.reduce((s, p) => s + p[0], 0) / 4, cy = pts.reduce((s, p) => s + p[1], 0) / 4;
+  const q = pts.slice(0, 4).sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+  let k = 0;
+  q.forEach((p, i) => { if (p[0] + p[1] < q[k][0] + q[k][1]) k = i; });
+  return q.slice(k).concat(q.slice(0, k));
+}
+
+// перспектива «единичный квадрат → четырёхугольник»: (u, v) в долях ленты → точка кадра
+function blProject(q) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  const den = dx1 * dy2 - dx2 * dy1 || 1;
+  const g = (sx * dy2 - dx2 * sy) / den, h = (dx1 * sy - sx * dy1) / den;
+  const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3;
+  return (u, v) => { const w = g * u + h * v + 1; return [(a * u + b * v + x0) / w, (d * u + e * v + y0) / w]; };
+}
+
+// клетки и сетка на любом холсте; quad — углы уже в точках холста
+function blPaintCells(ctx, quad, cols, rows, cells, line) {
+  const at = blProject(blOrder(quad));
+  const poly = (pts) => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); };
+  if (cells && cells.length === cols * rows) {
+    for (let i = 0; i < cells.length; i += 1) {
+      const col = BL_CELL[cells[i]];
+      if (!col) continue;
+      const x = i % cols, y = Math.floor(i / cols);
+      poly([at(x / cols, y / rows), at((x + 1) / cols, y / rows), at((x + 1) / cols, (y + 1) / rows), at(x / cols, (y + 1) / rows)]);
+      ctx.fillStyle = col; ctx.fill();
+    }
+  }
+  if (line) {
+    ctx.strokeStyle = line; ctx.lineWidth = 1; ctx.beginPath();
+    for (let x = 1; x < cols; x += 1) { const a = at(x / cols, 0), b = at(x / cols, 1); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+    for (let y = 1; y < rows; y += 1) { const a = at(0, y / rows), b = at(1, y / rows); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+    ctx.stroke();
+  }
+}
+
+const blText = (lz) => (!lz ? '' : BL_STATE[lz.state || 0][1] + ' · занято ' + Math.round(lz.fill_pct || 0) + ' %');
+
+// плитка камеры
+function drawBeltOnTile(ctx, z, cam, g, lz, st, problem) {
+  const pts = zonePointsOnTile(z, cam, g);
+  const cols = blVal(z, 'cols'), rows = blVal(z, 'rows');
+  const live = lz && !problem && lz.cells;
+  const off = new Set(z.off_cells || []);
+  blPaintCells(ctx, pts, cols, rows, live ? lz.cells : Array.from({ length: cols * rows }, (_, i) => (off.has(i) ? 'x' : '0')).join(''), null);
+  const q = blOrder(pts);
+  ctx.strokeStyle = MV_COLORS[mvZoneMode(st, lz)][0];
+  ctx.lineWidth = 2; ctx.beginPath();
+  q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+  ctx.closePath(); ctx.stroke();
+  const label = z.name + (lz && !problem ? '  ' + blText(lz) : '');
+  ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(label, q[0][0] + 4, q[0][1] + 15);
+  ctx.fillStyle = '#fff'; ctx.fillText(label, q[0][0] + 4, q[0][1] + 15); ctx.lineWidth = 2;
+}
+
+// ---------- карточка зоны ----------
+// «секунды в минуте» — обычное вычисление «наработка за окно» из одной этой зоны с окном 60 и шкалой 60
+const blSecGroup = (cam, z) => (cam.groups || []).find((g) => g.type === 'worktimer' && g.zones.length === 1 && g.zones[0] === z.id);
+function blAddSeconds(cam, z) {
+  cam.groups = cam.groups || [];
+  let n = 1;
+  while (cam.groups.some((g) => g.id === 'sec' + n) || cam.zones.some((q) => q.id === 'sec' + n)) n += 1;
+  cam.groups.push({ id: 'sec' + n, name: z.name + ' · секунд в минуте', type: 'worktimer', zones: [z.id], window_s: 60, scale: 60, min_active: 1, agg: 'majority', out: null });
+}
+
+function blCardHtml(cam, z, i) {
+  const a = `data-md="z" data-cam="${escapeHtml(cam.id)}" data-i="${i}"`;
+  const k = escapeHtml(cam.id + '-' + z.id);
+  const open = MD.openAll || MD.open[k];
+  const num = (f, attrs) => mdNum(`${a} data-f="bl:${f}"`, blVal(z, f), attrs);
+  const row = (label, body, title) => `<div class="md-zone__row"><span class="md-lbl"${title ? ` title="${title}"` : ''}>${label}</span>${body}</div>`;
+  const sec = blSecGroup(cam, z);
+  const bases = Object.keys(z.base || {}).map((m) => (m === 'ir' ? 'ч/б' : 'цвет'));
+  const out = mdOutCell(z.out, a) + (z.out ? `<select ${a} data-f="oval" title="${BL_VALUE_HELP}">${mdSel(BL_VALUES, z.out.value || 'bit')}</select>` : '');
+  return `<div class="md-zr${open ? ' is-open' : ''}" id="md-zr-${k}" data-st="n">
+    <div class="md-zr__head" data-zt="${k}" title="Нажмите, чтобы раскрыть настройки ленты">
+      <span class="md-zr__bar"></span>
+      <div class="md-zr__nm"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span></div>
+      <div class="md-zr__gz"><div class="md-gl"><span>занято</span><i id="md-gm-${k}"></i><em id="md-zv-${k}">–</em></div>${sec ? `<div class="md-gl"><span>с/мин</span><i id="bl-sg-${k}"></i><em id="bl-sv-${k}">–</em></div>` : ''}</div>
+      <div class="md-zone__chart"><canvas id="md-ch-${k}" data-mini="1" height="40"></canvas></div>
+      <span class="md-zr__chev">⌄</span>
+    </div>
+    <div class="md-zr__det md-zr__det--belt">
+      <div class="md-zr__col">
+        ${row('название', `<input type="text" ${a} data-f="name" value="${escapeHtml(z.name)}" title="${escapeHtml(z.id)}" />`)}
+        ${row('жом есть от, %', num('fill_on_pct', 'min="0.1" max="100" step="1"'), 'Занято не меньше этой доли клеток — «жом есть», меньше — «нет»')}
+        ${row('идёт от, %', num('move_on_pct', 'min="0.1" max="100" step="1"'), 'Клеток с движущимся жомом не меньше этой доли — «жом идёт»')}
+        ${row('стоит через, с', num('stop_s', 'min="0" max="3600" step="1"'), 'Через столько секунд без движения жома выставляется «лента не движется»')}
+        ${row('в ПЛК', out)}
+        ${row('секунд в минуте', sec ? mdOutCell(sec.out, a, false, 'g', [['', 'не писать'], ['holding', 'регистр']]) : `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:addsec">считать</button>`, 'Сколько секунд из последней минуты жом шёл')}
+      </div>
+      <div class="md-zr__col">
+        <canvas class="bl-grid" id="bl-grid-${k}" data-cam="${escapeHtml(cam.id)}" data-i="${i}" width="240" height="${Math.round(240 * Math.min(1.5, Math.max(0.5, blVal(z, 'rows') / blVal(z, 'cols'))))}" title="Клетки ленты: жёлтые — жом стоит, зелёные — идёт. Щелчок выключает клетку (блик, ролик, борт) и включает обратно"></canvas>
+        <div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="bl:base" title="Каждая клетка запомнит, как выглядит без жома. Отдельно для цветного и чёрно-белого режима камеры. Нажимать, когда лента идёт пустая">лента сейчас пустая</button>${bases.length ? `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:nobase">забыть</button>` : ''}</div>
+        <div class="md-zone__row"><span class="net-hint" id="bl-bs-${k}">${bases.length ? 'эталон пустой ленты: ' + bases.join(', ') : 'эталона пустой ленты нет — общие пороги'}</span></div>
+      </div>
+      <div class="md-zr__col">
+        ${row('сетка',num('cols', 'min="2" max="40" step="1"') + num('rows', 'min="2" max="40" step="1"'), 'Клеток поперёк и вдоль ленты. Смена сетки перезапускает камеру и стирает эталон и выключенные клетки')}
+        ${row('движение клетки от', num('cell_flow', 'min="0.01" step="0.05"'), 'Оптический поток в клетке, с которого она считается движущейся')}
+        ${row('зерно жома от', num('grain_thr', 'min="0.1" step="0.1"'), 'Перепады яркости вдоль ленты: выше — клетка зернистая, это жом')}
+        ${row('яркости верить', `<select ${a} data-f="bl:white_mode">${mdSel(BL_WHITE, blVal(z, 'white_mode'))}</select>`, 'Белая клетка на тёмной ленте — жом. Днём пустая лента бликует, поэтому по умолчанию только в темноте и в ч/б')}
+        ${row('белое от: цвет / ч/б', num('white', 'min="0" max="255" step="1"') + num('white_ir', 'min="0" max="255" step="1"'))}
+        ${row('темно, если ниже', num('dark_level', 'min="0" max="255" step="1"'), 'Медиана яркости всего кадра, ниже которой считается темно')}
+        <div class="md-zr__del"><button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить зону">удалить ленту</button></div>
+      </div>
+      <div class="md-zr__charts">${mdBigChartHtml('motion', 'md-mch-' + k, 'занято, %')}</div>
+    </div>
+  </div>`;
+}
+
+// правки карточки; false — поле общее (название, удаление), им занимается mdOnZone
+function blOnZone(t, cam, z) {
+  const f = t.dataset.f;
+  if (f === 'okind' || f === 'oaddr' || f === 'oval') {
+    mdEdit(() => {
+      if (f === 'okind') z.out = mdKeepPlc(z.out, t.value ? { kind: t.value, address: (z.out && z.out.address) || 0, value: (z.out && z.out.value) || 'bit' } : null);
+      else if (!z.out) return;
+      else if (f === 'oaddr') z.out.address = parseInt(t.value, 10) || 0;
+      else z.out.value = t.value;
+      if (z.out && (z.out.value === 'state' || z.out.value === 'fill')) z.out.kind = 'holding';      // числу нужен регистр
+    }, f !== 'oaddr');
+    return true;
+  }
+  if (f === 'gkind' || f === 'gaddr') {
+    const g = blSecGroup(cam, z);
+    if (!g) return true;
+    mdEdit(() => {
+      if (f === 'gkind') g.out = mdKeepPlc(g.out, t.value ? { kind: 'holding', address: (g.out && g.out.address) || 0 } : null);
+      else if (g.out) g.out.address = parseInt(t.value, 10) || 0;
+    }, f === 'gkind');
+    return true;
+  }
+  if (!f.startsWith('bl:')) return false;
+  const key = f.slice(3);
+  if (key === 'addsec') { mdEdit(() => blAddSeconds(cam, z), true); return true; }
+  if (key === 'base') { blTakeBase(cam, z); return true; }
+  if (key === 'nobase') { if (confirm('Забыть эталон пустой ленты?')) mdEdit(() => { z.base = {}; }, true); return true; }
+  if (key === 'white_mode') { mdEdit(() => { z.white_mode = t.value; }, false); return true; }
+  const v = parseFloat(t.value);
+  if (!Number.isFinite(v)) return true;
+  if (key === 'cols' || key === 'rows') {
+    const n = Math.max(2, Math.min(40, Math.round(v)));
+    if (n === blVal(z, key)) return true;
+    mdEdit(() => { z[key] = n; z.off_cells = []; z.base = {}; }, true);
+    return true;
+  }
+  const lo = Number(t.min || 0), hi = t.max ? Number(t.max) : Infinity;
+  mdEdit(() => { z[key] = Math.max(lo, Math.min(hi, v)); }, false);
+  return true;
+}
+
+async function blTakeBase(cam, z) {
+  if (!confirm('Лента сейчас идёт ПУСТАЯ, без жома? Клетки запомнят, как она выглядит (последние 20 секунд).')) return;
+  const r = await mvJson('/api/motion/belt_sample', { camera: cam.id, zone: z.id, seconds: 20 });
+  if (!r || !r.lum) {
+    alert('Эталон не снят: ' + ((r && (r.detail || r.error)) || 'нет ответа') + (MV.dirty ? '\nНастройки ещё сохраняются — повторите через несколько секунд.' : ''));
+    return;
+  }
+  const now = (mvCam(cam.id) || { zones: [] }).zones.find((q) => q.id === z.id);
+  if (!now) return;
+  mdEdit(() => { now.base = Object.assign({}, now.base, { [r.mode]: { lum: r.lum, grain: r.grain } }); }, true);
+  log.success('КЗ: эталон пустой ленты снят', { serial: cam.id, mode: r.mode, frames: r.frames });
+}
+
+// клетки в карточке: живое состояние, у камеры без данных — только сетка и выключенные
+function blPaintGrid(cv, z, lz) {
+  const cols = blVal(z, 'cols'), rows = blVal(z, 'rows');
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const off = new Set(z.off_cells || []);
+  let cells = '';
+  for (let i = 0; i < cols * rows; i += 1) cells += off.has(i) ? 'x' : (lz && lz.cells && lz.cells.length === cols * rows && lz.cells[i] !== 'x' ? lz.cells[i] : '0');
+  const q = [[0.5, 0.5], [cv.width - 0.5, 0.5], [cv.width - 0.5, cv.height - 0.5], [0.5, cv.height - 0.5]];
+  blPaintCells(ctx, q, cols, rows, cells, 'rgba(148,163,184,.35)');
+  ctx.strokeStyle = 'rgba(148,163,184,.7)'; ctx.strokeRect(0.5, 0.5, cv.width - 1, cv.height - 1);
+}
+
+function blPaintLive(cam, z, lz, alive) {
+  const k = cam.id + '-' + z.id;
+  const row = mdEl('md-zr-' + k);
+  if (!row) return;
+  const [st, txt] = !alive ? ['i', 'нет данных'] : BL_STATE[lz.state || 0];
+  row.dataset.st = st;
+  const pill = mdEl('md-zp-' + k);
+  if (pill) pill.textContent = txt;
+  const val = mdEl('md-zv-' + k);
+  if (val) val.textContent = alive ? Math.round(lz.fill_pct) + ' %' : '–';
+  const thr = blVal(z, 'fill_on_pct');
+  const gauge = mdEl('md-gm-' + k);
+  if (gauge) gauge.innerHTML = mdGauge(Number(lz.fill_pct) || 0, thr * 0.8, thr, 0, 100, lz.fill ? 'var(--success)' : 'var(--muted)');
+  const sec = blSecGroup(cam, z);
+  if (sec) {
+    const res = (MV.states[cam.id] || {}).result;
+    const lg = ((res && res.groups) || []).find((g) => g.id === sec.id);
+    const v = lg && alive ? Math.round(lg.value * sec.window_s / (sec.scale || 60)) : null;
+    const sv = mdEl('bl-sv-' + k), sg = mdEl('bl-sg-' + k);
+    if (sv) sv.textContent = v == null ? '–' : v + ' с';
+    if (sg) sg.innerHTML = mdGauge(v || 0, 0, 0, 0, 60, 'var(--success)');
+  }
+  const cv = mdEl('bl-grid-' + k);
+  if (cv) blPaintGrid(cv, z, alive ? lz : null);
+}
+
+// щелчок по клетке в карточке — выключить / включить
+document.addEventListener('click', (e) => {
+  const cv = e.target.closest && e.target.closest('canvas.bl-grid');
+  if (!cv) return;
+  const cam = mvCam(cv.dataset.cam), z = cam && cam.zones[Number(cv.dataset.i)];
+  if (!z) return;
+  const r = cv.getBoundingClientRect();
+  const cols = blVal(z, 'cols'), rows = blVal(z, 'rows');
+  const x = Math.min(cols - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * cols)));
+  const y = Math.min(rows - 1, Math.max(0, Math.floor((e.clientY - r.top) / r.height * rows)));
+  const off = new Set(z.off_cells || []);
+  const n = y * cols + x;
+  if (off.has(n)) off.delete(n); else if (off.size < cols * rows - 1) off.add(n);
+  mdEdit(() => { z.off_cells = Array.from(off).sort((p, q) => p - q); }, false);
+  const res = (MV.states[cam.id] || {}).result;
+  blPaintGrid(cv, z, res && res.alive ? res.zones.find((q) => q.id === z.id) : null);
+});
+
+// ---------- графики и значения ----------
+function blDrawChart(cam, z, d, t, ok, end) {
+  const thr = blVal(z, 'fill_on_pct');
+  const as = { metric: 'diff', on: thr, off: thr * 0.8 };
+  ['md-ch-', 'md-mch-'].forEach((pre) => {
+    const cv = mdEl(pre + cam.id + '-' + z.id);
+    if (!cv) return;
+    mdDrawMotionChart(cv, as, d, t, ok, end);
+    if (cv._hv) cv._hv.tip = (i) => 'занято <b>' + Math.round(d.diff[i]) + ' %</b> · ' + (d.bit[i] ? 'жом идёт' : 'не идёт');
+  });
+}
+
+// ---------- разметка ----------
+function blMarkSave(m, cam, fw, fh) {
+  if (m.pts.length !== 4) return;
+  const num = (id, def) => Math.max(2, Math.min(40, parseInt(mdEl(id).value, 10) || def));
+  const cols = num('mmBeltCols', 12), rows = num('mmBeltRows', 16);
+  const pts = m.pts.slice();
+  mdEdit(() => {
+    const fs = cam.frame_size || [fw, fh];
+    cam.frame_size = fs;
+    let n = 1;
+    while (cam.zones.some((z) => z.id === 'belt' + n)) n += 1;
+    const z = { id: 'belt' + n, name: 'Лента' + (n > 1 ? ' ' + n : ''), enabled: true, type: 'belt', metric: 'flow', cols, rows, off_cells: [], base: {},
+      points: blOrder(pts).map((p) => [Math.round(p[0] * fs[0] / fw), Math.round(p[1] * fs[1] / fh)]), out: null };
+    cam.zones.push(z);
+    blAddSeconds(cam, z);
+  }, true);
+  log.success('КЗ: лента добавлена', { serial: cam.id });
+  closeMarkModal();
+}
+
+function blMarkPaint(g, m, sx, sy) {
+  const pts = m.pts.map((p) => [p[0] * sx, p[1] * sy]);
+  if (pts.length === 4) {
+    const cols = Math.max(2, Math.min(40, parseInt(mdEl('mmBeltCols').value, 10) || 12));
+    const rows = Math.max(2, Math.min(40, parseInt(mdEl('mmBeltRows').value, 10) || 16));
+    blPaintCells(g, pts, cols, rows, null, 'rgba(56,189,248,.65)');
+  }
+  g.strokeStyle = '#38bdf8'; g.fillStyle = '#38bdf8'; g.lineWidth = 2;
+  const line = pts.length === 4 ? blOrder(pts) : pts.concat(m.cursor ? [[m.cursor[0] * sx, m.cursor[1] * sy]] : []);
+  g.beginPath(); line.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+  if (pts.length === 4) g.closePath();
+  g.stroke();
+  pts.forEach((p) => { g.beginPath(); g.arc(p[0], p[1], 4, 0, 7); g.fill(); });
+}
+
+['mmBeltCols', 'mmBeltRows'].forEach((id) => document.getElementById(id)?.addEventListener('input', () => mdDrawMark()));

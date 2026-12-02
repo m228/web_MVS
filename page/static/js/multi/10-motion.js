@@ -206,6 +206,7 @@ function drawMotionTile(index) {
     if (z.type === 'clarity') { drawClarityOnTile(ctx, z, cam, g, live[z.id], !!problem); return; }
     if (ggIs(z)) { drawGaugeOnTile(ctx, z, cam, g, live[z.id], problem); return; }
     if (z.type === 'level') return;                 // стёкла уровня рисует drawLevelOnTile ниже
+    if (z.type === 'belt') { drawBeltOnTile(ctx, z, cam, g, live[z.id], st, problem); return; }
     const pts = zonePointsOnTile(z, cam, g);
     const lz = live[z.id];
     const [stroke, fill] = MV_COLORS[mvZoneMode(st, lz)];
@@ -483,6 +484,8 @@ function onMotionHover(event) {
     ? hit.name + (problem ? ' — ' + problem : mvClarityEmpty(lz) ? ' · пусто (движение ' + Number(lz.move).toFixed(2) + ' ниже ' + Number(hit.mv_lo != null ? hit.mv_lo : 0.9).toFixed(2) + ') · мутность 0' : lz && lz.valid ? ' · ' + MV_CLARITY_WORDS[mvClarityLevel(lz)] + ' · мутность ' + Math.round(lz.turb) + ' из 100' :' · нет значения: ' + ((lz && lz.reason) || 'нет данных')) + ' · двойной клик — переименовать'
     : ggIs(hit)
     ? ggTipText(hit, lz, problem)
+    : hit.type === 'belt'
+    ? hit.name + ' — ' + (problem || blText(lz) || 'нет данных')
     : hit.name + (problem ? ' — ' + problem : lz && hit.type === 'level'
     ? ' · заполнено ' + Number(lz.level).toFixed(1) + ' % · сырое ' + Number(lz.raw).toFixed(1) + ' %' : lz && lz.motion === false
     ? ' · ' + mvPresence(lz) + ' · ' + MD_FILL_NAME[lz.fill_metric] + ' ' + mdFillFmt(lz.fill_metric, lz[lz.fill_metric]) : lz

@@ -40,6 +40,7 @@ ARRIVE_TOL_MAX_UM = 300
 GLASS_AI = 20        # pos1_ai < GLASS_AI = аналог «у стекла» (страховка на подводе)
 AI_HIST_LEN = 3          # сколько замеров аналога подвода усредняем для записи в пробу
 AI_HIST_EVERY_TICKS = 5  # замер раз в 0,5 с: 3 замера = ~1 с стоянки у стекла
+PAUSE_MAX_SEC = 180     # потолок паузы между пробами, с (настройка probe_cycle.pause_max_sec, 0 — без потолка)
 ARRIVE_HOLD_TICKS = 20  # держать в диапазоне ±50 перед переходом (2 с при такте 100 мс)
 
 # автокалибровка нуля М1 по датчику 1271 (зашито). Как это делает прошивка платы (разбор fw, tasks/todo.md п. 2b):
@@ -208,6 +209,12 @@ class MicroscopeFSM:
         self._dwell_sec = int(pc.get("dwell_sec", 15))             # выдержка пробы, с
         self._shot_interval_sec = max(1, int(pc.get("shot_interval_sec", 3)))  # период скринов, с
         self._pause_sec = max(0, int(pc.get("pause_sec", 60)))     # пауза между пробами (режим "time"), с
+        # потолок паузы: на Усп 13–15.11 семь варок прошли с паузой 600 с и получили по 14 проб за 2,4 ч (мука 100 % от пустых кадров).
+        # Пауза выше потолка не применяется (0 — потолок выключен), в журнал пишем один раз.
+        self._pause_max_sec = max(0, int(pc.get("pause_max_sec", PAUSE_MAX_SEC)))
+        if self._pause_max_sec and self._pause_sec > self._pause_max_sec:
+            log_event("microscope_fsm", "Пауза между пробами %d с выше потолка %d с — применяется потолок" % (
+                self._pause_sec, self._pause_max_sec), "warn", {"pause_sec": self._pause_sec, "pause_max_sec": self._pause_max_sec})
         self._settle_sec = max(0, int(pc.get("settle_sec", 2)))    # пауза после доезда движения (осадка датчика), с
         # осадка у стекла: пауза после подвода ПЕРЕД первым кадром (потёки/течение в капле гаснут), с
         self._glass_settle_sec = max(0, int(pc.get("glass_settle_sec", 5)))
@@ -459,6 +466,10 @@ class MicroscopeFSM:
 
     def _cv_gap(self):
         return self._fast["gap_sec"] if self._fast_on() else self._cv_gap_sec
+
+    def _pause_eff(self):
+        """Пауза между пробами с учётом потолка pause_max_sec (0 — без потолка)."""
+        return min(self._pause_sec, self._pause_max_sec) if self._pause_max_sec else self._pause_sec
 
     def _cv_need(self):
         return self._fast["frames"] if self._fast_on() else self._cv_frames
@@ -1186,11 +1197,11 @@ class MicroscopeFSM:
                         label = "Ожидание — CV: жду СВ в диапазоне %g–%g (сейчас %.1f)" % (
                             self._sv_from, self._sv_to, self.sv)
                     else:
-                        wait = self._cv_gap() if self._cv_last_ok else self._pause_sec
+                        wait = self._cv_gap() if self._cv_last_ok else self._pause_eff()
                         left = max(0, wait * 10 - self.cycle_t) // 10
                         label = "Ожидание — CV готов, след. проба через %d с" % left
                 else:
-                    left = max(0, self._pause_sec * 10 - self.cycle_t) // 10
+                    left = max(0, self._pause_eff() * 10 - self.cycle_t) // 10
                     label = "Ожидание — след. проба через %d с" % left
             return {
                 "mode": m,
@@ -1246,6 +1257,7 @@ class MicroscopeFSM:
                     "dwell_sec": self._dwell_sec,
                     "shot_interval_sec": self._shot_interval_sec,
                     "pause_sec": self._pause_sec,
+                    "pause_capped": self._pause_eff() < self._pause_sec,
                     "trigger_mode": self._trigger_mode,
                     "arrive_sensor": self._arrive_sensor,
                     "sv_from": self._sv_from,
@@ -1398,14 +1410,14 @@ class MicroscopeFSM:
                         # проб не берём, отсчёт паузы не идёт (как в триггере «по СВ»)
                         if not self._cv_busy and self._range_ok():
                             self.cycle_t += 1
-                            wait = self._cv_gap() if self._cv_last_ok else self._pause_sec
+                            wait = self._cv_gap() if self._cv_last_ok else self._pause_eff()
                             if self.cycle_t > wait * 10:
                                 self.mode = 20
                                 self.t = 0
                                 self.cycle_t = 0
                     else:
                         self.cycle_t += 1
-                        if self.cycle_t > self._pause_sec * 10:
+                        if self.cycle_t > self._pause_eff() * 10:
                             self.mode = 20               # авто-цикл гонит последовательность пробы
                             self.t = 0
                             self.cycle_t = 0

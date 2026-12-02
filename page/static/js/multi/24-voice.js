@@ -132,6 +132,14 @@ function voiceDraw(cv) {
     if (row < 0 || x < VOICE_LEFT) return;
     mark(row, x, (VOICE_KINDS[kinds[i]] || [kinds[i], '#38bdf8'])[1], e, voiceName(kinds[i], cid));
   });
+  // «ожидаемые» звуки своей печи, закрытые звуком соседа: догадка по ритму (voice_service/rhythm.py), метка пустая
+  ((data && data.guessed) || []).forEach(([ts, k]) => {
+    const row = lines.findIndex((l) => l.kind === k), x = X(ts);
+    if (row < 0 || x < VOICE_LEFT) return;
+    g.strokeStyle = VOICE_KINDS[k][1]; g.lineWidth = 1.5;
+    g.strokeRect(x - 1.5, row * VOICE_ROW + 2.5, 3, VOICE_ROW - 5);
+    marks.push({ x, row, e: [ts], name: voiceName(k, cid) + ' · ожидаемый (закрыт звуком соседа, по ритму)', guess: true });
+  });
   // в строке с названием печи — её циклы: полоса от сброса до засыпки
   ['own', 'n'].forEach((who) => {
     const row = lines.findIndex((l) => l.who === who);
@@ -171,8 +179,8 @@ document.addEventListener('mousemove', (ev) => {
   const row = Math.floor(((ev.clientY - r.top) * (cv.height / r.height)) / VOICE_ROW);
   let best = null;
   (cv._marks || []).forEach((m) => { if (m.row === row && Math.abs(m.x - x) <= 5 && (!best || Math.abs(m.x - x) < Math.abs(best.x - x))) best = m; });
-  cv.title = best ? new Date(best.e[0] * 1000).toLocaleString('ru-RU') + ' · ' + best.name + ' · ' + Math.round(best.e[2] * 100) + ' % · ' +
-    Math.round(best.e[3]) + ' дБ' : '';
+  cv.title = !best ? '' : new Date(best.e[0] * 1000).toLocaleString('ru-RU') + ' · ' + best.name +
+    (best.guess ? '' : ' · ' + Math.round(best.e[2] * 100) + ' % · ' + Math.round(best.e[3]) + ' дБ');
 });
 
 // история для всех трендов на экране: не чаще раза в 10 с на камеру

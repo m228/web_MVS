@@ -5,7 +5,8 @@
   GET  /health                   — жив ли, какая модель, версия.
   GET  /state                    — камеры, что сейчас слышно, последнее распознанное по каждой.
   GET  /events?limit=&camera=    — последние распознанные звуки.
-  GET  /history?camera=&window=  — распознанное камерой за период (до 7 суток) для тренда.
+  GET  /history?camera=&window=  — распознанное камерой за период (до 7 суток) для тренда; guessed — «ожидаемые» свои звуки,
+                                   закрытые звуком соседа (по ритму, см. rhythm.py).
   GET  /events.csv               — все распознанные звуки файлом.
   GET  /models                   — файлы в model/ и какой из них загружен.
   POST /model/upload?name=x.pt   — залить .pt (сырые байты), сохранить в model/ и сразу загрузить.
@@ -29,6 +30,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 import audio
+import overlap
+import rhythm
 from cls_model import MODEL_EXTS
 from listener import Hub, motion_cameras
 from store import Store
@@ -102,9 +105,13 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
                 return
             probs = m.predict(image)
             name = m.info()["name"]
-        cls = max(probs, key=probs.get)
+            cls = max(probs, key=probs.get)
+            extra = overlap.refine(event, cls, lambda clip: m.predict(audio.picture(clip)))      # звук соседа мог накрыть свой
         store.add(event["ts"], event["camera"], event["camera_name"], cls, probs[cls], probs, event["peak_db"], event["dur_s"], name)
         log.info("[%s] %s %.0f%% (+%.0f дБ, %.1f с)", event["camera"], cls, probs[cls] * 100, event["peak_db"], event["dur_s"])
+        for x in extra:
+            store.add(x["ts"], event["camera"], event["camera_name"], x["cls"], x["conf"], x["probs"], x["peak_db"], x["dur_s"], name)
+            log.info("[%s] %s %.0f%% под звуком соседа (+%.0f дБ, %.1f с)", event["camera"], x["cls"], x["conf"] * 100, x["peak_db"], x["dur_s"])
 
     hub = Hub(cameras or (lambda: motion_cameras(motion_url)), classify)
 
@@ -147,7 +154,8 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
         """Распознанное камерой за последние window секунд (до 7 суток) — для тренда в панели."""
         window = max(60.0, min(float(window), 7 * 86400.0))
         now = time.time()
-        return {"now": now, "window": window, "events": store.history(camera, now - window)}
+        events = store.history(camera, now - window)
+        return {"now": now, "window": window, "events": events, "guessed": rhythm.guess(events)}
 
     @app.get("/events.csv")
     def events_csv():

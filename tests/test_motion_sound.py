@@ -263,14 +263,21 @@ def make_kiln_sound(path: Path, seconds=75):
 
 
 @needs_ffmpeg
-def test_service_hears_stages_from_file(tmp_path):
-    """Сервис целиком: звук из файла идёт в реальном времени, «камера» картинки не даёт, а этапы по звуку считаются."""
+def test_service_hears_stages_from_file(tmp_path, monkeypatch):
+    """Сервис целиком: звук из файла идёт в реальном времени, «камера» картинки не даёт; этап и код в ПЛК называет Voice_Service, не громкость."""
     import server as srv
+    from voice_stub import VoiceStub
     src = tmp_path / "kiln.wav"
     make_kiln_sound(src)
+    voice = VoiceStub()
+    monkeypatch.setenv("VOICE_URL", voice.url)
     mgr = srv.Manager(tmp_path / "data")
     mgr.start()
     try:
+        t0 = time.time()
+        voice.add(t0 + 40.5, "1_pervyj", 3.0)             # «камни» в файле на 40-й и 58-й секундах; модель отвечает через 5 с
+        voice.add(t0 + 52.0, "3_sosed", 4.0)              # звук соседа между ними этапом не становится
+        voice.add(t0 + 58.5, "2_vtoroj", 6.0)
         mgr.apply({"cameras": [cam(url=str(src), enabled=True)], "scenarios": [
             {"id": "s1", "sources": [{"camera": "c1", "group": "s"}], "out": {"kind": "holding", "address": 701}}]})
         seen = []
@@ -284,7 +291,8 @@ def test_service_hears_stages_from_file(tmp_path):
             return ("load", 2) in seen
 
         assert wait_for(look, 90, 0.5), (seen, mgr.workers["c1"].state()["result"])
-        assert seen[:5] == [("listen", 0), ("wait", 0), ("drop", 1), ("wait", 0), ("load", 2)], seen
+        assert seen[:4] == [("wait", 0), ("drop", 1), ("wait", 0), ("load", 2)], seen
     finally:
         mgr.shutdown()
+        voice.close()
     assert not mgr.sound.listeners

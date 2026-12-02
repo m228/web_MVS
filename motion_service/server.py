@@ -63,6 +63,7 @@ import motion_sound  # noqa: E402
 import motion_store  # noqa: E402
 import motion_trends  # noqa: E402
 import motion_videorec  # noqa: E402
+import voice_stages  # noqa: E402
 from perf_stats import PERF  # noqa: E402
 from motion_autocal_job import AutocalJob  # noqa: E402
 from motion_autocal_report import build_report  # noqa: E402
@@ -185,7 +186,8 @@ class Manager:
         self.watch = AutocalWatch(self)            # сторож видимости палок: сам запускает подгонку при просадке и откатывает, если стало хуже
         self.video = motion_videorec.VideoRec(self.dir, lambda: self.cfg["cameras"],   # запись видео со звуком на диск (data\video_rec)
                                               activity=self._motion_activity)
-        self.sound = motion_sound.SoundHub(lambda: self.cfg["cameras"], sink=self._sound_point)   # этапы печи по звуку камеры
+        self.voice = voice_stages.VoiceStages()                    # этапы печи (сброс, засыпка) называет модель Voice_Service, не громкость
+        self.sound = motion_sound.SoundHub(lambda: self.cfg["cameras"], sink=self._sound_point, voice=self.voice)   # уровень звука камеры
 
     def _motion_activity(self, cid: str, t0: float, t1: float) -> Optional[list]:
         """Для нарезки записи: секундные строки движения камеры за [t0, t1] или None, если у неё нет окон движения."""
@@ -214,8 +216,10 @@ class Manager:
         except (OSError, sqlite3.Error) as e:                  # диск не должен ронять графики движения и яркости
             log.warning("[%s] история звука не прочиталась: %s", cid, e)
             rows = []
+        events = self.voice.history_events(cid, window + step)       # этапы полоски — из Voice_Service; не отвечает — пусто, без запасного счёта
+        stage = voice_stages.stage_codes(events, rows, step) if events is not None else [0] * len(rows)
         return {"now": round(now, 2), "step": step, "t": [r[0] for r in rows], "level": [round(r[1], 1) for r in rows],
-                "stage": [r[2] for r in rows]}
+                "stage": stage, "voice": events is not None}
 
     # --- автоподгонка валов ---
     def autocal_start(self, cid: str, zones: list, seconds: float) -> dict:

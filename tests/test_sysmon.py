@@ -255,6 +255,60 @@ def test_no_probes_not_when_manual_or_waiting_sv(sm):
     assert ag.tick(clk.t) == [], "СВ 80 ниже диапазона 84–92 — проба и не должна идти"
 
 
+def test_cv_cpu_rule(sm):
+    """Сайдкар считает на CPU (Усп с 26.11) — жёлтая тревога; вернулась карта — снята; заводу без карты можно выключить."""
+    clk = Clock(10_000.0)
+    cv = {"v": {"state": "ok", "message": "", "device": "cpu", "device_name": "CPU", "infer_ms": 9100.0, "dev_t": clk.t}}
+    ag = sm.Agent(sources=make_sources(cv=lambda: cv["v"]), clock=clk)
+    ev = ag.tick(clk.t)
+    assert ev and ev[0]["data"]["code"] == "cv_cpu" and ev[0]["level"] == "medium" and "9.1" in ev[0]["text"]
+    cv["v"] = {**cv["v"], "device": "cuda:0", "device_name": "GPU NVIDIA GeForce GTX 1050 Ti", "dev_t": clk.t + 15}
+    ev = ag.tick(clk.t + 15)
+    assert ev and ev[0]["data"]["state"] == "closed"
+
+
+def test_cv_cpu_rule_off_and_unknown(sm):
+    clk = Clock(10_000.0)
+    ag = sm.Agent(sources=make_sources(cv=lambda: {"state": "ok", "message": "", "device": "cpu", "dev_t": clk.t}), clock=clk)
+    ag._cfg = dict(ag._cfg, cv_cpu_alarm=False)
+    assert ag.tick(clk.t) == [], "для завода без карты тревога выключена"
+    ag2 = sm.Agent(sources=make_sources(), clock=clk)              # устройство ещё не известно (проб не было)
+    assert ag2.tick(clk.t) == []
+    ag3 = sm.Agent(sources=make_sources(cv=lambda: {"state": "ok", "message": "", "device": "cpu", "dev_t": clk.t - 4 * 3600}), clock=clk)
+    assert ag3.tick(clk.t) == [], "последняя проба с известным устройством старше 3 ч — не верим"
+
+
+def test_few_probes_rule(sm):
+    """Варка идёт, а за 30 мин меньше few_probes_n проб (Усп 13–15.11: пауза 600 с → 14 проб за варку)."""
+    clk = Clock(10_000.0)
+    pr = {"n30": 2}
+
+    def probes(serial, since):
+        return {"last_t": clk.t - 60, "today": 5, "n30": pr["n30"]}      # проба была минуту назад — «нет проб» молчит
+    ag = sm.Agent(sources=make_sources(probes=probes), clock=clk)
+    assert ag.tick(clk.t) == [], "условия сложились только что — ждём"
+    clk.t += 29 * 60
+    assert ag.tick(clk.t) == []
+    clk.t += 2 * 60
+    ev = ag.tick(clk.t)
+    assert ev and ev[0]["data"]["code"] == "few_probes" and "всего 2 проб" in ev[0]["text"] and ev[0]["level"] == "medium"
+    pr["n30"] = 15                                                       # темп вернулся — тревога снята
+    ev = ag.tick(clk.t + 15)
+    assert ev and ev[0]["data"]["state"] == "closed"
+
+
+def test_few_probes_rule_silent_when_enough_or_unknown(sm):
+    clk = Clock(10_000.0)
+    ag = sm.Agent(sources=make_sources(probes=lambda s, since: {"last_t": clk.t - 60, "today": 40, "n30": 14}), clock=clk)
+    ag.tick(clk.t)
+    clk.t += 3600
+    assert ag.tick(clk.t) == [], "14 проб за 30 мин — норма для CPU"
+    ag2 = sm.Agent(sources=make_sources(probes=lambda s, since: {"last_t": clk.t - 60, "today": 40}), clock=clk)   # старый источник без n30
+    ag2.tick(clk.t)
+    clk.t += 3600
+    assert ag2.tick(clk.t) == []
+
+
 def test_auto_off_rule(sm):
     """Варка идёт, а «Автомат» выключен / «Ручной»: проб нет, и «нет проб» молчит (оно только при включённом Автомате) — отдельная тревога."""
     clk = Clock(10_000.0)

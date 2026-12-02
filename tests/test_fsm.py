@@ -258,6 +258,35 @@ def test_auto_cycle_starts_probe_by_time_trigger(fsm):
     assert fsm.mode == 20
 
 
+def _fsm_with_pause(pause, cap=None):
+    cfg = copy.deepcopy(plate_config.DEFAULTS)
+    cfg["probe_cycle"].update({"pause_sec": pause, "trigger_mode": "time", "pre_wash_sec": 0,
+                               "post_wash_pause_sec": 0, "dwell_sec": 0, "settle_sec": 0, "glass_settle_sec": 0})
+    if cap is not None:
+        cfg["probe_cycle"]["pause_max_sec"] = cap
+    cfg["probe_cycle"]["fast"]["enabled"] = False
+    return MicroscopeFSM(FakePlate(), cfg)
+
+
+def test_pause_is_capped_at_180_by_default():
+    """Усп 13–15.11: пауза 600 с давала 14 проб за варку. Выше потолка 180 с пауза не применяется."""
+    f = _fsm_with_pause(600)
+    assert f._pause_eff() == 180
+    f.set_cyclic(True); f.set_stage(7); f.set_sv(88.0)
+    for _ in range(1790):                 # 179 с: ещё ждём
+        f.tick()
+    assert f.mode == 0
+    for _ in range(20):                   # после 180 с проба стартует (а не через 600 с)
+        f.tick()
+    assert f.mode == 20
+
+
+def test_pause_cap_does_not_touch_normal_pause_and_can_be_off():
+    assert _fsm_with_pause(60)._pause_eff() == 60
+    assert _fsm_with_pause(600, cap=0)._pause_eff() == 600, "0 — потолок выключен"
+    assert _fsm_with_pause(600, cap=300)._pause_eff() == 300
+
+
 def test_no_cycle_outside_stage_range(fsm):
     fsm.set_cyclic(True)
     fsm.set_stage(1)             # вне 3..9 — цикл не стартует

@@ -41,7 +41,7 @@ API_BASE = "https://api.telegram.org"
 HTTP_TIMEOUT_S = 10
 RETRY_MAX_S = 1800
 WATCH_EVERY_S = 30
-DEFAULTS = {"fresh_s": 900, "max_per_hour": 20, "offline_repeat_s": 21600, "max_age_s": 7200, "morning": (8, 0)}
+DEFAULTS = {"fresh_s": 900, "max_per_hour": 20, "offline_repeat_s": 21600, "alert_repeat_s": 1800, "max_age_s": 7200, "morning": (8, 0)}
 MORNING_WINDOW_S = 2 * 3600          # утреннюю сводку после этого срока уже не шлём (приёмник включили днём — это не «утро»)
 MORNING_SPAN_S = 12 * 3600           # за сколько часов до отправки смотрим: 08:00 -> с 20:00 (граница смен Макса)
 TEST_TEXT = "✅ MaxVision панель: Telegram подключён. Сюда придут тревоги заводов: перезапуск ПК или приложения, нет связи, красные тревоги."
@@ -65,6 +65,9 @@ def load_config(data: Path) -> Optional[dict]:
     for key, src, mult in (("fresh_s", "fresh_min", 60), ("offline_repeat_s", "offline_repeat_min", 60)):
         if isinstance(t.get(src), (int, float)) and t[src] > 0:
             cfg[key] = int(t[src] * mult)
+    ar = t.get("alert_repeat_min")                        # напоминание о неснятой красной тревоге: минуты; 0 — не напоминать
+    if isinstance(ar, (int, float)) and not isinstance(ar, bool) and ar >= 0:
+        cfg["alert_repeat_s"] = int(ar * 60)
     if isinstance(t.get("max_per_hour"), int) and t["max_per_hour"] > 0:
         cfg["max_per_hour"] = t["max_per_hour"]
     if "morning" in t:                                    # "07:30" — другое время; false / "" / "off" — не слать утреннюю сводку
@@ -256,6 +259,7 @@ class Notifier:
                 log.exception("итог тишины")
                 sent = 0
             self.store.notify_offline_reminders(now, self.cfg["offline_repeat_s"])
+            self.store.notify_alert_reminders(now, self.cfg.get("alert_repeat_s", 0))
             rows = self.store.notify_pending(now, 100)
             hush = [r["id"] for r in rows if self.store.mute_until(r["plant_id"], now) is not None]
             if hush:                                             # встали в очередь до того, как включили тишину: тоже молчим (и помним для итога)

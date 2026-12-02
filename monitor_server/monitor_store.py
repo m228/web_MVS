@@ -43,6 +43,7 @@ ALERT_DEDUP_S = 120              # событие тревоги от завод
 NOTIFY_LEVELS = ("critical", "high")                              # в Telegram идут только они (жёлтое «medium» — только в панели)
 NOTIFY_KINDS = ("start", "alert", "plate_reboot", "offline", "app_stop")      # какие события бывают «открытием» тревоги
 OFFLINE_KINDS = ("offline", "offline_repeat")
+ALERT_REPEAT_MAX = 8             # сколько раз напоминать об одной неснятой красной тревоге (при шаге 30 мин — 4 часа), дальше тишина
 OUTAGE_MIN_S = 180               # приёмник молчал дольше — это перерыв (перезапуск занимает секунды)
 MUTE_MAX_MIN = 1440              # «Не беспокоить» не дольше суток: тишину нельзя забыть включённой навсегда
 MUTE_REASON = "не беспокоить"    # пометка у сообщений, которые не ушли в Telegram из-за тишины
@@ -574,6 +575,40 @@ class Store:
                 text = "Всё ещё нет пульса (уже %s)" % ("%d ч" % round(hours) if hours >= 1.5 else "%d мин" % round(hours * 60))
                 n += self.db.execute("INSERT OR IGNORE INTO notify (plant_id, plant_name, eid, t, created_t, level, kind, code, state, text) VALUES (?,?,?,?,?,?,?,?,?,?)",
                                      (p["id"], p["name"], "srv-offline-rep-%d" % int(now), now, now, "high", "offline_repeat", "", "open", text)).rowcount
+        return n
+
+    def notify_alert_reminders(self, now: float, every_s: float) -> int:
+        """Красная тревога открыта и не сброшена в панели, а о ней уже писали: раз в every_s напоминаем, не больше ALERT_REPEAT_MAX раз
+        (26.11 на Усп «Авария автомата» ушла в Telegram один раз и 3 ч 52 мин никто не отреагировал). every_s <= 0 — не напоминать.
+        «Не беспокоить» молчит; сброс тревоги в панели и её снятие напоминания прекращают."""
+        if not every_s or every_s <= 0:
+            return 0
+        n = 0
+        with self._lock, self.db:
+            for a in self.db.execute("SELECT a.*, p.name AS pname FROM alerts a JOIN plants p ON p.id=a.plant_id WHERE a.level='high' AND a.acked_t IS NULL").fetchall():
+                pid, code = a["plant_id"], a["code"]
+                if self.mute_until(pid, now) is not None:
+                    continue
+                last = self._last_notified(pid, ("alert", "alert_repeat"), code)
+                if last is None or last["state"] != "open":                         # об открытии не писали (или это уже «снято»): напоминать нечего
+                    continue
+                if last["status"] == "pending":
+                    continue
+                if last["status"] == "sent":
+                    anchor = last["sent_t"] or now
+                else:                                                               # промолчали в тишине: отсчёт от её конца
+                    rec = self._mute_rec(pid)
+                    anchor = max(last["created_t"], rec["until"] if rec is not None else 0)
+                if now - anchor < every_s:
+                    continue
+                done = self.db.execute("SELECT COUNT(*) FROM notify WHERE plant_id=? AND kind='alert_repeat' AND code=? AND created_t>=?", (pid, code, a["since_t"])).fetchone()[0]
+                if done >= ALERT_REPEAT_MAX:
+                    continue
+                mins = max(1, int((now - a["since_t"]) // 60))
+                since = "%d ч %02d мин" % (mins // 60, mins % 60) if mins >= 60 else "%d мин" % mins
+                text = "Всё ещё не снято (%s): %s" % (since, a["text"])
+                n += self.db.execute("INSERT OR IGNORE INTO notify (plant_id, plant_name, eid, t, created_t, level, kind, code, state, text) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                     (pid, a["pname"], "srv-alert-rep-%s-%d" % (code, int(now)), now, now, "high", "alert_repeat", code, "open", text[:TEXT_MAX])).rowcount
         return n
 
     def _insert_position(self, plant_id: int, eid: str, t: float, d: dict) -> None:

@@ -30,6 +30,7 @@ log = logging.getLogger("motion")
 SEGMENT_S = 600                  # длина куска, с
 CRF = 28                         # качество H.264: больше число — меньше файл
 DEFAULT_LIMIT_GB = 20.0
+AUDIO_KEEP_DAYS = 14             # звуковые файлы (_audio.mka) моложе этого в лимит не входят и им не удаляются: материал для разбора звуков
 MIN_FREE_BYTES = 2 << 30         # свободного на диске меньше — запись встаёт (чужие файлы не наше дело, свои сверх лимита не трогаем)
 RESUME_EXTRA_BYTES = 1 << 29     # а возобновляется, когда свободно на полгигабайта больше порога
 STALL_S = 40.0                   # кадров нет дольше — ffmpeg завис, перезапускаем
@@ -431,6 +432,16 @@ class VideoRec:
         newest = {d: name for name, d, _ in files if trim.RAW_RE.match(name)}
         return {(self.cam_dir(c), newest.get(self.cam_dir(c))) for c in list(self.recorders)}
 
+    @staticmethod
+    def _kept_audio(name: str) -> bool:
+        """Свежий звуковой файл: моложе AUDIO_KEEP_DAYS по времени из имени. Старше — обычный файл под общим лимитом."""
+        if not name.endswith("_audio.mka"):
+            return False
+        try:
+            return time.time() - trim.start_time(name) < AUDIO_KEEP_DAYS * 86400
+        except (ValueError, OverflowError):
+            return False
+
     def purge(self) -> int:
         """Держать все записи в пределах лимита: сначала удаляются полные копии уже нарезанных кусков, потом всё по старшинству
         (пишущийся и разбираемый сейчас не трогаем). -> сколько удалено."""
@@ -438,8 +449,9 @@ class VideoRec:
             if not self.limit_known:
                 return 0
             files = self.files()
-            total = sum(s for _, _, s in files)
             busy = self._writing(files)
+            files = [f for f in files if not self._kept_audio(f[0])]        # свежий звук — сверх лимита
+            total = sum(s for _, _, s in files)
             n = 0
             for name, d, size in sorted(files, key=lambda x: not x[0].endswith("_full.mkv")):    # порядок внутри групп — старые первыми
                 if total <= self.limit_gb * (1 << 30):
@@ -684,5 +696,6 @@ class VideoRec:
                          "trim": (info or {}).get("text", ""), "trim_error": (info or {}).get("error", "")}
         free = self._free()
         return {"folder": str(self.root), "limit_gb": self.limit_gb, "limit_known": self.limit_known, "segment_s": self.segment_s,
-                "total_mb": round(sum(s for _, _, s in files) / 1048576.0, 1), "free_gb": None if free is None else round(free / (1 << 30), 1),
+                "total_mb": round(sum(s for _, _, s in files) / 1048576.0, 1), "audio_keep_days": AUDIO_KEEP_DAYS,
+                "audio_kept_mb": round(sum(s for name, _, s in files if self._kept_audio(name)) / 1048576.0, 1), "free_gb": None if free is None else round(free / (1 << 30), 1),
                 "cameras": cams}

@@ -41,6 +41,7 @@ import video_client
 import motion_client
 import level_client
 import voice_client
+import data_pack
 from perf_stats import PERF
 import cam_events
 import cam_monitor
@@ -1807,6 +1808,37 @@ def voice_events_csv():
     if data is None:
         return Response("Voice_Service не отвечает", status_code=502, media_type="text/plain; charset=utf-8")
     return Response(data, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="voice_events.csv"'})
+
+
+# --- «Сбор данных» (колонка «Звук»): всё для разбора распознавания одним ZIP (data_pack.py) ---
+_datapack = data_pack.Collector(DATA_DIR, _motion_url, _voice_url, read_version)
+
+
+@app.get("/api/datapack")
+def datapack_status():
+    return _datapack.status()
+
+
+@app.post("/api/datapack")
+def datapack_start(req: dict = Body(default={})):
+    """{"days": 1|3|0, "video": bool, "model": bool} — начать сбор в фоне."""
+    r = _datapack.start(req.get("days", data_pack.DEFAULT_DAYS), req.get("video"), req.get("model"))
+    if "error" not in r or r.get("state") == "running":
+        log_event("voice", "Сбор данных по звуку: запущен", "info")
+    return r
+
+
+@app.post("/api/datapack/cancel")
+def datapack_cancel():
+    return _datapack.cancel()
+
+
+@app.get("/api/datapack/file")
+def datapack_file(name: str):
+    p = _datapack.file(name)
+    if p is None:
+        return Response("архива нет — соберите заново", status_code=404, media_type="text/plain; charset=utf-8")
+    return FileResponse(str(p), media_type="application/zip", filename=p.name)
 
 
 @app.get("/api/voice/models")

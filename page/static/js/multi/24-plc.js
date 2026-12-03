@@ -35,6 +35,9 @@ function pbValues() {
       } else if (z.type === 'clarity') add({ ...base, key, type: 'glass', kinds: ['holding'], sub: c.name + ' · мутность' + off });
       else if (ggIs(z)) {       // уровнемер пишется только через сценарий: пока его нет — плитка-заготовка, перенос создаст сценарий
         if (!pbHasScenario(c.id, 'zone', z.id)) add({ ...base, key: 'new:' + key, type: 'level', box: {}, owner: null, cam: '', kinds: ['holding'], sub: c.name + ' · уровень' + off, make: () => pbNewScenario(c.id, 'zone', z.id, z.name, 'value') });
+      } else if (z.type === 'belt') {         // что именно писать, выбирают в карточке ленты
+        const what = (z.out && z.out.value) || 'bit';
+        add({ ...base, key, type: 'zone', zone: true, kinds: what === 'state' || what === 'fill' ? ['holding'] : ['holding', 'coil'], sub: c.name + ' · ' + (BL_VALUES.find((v) => v[0] === what) || [])[1] + off });
       } else if (z.type !== 'level') {        // окна стёкол декантатора сами не пишутся — пишется их вычисление «уровень»
         const states = z.motion !== false && (z.fill_metric || 'off') !== 'off';
         add({ ...base, key, type: 'zone', zone: true, states, sub: c.name + ' · ' + (z.motion === false ? 'наличие' : PB_VALUE[(z.out && z.out.value) || 'bit']) + off });

@@ -106,8 +106,15 @@ HOT_CLARITY_KEYS = ("t_turb", "t_dirty", "hyst", "hold_s", "smooth_s", "glare_pc
 HOT_GAUGE_KEYS = ("name", "smooth", "hold_s", "min_area", "flip", "red_hsv", "red_more", "red_not", "fill_colors", "empty_colors", "tol", "min_quality")
 
 
+# И у ленты по клеткам: пороги, выключенные клетки и эталон пустой ленты. Углы и сетка — перезапуск.
+HOT_BELT_KEYS = ("name", "off_cells", "base", "grain_thr", "grain_white", "white", "white_ir", "white_delta", "white_mode", "dark_level",
+                 "cell_flow", "fill_on_pct", "move_on_pct", "smooth", "frames_to_on", "frames_to_off", "stop_s")
+
+
 def _hot_keys(zone: dict) -> tuple:
     kind = zone.get("type")
+    if kind == "belt":
+        return HOT_BELT_KEYS
     return HOT_CLARITY_KEYS if kind == "clarity" else HOT_GAUGE_KEYS if kind in engine.GAUGE_TYPES else ()
 
 
@@ -765,6 +772,20 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
         if not res:
             raise HTTPException(404, "у камеры нет включённых кругов прозрачности")
         return {"zones": res}
+
+    @app.post("/cameras/{cid}/belt_sample")
+    def belt_sample(cid: str, req: dict = Body(...)):
+        """Клетки ленты `zone` за последние `seconds` секунд (по умолчанию 20) — эталон «пустая лента» нынешнего режима камеры
+        (color / ir). Конфиг не меняет — сохраняет интерфейс (zone.base[mode])."""
+        if not any(c["id"] == cid for c in mgr.cfg["cameras"]):
+            raise HTTPException(404, "нет такой камеры")
+        try:
+            res = mgr.worker(cid).belt_sample(str(req.get("zone") or ""), float(req.get("seconds", 20)))
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        if not res:
+            raise HTTPException(404, "у камеры нет такой включённой ленты")
+        return res
 
     @app.post("/cameras/{cid}/record")
     def record(cid: str, req: dict = Body(...)):

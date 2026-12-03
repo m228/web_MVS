@@ -29,6 +29,7 @@ import numpy as np
 
 import juice_base
 from perf_stats import PERF
+import motion_belt
 from motion_engine import GAUGE_TYPES, CameraEngine, TubeRT, plc_target, scale_points
 from motion_level import LevelInfer, nearest_trend_shot, post_infer, trend_shot_list
 from motion_webview import WebView
@@ -529,6 +530,10 @@ class CameraWorker(threading.Thread):
         """Цвет кругов-прозрачности за последние seconds секунд (медиана) — для калибровки «чистый» / «грязный»; сохраняет интерфейс."""
         return self.engine.clarity_sample(list(zone_ids or []), max(2.0, min(float(seconds), 600.0)))
 
+    def belt_sample(self, zone_id: str, seconds: float) -> Optional[dict]:
+        """Клетки ленты за последние seconds секунд — эталон «пустая лента»; сохраняет интерфейс."""
+        return self.engine.belt_sample(zone_id, max(2.0, min(float(seconds), 180.0)))
+
     VIS_STEPS = (30, 60, 120, 300, 600, 1200, 1800, 3600)       # шаг окна видимости, с: подбираем так, чтобы точек было ~70–140
 
     def visibility(self, window_s: float) -> dict:
@@ -706,6 +711,13 @@ class CameraWorker(threading.Thread):
                 continue
             pts = np.round(np.array(scale_points(zc["points"], size, (w, h))) * k).astype(np.int32)
             color = (60, 200, 60) if z["bit"] else (50, 50, 230)
+            if zc["type"] == "belt":
+                pts = np.round(motion_belt.order_corners(pts)).astype(np.int32)
+                motion_belt.draw_cells(f, pts, z.get("cells") or "", z.get("cols", 0), z.get("rows", 0))
+                cv2.polylines(f, [pts], True, color, 2)
+                cv2.putText(f, "%s %.0f%%" % (zc["id"], z.get("fill_pct", 0.0)), (int(pts[:, 0].min()), max(14, int(pts[:, 1].min()) - 6)),
+                            cv2.FONT_HERSHEY_SIMPLEX, max(0.4, fw / 1800.0), color, 1, cv2.LINE_AA)
+                continue
             cv2.polylines(f, [pts], True, color, 2)
             moved = "" if z.get("motion") is False else " d=%.2f f=%.2f" % (z["diff"], z["flow"])
             cv2.putText(f, zc["id"] + moved + (" t=%.1f L=%.0f r=%.2f" % (z["tex"], z["lum"], z["rel"]) if "tex" in z else ""),

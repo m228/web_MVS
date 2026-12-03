@@ -11,6 +11,7 @@
 
 Группы зон (groups): level — уровень жидкости по маске YOLO-модели и зонам-стёклам (motion_level.py, декантатор); sum — сколько зон активно; monotonic — уровень снизу вверх (верхнее окно полное → нижние тоже, шахта);
 worktimer — сколько секунд (в % окна) за последнее окно были активны зоны (лента жома).
+Зона type=belt — лента по клеткам (motion_belt.py): бит «жом идёт», занято %, состояние пусто / стоит / идёт.
 
 Выход в ПЛК описывается полями out у зоны / группы / камеры (status_out), compute_writes() превращает состояние в список записей.
 """
@@ -29,6 +30,8 @@ from typing import Optional
 import cv2
 import numpy as np
 
+import motion_belt
+from motion_belt import BeltRT
 from perf_stats import PERF
 from motion_kiln import DEFAULT_CODES as KILN_CODES, STAGES as KILN_STAGES, KilnRT
 from motion_level import DEFAULT_URL as LEVEL_URL, GEOMETRIES as LEVEL_GEOMETRIES, LevelRT
@@ -39,7 +42,7 @@ FB = dict(pyr_scale=0.5, levels=3, winsize=15, iterations=3, poly_n=5, poly_sigm
 MIN_FLOW_SIDE = 16       # зона меньше этого (px) для Farneback не годится — поток = 0
 ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,40}$")
 
-ZONE_TYPES = ("motion", "presence", "cycle", "level", "clarity", "gate", "tube")
+ZONE_TYPES = ("motion", "presence", "cycle", "level", "clarity", "gate", "tube", "belt")
 # Уровнемеры — значение 0..100 % по картинке. gate («стрелка», бывший шибер): цветной указатель ездит рядом с линейкой. tube («столбик»): уровень виден
 # цветом — от начала шкалы «заполнено», дальше «пусто» (магнитный указатель, стекло). Удержание, «нет данных», сценарии и тренды у них общие.
 GAUGE_TYPES = ("gate", "tube")
@@ -292,6 +295,8 @@ def _norm_zone(z: dict, cam_id: str) -> dict:
         return _norm_gate(z, zid, where)
     if ztype == "tube":
         return _norm_tube(z, zid, where)
+    if ztype == "belt":
+        return _norm_belt(z, zid, where)
     metric = z.get("metric", "flow")
     if metric not in METRICS:
         raise ValueError("%s: метрика %r не из %s" % (where, metric, list(METRICS)))
@@ -1075,6 +1080,52 @@ def check_each_outputs(cfg: dict):
 
 
 # ───────────────────────────── метрики зоны ─────────────────────────────
+def _norm_belt(z: dict, zid: str, where: str) -> dict:
+    """Зона-лента по клеткам: четыре угла, сетка cols × rows, пороги клетки и всей ленты (см. motion_belt)."""
+    pts = z.get("points") or []
+    if len(pts) != 4:
+        raise ValueError("%s: ленте нужны ровно четыре угла" % where)
+    try:
+        pts = [[float(p[0]), float(p[1])] for p in pts]
+    except Exception:
+        raise ValueError("%s: углы должны быть парами [x, y]" % where)
+    q = motion_belt.order_corners(pts)
+    if len({tuple(p) for p in q.tolist()}) != 4 or not cv2.isContourConvex(q.reshape(-1, 1, 2)) or cv2.contourArea(q) < 100:
+        raise ValueError("%s: четыре угла должны образовать выпуклый четырёхугольник" % where)
+    g_lo, g_hi = motion_belt.GRID_MIN, motion_belt.GRID_MAX
+    cols = _num(z.get("cols", 12), where + ".cols", g_lo, g_hi, True)
+    rows = _num(z.get("rows", 16), where + ".rows", g_lo, g_hi, True)
+    off = sorted({_num(i, where + ".off_cells", 0, cols * rows - 1, True) for i in (z.get("off_cells") or []) if i < cols * rows})
+    if len(off) >= cols * rows:
+        raise ValueError("%s: выключены все клетки" % where)
+    mode = z.get("white_mode", "auto")
+    if mode not in motion_belt.WHITE_MODES:
+        raise ValueError("%s: white_mode %r не из %s" % (where, mode, list(motion_belt.WHITE_MODES)))
+    base = {}
+    for m in motion_belt.MODES:         # эталон пустой ленты другой сетки не годится — молча отбрасываем
+        b = (z.get("base") or {}).get(m)
+        if b and len(b.get("lum") or []) == cols * rows and len(b.get("grain") or []) == cols * rows:
+            base[m] = {"lum": [_num(v, where + ".base.lum", 0, 255) for v in b["lum"]],
+                       "grain": [_num(v, where + ".base.grain", 0) for v in b["grain"]]}
+
+    def num(key, default, lo, hi=None, integer=False):
+        return _num(z.get(key, default), "%s.%s" % (where, key), lo, hi, integer)
+
+    return {
+        "id": zid, "name": str(z.get("name") or zid), "enabled": bool(z.get("enabled", True)), "type": "belt",
+        "metric": "flow", "points": pts, "invert": False,
+        "cols": cols, "rows": rows, "off_cells": off, "base": base,
+        "grain_thr": num("grain_thr", 4.5, 0.1), "grain_white": num("grain_white", 2.4, 0),
+        "white": num("white", 140, 0, 255), "white_ir": num("white_ir", 112, 0, 255), "white_delta": num("white_delta", 30, 1, 255),
+        "white_mode": mode, "dark_level": num("dark_level", 80, 0, 255),
+        "cell_flow": num("cell_flow", 0.3, 0.01), "fill_on_pct": num("fill_on_pct", 10, 0.1, 100), "move_on_pct": num("move_on_pct", 5, 0.1, 100),
+        "smooth": num("smooth", 5, 1, 100, True), "frames_to_on": num("frames_to_on", 3, 1, 1000, True),
+        "frames_to_off": num("frames_to_off", 4, 1, 1000, True), "stop_s": num("stop_s", 10, 0, 3600),
+        "on": 0.0, "off": 0.0,
+        "out": _out(z.get("out"), ZONE_OUT_KINDS, where + ".out", values=motion_belt.OUT_VALUES),
+    }
+
+
 def scale_points(points, frame_size, cur_wh):
     """Точки полигона в пикселях разметки → пиксели текущего кадра (если камера отдаёт другое разрешение)."""
     if not frame_size:
@@ -2513,6 +2564,7 @@ class CameraEngine:
         self.cycles: dict = {}                  # id зоны-цикла → CycleRT (строятся вместе с зонами, на первом кадре)
         self.clarity: dict = {}                 # id зоны-прозрачности → ClarityRT (там же)
         self.gauges: dict = {}                  # id уровнемера → GateRT / TubeRT (там же)
+        self.belts: dict = {}                   # id зоны-ленты по клеткам → BeltRT (там же)
         zl ={z["id"]: z for z in cam_cfg["zones"] if z["type"] == "level"}
         self.levels = {g["id"]: LevelRT(g, [zl[x] for x in g["zones"] if x in zl], cam_cfg["frame_size"])
                        for g in cam_cfg["groups"] if g["type"] == "level"}     # уровни живут от потока модели (LevelInfer), не от кадров камеры
@@ -2566,6 +2618,8 @@ class CameraEngine:
             c.reset()
         for c in self.gauges.values():
             c.reset()
+        for c in self.belts.values():
+            c.reset()
         for t in self.timers.values():
             t.reset()
         for k in self.kilns.values():
@@ -2578,7 +2632,9 @@ class CameraEngine:
     def _build(self, gray):
         h, w = gray.shape[:2]
         self.frame_wh = (w, h)
-        self.zones = [ZoneRT(z, self.cfg["frame_size"], (w, h)) for z in self.cfg["zones"] if z["enabled"] and z["type"] not in ("cycle", "level", "clarity") + GAUGE_TYPES]
+        self.zones = [ZoneRT(z, self.cfg["frame_size"], (w, h)) for z in self.cfg["zones"] if z["enabled"] and z["type"] not in ("cycle", "level", "clarity", "belt") + GAUGE_TYPES]
+        self.belts = {z["id"]: BeltRT(z, scale_points(z["points"], self.cfg["frame_size"], (w, h)), (w, h))
+                      for z in self.cfg["zones"] if z["enabled"] and z["type"] == "belt"}
         self.cycles = {z["id"]: CycleRT(z, self.cfg["frame_size"], (w, h)) for z in self.cfg["zones"] if z["enabled"] and z["type"] == "cycle"}
         old = self.gauges
         self.gauges = {z["id"]: (GateRT if z["type"] == "gate" else TubeRT)(z, self.cfg["frame_size"], (w, h))
@@ -2631,6 +2687,12 @@ class CameraEngine:
                         of=len(self.cycles), budget_ms=budget)
         if self.clarity:
             PERF.record(cid + ":juice", (t3 - t2) * 1000.0, got=sum(1 for c in self.clarity.values() if c.valid), of=len(self.clarity), budget_ms=budget)
+        if self.belts:
+            t4 = time.perf_counter()
+            for c in self.belts.values():
+                bits[c.id] = c.step(prev, gray, dt, now, frame, CALIB_DT)
+            PERF.record(cid + ":belt", (time.perf_counter() - t4) * 1000.0, got=sum(1 for c in self.belts.values() if bits[c.id]),
+                        of=len(self.belts), budget_ms=budget)
         self._link_partners()
         self.last_state = self._state(bits, now, alive=True)
         self._learn_save(now)
@@ -2685,6 +2747,9 @@ class CameraEngine:
                 continue
             if zc["type"] in GAUGE_TYPES:
                 zones.append(self._gauge_zone(zc, now, alive))
+                continue
+            if zc["type"] == "belt":
+                zones.append(self._belt_zone(zc, bits, alive))
                 continue
             z = zs.get(zc["id"])
             zones.append({"id": zc["id"], "name": zc["name"], "type": zc["type"], "metric": zc["metric"],
@@ -2798,6 +2863,21 @@ class CameraEngine:
                    box=[round(box[0] / c.sx), round(box[1] / c.sy), round(box[2] / c.sx), round(box[3] / c.sy)] if box else None)
         return out
 
+    def _belt_zone(self, zc: dict, bits: dict, alive: bool) -> dict:
+        """Состояние ленты по клеткам. flow — поток по клеткам с жомом, diff — занято % (оба идут в графики и записи)."""
+        c = self.belts.get(zc["id"])
+        info = c.info(alive) if c else {"fill_pct": 0.0, "move_pct": 0.0, "fill": 0, "state": 0, "stop": 0, "cols": zc["cols"],
+                                        "rows": zc["rows"], "mode": "color", "white": False, "base": False, "cells": "", "quad": None}
+        flow = round(c.flow, 4) if c and alive else 0.0
+        return {"id": zc["id"], "name": zc["name"], "type": "belt", "metric": "flow", "enabled": zc["enabled"],
+                "bit": int(bits.get(zc["id"], 0)) if alive else 0, "flow": flow, "diff": info["fill_pct"], "value": info["move_pct"],
+                "on": zc["move_on_pct"], "off": zc["move_on_pct"] * motion_belt.OFF_RATIO, **info}
+
+    def belt_sample(self, zone_id: str, seconds: float) -> Optional[dict]:
+        """Эталон пустой ленты по последним `seconds` секундам; None — нет такой включённой ленты."""
+        c = self.belts.get(zone_id)
+        return c.sample(seconds) if c else None
+
     def held_zones(self, zones: list, now: float) -> list:
         """Битые кадры: прошлое состояние повторяется как есть, а уровнемеры отдают удержанное по своим «держать» (или «нет данных»)."""
         own = {z["id"]: z for z in self.cfg["zones"]}
@@ -2910,6 +2990,9 @@ class CameraEngine:
                     val = 0 if a.get("empty") else (int(round(a["turb"])) if a["valid"] else CLARITY_NO_DATA)
                 elif zc["type"] == "cycle" and o["kind"] == "holding":
                     val = int(round(za[zc["id"]]["angle"] * 10)) % 3600 if za[zc["id"]]["valid"] else 0
+                elif zc["type"] == "belt":
+                    a, what = za[zc["id"]], o.get("value", "bit")
+                    val = int(round({"bit": a["bit"], "state": a["state"], "fill": a["fill_pct"], "present": a["fill"], "stop": a["stop"]}[what]))
                 else:
                     sv = zs.get(zc["id"]) if o.get("value") == "state" else None    # состояния нет (пороги не заданы) — пишем бит движения
                     val = int(zb.get(zc["id"], 0) if sv is None else sv)

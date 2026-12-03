@@ -1608,6 +1608,12 @@ def motion_mirror_table(req: dict = Body(...)):
     return motion_client.mirror_table(_motion_url(), str(req.get("camera") or ""), str(req.get("group") or ""))
 
 
+@app.post("/api/motion/belt_sample")
+def motion_belt_sample(req: dict = Body(...)):
+    # клетки ленты за последние секунды: эталон «пустая лента»; сохраняет интерфейс
+    return motion_client.belt_sample(_motion_url(), str(req.get("camera") or ""), str(req.get("zone") or ""), float(req.get("seconds") or 20))
+
+
 @app.post("/api/motion/clarity_sample")
 def motion_clarity_sample(req: dict = Body(...)):
     # цвет кругов прозрачности сока за последние секунды (медиана): эталон «чистый» / «грязный»; сохраняет интерфейс

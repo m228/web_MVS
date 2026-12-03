@@ -5047,6 +5047,9 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .gg-tol output { min-width: 24px; color: var(--text); }
 .motion-mark__gauge { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
 .motion-mark__gauge[hidden] { display: none; }
+.motion-mark__gauge input[type=number] { width: 70px; text-align: center; }
+/* клетки ленты в карточке зоны (27-belt.js) */
+.bl-grid { display: block; width: 240px; max-width: 100%; height: auto; align-self: center; cursor: pointer; border-radius: 4px; background: rgba(15, 23, 42, .35); }
 .motion-mark__gauge .sh-seg { margin-top: 0; }
 .motion-mark__gauge label { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; }
 .motion-mark__gauge label[hidden] { display: none; }
@@ -5433,3 +5436,7 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .pb-bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 7px 9px; border: 1px solid var(--accent); border-radius: 9px;
   background: var(--bg); font-size: 12px; }
 .pb-bar button, .pb-foot button, .pb-cfg button { width: auto !important; }
+
+/* карточка ленты: три колонки настроек в ряд (на узком окне переносятся), график занятости — во всю ширину */
+.md-zr .md-zr__det.md-zr__det--belt { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.md-zr__det--belt .md-zr__charts { grid-column: 1 / -1; }

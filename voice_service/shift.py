@@ -2,7 +2,7 @@
 
 Загрузка — «засыпка» (на сверке со SCADA 03.12 совпала с ходом скипа 52 из 52); два звука не дальше DOUBLE_S — один. Сброс тише
 DROP_MIN_DB не считается. Простой — между двумя засыпками прошло больше stall_s. Пока звук не принимался (нет отметок о приёме),
-это «нет данных», а не простой; за время до появления отметок (старые записи базы) приём считается неизвестным.
+это «нет данных», а не простой. Два сброса подряд — «печь, вероятно, полная» (колокол не опустился); за время до появления отметок (старые записи базы) приём считается неизвестным.
 """
 from __future__ import annotations
 
@@ -47,6 +47,19 @@ def _merge(times: list) -> list:
     return out
 
 
+def _repeated(times: list) -> list:
+    """Времена первых звуков тех серий, где звук повторился не позже чем через DOUBLE_S."""
+    out, first, last, done = [], None, None, False
+    for t in times:
+        if last is None or t - last > DOUBLE_S:
+            first, done = t, False
+        elif not done:
+            out.append(first)
+            done = True
+        last = t
+    return out
+
+
 def _missing(beats: set, first_beat, a: float, b: float) -> int:
     """Минут без отметки о приёме звука на отрезке (только после первой отметки; крайние неполные минуты не считаем)."""
     if first_beat is None:
@@ -60,7 +73,9 @@ def report(events: list, beats: set, first_beat, start: float, end: float, now: 
     в которые звук принимался; first_beat — самая первая такая минута в базе или None."""
     stop = max(start, min(end, now))
     loads = _merge([e[0] for e in events if e[1] == LOAD and e[0] <= stop])
-    drops = _merge([e[0] for e in events if e[1] == DROP and e[0] <= stop and (e[3] is None or e[3] >= DROP_MIN_DB)])
+    loud = [e[0] for e in events if e[1] == DROP and e[0] <= stop and (e[3] is None or e[3] >= DROP_MIN_DB)]
+    drops = _merge(loud)
+    full = [round(t, 1) for t in _repeated(loud) if t >= start]
     inside = [t for t in loads if t >= start]
     total_min = int((stop - start) // 60)
     gone = min(_missing(beats, first_beat, start, stop), total_min)
@@ -85,7 +100,7 @@ def report(events: list, beats: set, first_beat, start: float, end: float, now: 
         stalls.append({"from": round(lo, 1), "to": round(hi, 1), "minutes": round((hi - lo) / 60.0, 1), "kind": kind, "open": b is None and now < end})
     covered_h = max(0.0, (total_min - gone) / 60.0)
     return {"title": title(start), "start": start, "end": end, "now": now, "stall_min": round(stall_s / 60.0, 1),
-            "loads": len(inside), "drops": len([t for t in drops if t >= start]),
+            "loads": len(inside), "drops": len([t for t in drops if t >= start]), "full": full,
             "per_hour": round(len(inside) / covered_h, 1) if covered_h >= 0.25 else None,
             "cycle_s": round(median(cycles)) if cycles else None,
             "stalls": stalls, "stall_count": sum(s["kind"] == "простой" for s in stalls),
@@ -106,7 +121,9 @@ def csv_text(r: dict, camera: str) -> str:
                  ["Загрузок (засыпок)", r["loads"]], ["Сбросов", r["drops"]], ["Загрузок в среднем за час", _num(r["per_hour"])],
                  ["Обычный цикл, с", _num(r["cycle_s"])], ["Простоем считается без засыпки дольше, мин", _num(r["stall_min"])],
                  ["Простоев", r["stall_count"]], ["Всего минут простоя", r["stall_minutes"]], ["Минут без приёма звука", r["no_data_minutes"]],
-                 ["Минут, за которые приём не отмечался (старые записи)", r["unknown_minutes"]], [],
+                 ["Минут, за которые приём не отмечался (старые записи)", r["unknown_minutes"]],
+                 ["Печь, вероятно, полная (двойной сброс), раз", len(r["full"])],
+                 ["Когда", ", ".join(time.strftime("%H:%M:%S", time.localtime(t)) for t in r["full"])], [],
                  ["Начало", "Конец", "Минут", "Что это"]])
     for s in r["stalls"]:
         w.writerow([stamp(s["from"]), "ещё идёт" if s["open"] else stamp(s["to"]), _num(s["minutes"]), s["kind"]])

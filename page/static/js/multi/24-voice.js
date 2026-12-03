@@ -248,12 +248,14 @@ function voiceReportHtml(cid) {
   const a = `data-md="snd" data-cam="${escapeHtml(cid)}"`, r = SHIFT.data[cid];
   const line = (text, cls) => `<div class="${cls || 'md-snd-cnt'}">${escapeHtml(text)}</div>`;
   const opts = SHIFT_BACK.map((t, i) => `<option value="${i}"${i === SHIFT.back ? ' selected' : ''}>${t}</option>`).join('');
-  let out = `<div class="md-zone__row"><span class="md-lbl">отчёт за смену</span>${mdHelp('Смены 08–20 и 20–08. Загрузка — «засыпка», названная моделью. Простой — без засыпки дольше, чем задано выше. Пока звук не принимался — «нет данных», а не простой.')}</div>
+  let out = `<div class="md-zone__row"><span class="md-lbl">отчёт за смену</span>${mdHelp('Смены 08–20 и 20–08. Загрузка — «засыпка», названная моделью. Простой — без засыпки дольше, чем задано выше. Пока звук не принимался — «нет данных», а не простой. Двойной сброс — колокол не закрылся, вероятно, печь полная.')}</div>
     <div class="md-zone__row"><select ${a} data-f="shift_back" title="Какая смена">${opts}</select><button type="button" class="btn-secondary md-x" ${a} data-f="shift_csv">CSV</button></div>`;
   if (!r) return out + line('считаю…');
   if (r.error) return out + line(r.error, 'md-snd-err');
   out += line(r.title) + line('загрузок ' + r.loads + ' · в час ' + shiftNum(r.per_hour) + ' · цикл ' + (r.cycle_s ? r.cycle_s + ' с' : '–'), 'md-voice__last') +
     line('простоев ' + r.stall_count + ' · всего ' + r.stall_minutes + ' мин');
+  const full = r.full || [];
+  if (full.length) out += line('вероятно, печь полная: ' + full.length + ' раз (' + full.slice(-6).map(shiftClock).join(', ') + (full.length > 6 ? ' — последние 6' : '') + ')', 'md-snd-err');
   out += r.stalls.slice(-5).reverse().map((s) => line(shiftClock(s.from) + '–' + (s.open ? 'идёт' : shiftClock(s.to)) + ' · ' + shiftNum(s.minutes) + ' мин' + (s.kind === 'простой' ? '' : ' · ' + s.kind))).join('');
   if (r.no_data_minutes) out += line('звук не принимался ' + r.no_data_minutes + ' мин', 'md-snd-err');
   if (r.unknown_minutes) out += line('за ' + r.unknown_minutes + ' мин смены приём не отмечался (записи до обновления)');

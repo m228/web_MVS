@@ -504,3 +504,25 @@ def test_updater_cache_notes_and_asset_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "_tag_cache", {})
     r3 = updater.check_latest(quiet=True)
     assert r3["update_available"] is False and r3["asset_missing"] is True and r3["has_asset"] is False
+
+
+def test_line_endings_alone_are_not_a_service_change(tmp_path):
+    """v3.0.75: сборка из свежей копии встала «voice изменился» — отличались только CRLF/LF."""
+    a, b, c = tmp_path / "a.zip", tmp_path / "b.zip", tmp_path / "c.zip"
+    for path, text in ((a, b"x = 1\ny = 2\n"), (b, b"x = 1\r\ny = 2\r\n"), (c, b"x = 1\r\ny = 3\r\n")):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("server.py", text)
+    assert mm.zip_sha(a) != mm.zip_sha(b) and mm.zip_sha_lf(a) == mm.zip_sha_lf(b) != mm.zip_sha_lf(c)
+
+    def man(release, path, with_lf=True):
+        entry = {"version": "3.0.3", "sha": mm.zip_sha(path), "tag": "v3.0.73", "asset": "voice_service_v3.0.3.zip"}
+        if with_lf:
+            entry["sha_lf"] = mm.zip_sha_lf(path)
+        return {"release": release, "components": {"voice": entry}}
+
+    assert mm.check_against_prev(man("3.0.9", b), man("3.0.8", a)) == []                    # только окончания строк
+    assert any("voice" in e for e in mm.check_against_prev(man("3.0.9", c), man("3.0.8", a)))          # код другой
+    assert any("voice" in e for e in mm.check_against_prev(man("3.0.9", b), man("3.0.8", a, False)))   # старый манифест без sha_lf — как раньше
+    manifest, publish = mm.finalize_manifest(man("3.0.9", b), man("3.0.8", a, False), tmp_path)
+    kept = manifest["components"]["voice"]                                                   # прошлая запись + sha_lf на будущее
+    assert publish == [] and kept["sha"] == mm.zip_sha(a) and kept["sha_lf"] == mm.zip_sha_lf(b) and kept["tag"] == "v3.0.73"

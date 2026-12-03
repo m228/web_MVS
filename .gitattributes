@@ -1,0 +1,4 @@
+# Эти файлы вошли в выпущенный voice_service 3.0.3 с LF: sha архива должен совпадать при сборке из любой копии (scripts/make_manifest.py)
+voice_service/README.md   text eol=lf
+voice_service/overlap.py  text eol=lf
+voice_service/rhythm.py   text eol=lf

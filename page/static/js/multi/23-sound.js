@@ -34,6 +34,7 @@ function mdSndColHtml(cam) {
         <div class="md-zone__row"><span class="md-snd-pill" ${v('pill')}>–</span><span class="md-lbl" ${v('lvl')}></span></div>
         <div class="md-gl md-gl--wide"><i ${v('bar')}></i></div>
         <div class="md-snd-cnt" ${v('cnt')}></div>
+        <div class="md-snd-err" ${v('full')}></div>
         <div class="md-snd-err" ${v('err')}></div>${mdVoiceHtml(cam)}` : '') + '</div>';
 }
 
@@ -132,6 +133,7 @@ function mdSndPaint(cam) {
     head: code === 4 ? stage + ' · ' + mdKilnTime(s.since_s) : stage,
     lvl: level == null ? (live ? 'копится фон' : '') : Math.round(level) + ' дБ над фоном',
     cnt: s ? 'сбросов ' + s.drops + ' · засыпок ' + s.loads + (s.drop_ago_s == null ? '' : ' · сброс ' + mdKilnTime(s.drop_ago_s) + ' назад') : '',
+    full: live && s.full_ago_s != null ? 'двойной сброс ' + mdKilnTime(s.full_ago_s) + ' назад — колокол не закрылся, вероятно, печь полная' : '',
     err: !MV.online ? 'сервис КЗ не запущен' : s && !live ? s.error || 'нет звука' : '',
   };
   document.querySelectorAll('#mdBody [data-sv]').forEach((el) => {

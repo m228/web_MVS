@@ -36,6 +36,13 @@ class Voice:
         return {"events": [[e[1], e[2], 1.0, e[4], e[3]] for e in sorted(self.events, key=lambda e: e[1])]}
 
 
+class Quiet:
+    cid = "c1"
+
+    def snapshot(self, now):
+        return {"stage": "wait", "stage_name": "ожидание", "since_s": 1, "level": 1.0, "series": [1], "drops": 0, "loads": 0, "drop_ago_s": None, "error": ""}
+
+
 def run(v, t, stall=360):
     return v.state("c1", t, stall)
 
@@ -100,10 +107,6 @@ def test_double_drop_counted_once_and_weak_drop_ignored():
 
 
 def test_plc_code_and_group_settings():
-    class Quiet:
-        cid = "c1"
-        def snapshot(self, now):
-            return {"stage": "wait", "stage_name": "ожидание", "since_s": 1, "level": 1.0, "series": [1], "drops": 0, "loads": 0, "drop_ago_s": None, "error": ""}
     fake = Voice(heard=0.0)
     fake.add(1000.0, "2_vtoroj")
     v = vs.VoiceStages(url="http://v", fetch=fake)
@@ -234,3 +237,47 @@ def test_long_silence_in_old_records_is_no_data_not_stall():
     ev += [[at(14) + 240 * k, "3_sosed", 1.0, 40.0, 4.0] for k in range(1, 45)]        # соседа слышно — значит, приём был: это простой
     r = shift.report(sorted(ev), set(), None, at(8), at(20), at(17))
     assert [s["kind"] for s in r["stalls"]] == ["простой"]
+
+
+def test_double_drop_means_full_kiln_until_next_single_drop():
+    fake = Voice(heard=0.0)
+    v = vs.VoiceStages(url="http://v", fetch=fake)
+    run(v, 100.0)
+    fake.add(101.0, "1_pervyj", 43.0)
+    assert run(v, 106.0)["full_at"] is None
+    fake.add(111.0, "1_pervyj", 50.0)
+    assert run(v, 116.0)["full_at"] == 111.0
+    fake.add(137.0, "2_vtoroj")
+    assert run(v, 142.0)["full_at"] == 111.0, "засыпка пометку не снимает"
+    fake.add(300.0, "1_pervyj", 31.0)                           # слабый — не сброс
+    assert run(v, 306.0)["full_at"] == 111.0
+    fake.add(340.0, "1_pervyj", 50.0)
+    assert run(v, 346.0)["full_at"] is None and run(v, 346.0)["drops"] == 2
+    fake.add(200.0, "1_pervyj", 50.0)                           # поздний ответ по старому звуку — не повтор
+    s = run(v, 352.0)
+    assert s["full_at"] is None and s["drops"] == 3
+
+
+def test_full_kiln_known_after_restart_and_hidden_without_voice():
+    fake = Voice(heard=0.0)
+    fake.add(101.0, "1_pervyj", 43.0)
+    fake.add(111.0, "1_pervyj", 50.0)
+    v = vs.VoiceStages(url="http://v", fetch=fake)
+    assert run(v, 200.0)["full_at"] == 111.0
+    g = snd.group_state(GROUP, Quiet(), 211.0, "", v, "c1")
+    assert g["full_ago_s"] == 100 and g["value"] == 0, "код в ПЛК пометка не меняет"
+    fake.down = True
+    assert run(v, 220.0)["full_at"] is None
+
+
+def test_report_lists_full_kiln_times():
+    ev = day_events()
+    firsts = [e for e in ev if e[0] > at(9) and e[1] == "1_pervyj"][:2]
+    ev += [[firsts[0][0] + 10, "1_pervyj", 1.0, 52.0, 6.0], [firsts[0][0] + 20, "1_pervyj", 1.0, 52.0, 6.0],
+           [firsts[1][0] + 12, "1_pervyj", 1.0, 31.0, 1.0]]                       # тройной — один раз, слабый повтор не считается
+    ev.sort()
+    r = shift.report(ev, beats(at(6), at(20)), int(at(6) // 60), at(8), at(20), at(21))
+    assert r["full"] == [round(firsts[0][0], 1)]
+    text = shift.csv_text(r, "ИОП 2")
+    assert "вероятно, полная (двойной сброс), раз;1" in text and time.strftime("%H:%M:%S", time.localtime(firsts[0][0])) in text
+

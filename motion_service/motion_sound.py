@@ -320,6 +320,7 @@ def group_state(group: dict, listener: Optional[Listener], now: float, blocked: 
             s = {**s, "stage": v["stage"], "stage_name": "нет данных Voice" if deaf else STAGE_NAMES[v["stage"]],
                  "since_s": int(max(0.0, now - v["since"])) if v["since"] else 0,
                  "drops": v["drops"], "loads": v["loads"], "drop_ago_s": None if v["last_drop"] is None else int(max(0.0, now - v["last_drop"])),
+                 "full_ago_s": None if v["full_at"] is None else int(max(0.0, now - v["full_at"])),
                  "voice": v["ok"], "error": "" if v["ok"] else v["error"] if deaf else "Voice_Service не отвечает"}
     code = group["codes"]
     stage = s["stage"]

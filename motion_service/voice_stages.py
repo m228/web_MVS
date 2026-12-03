@@ -6,6 +6,9 @@
 
 Простой «печь не грузит» (stall): от последней своей засыпки прошло больше stall_s. Считается только пока Voice слышит камеру: не отвечает,
 не слышит звук или без модели — это «нет данных», а не простой, и отсчёт начинается заново с того момента, как Voice снова слушает.
+«Печь, вероятно, полная»: два сброса в пределах DOUBLE_S — колокол не смог опуститься и открывался повторно (10 из 10 двойных сбросов
+01–03.12, прослушаны на слух; с уровнемером не сверялось). Пометка держится до следующего обычного сброса; на код в ПЛК не влияет.
+
 Засыпка взята за основу, потому что на сверке со SCADA 03.12 она совпала с ходом скипа 52 раза из 52. Сбросы: два в пределах DOUBLE_S —
 один (затвор открывали в два приёма), тише DROP_MIN_DB над фоном — не сброс (подтверждённый ложный был 31 дБ, настоящие от 38).
 
@@ -59,6 +62,7 @@ class _Cam:
         self.last_load: Optional[float] = None
         self.seen_drop: Optional[float] = None     # последний сброс и засыпка, в том числе записанные до запуска: по ним склеиваются двойные
         self.seen_load: Optional[float] = None
+        self.full_at: Optional[float] = None       # последний двойной сброс, после которого обычного ещё не было: печь, вероятно, полная
         self.oldest: Optional[float] = None        # самое раннее из последних событий: засыпки среди них нет — она была раньше
         self.ok_since: Optional[float] = None      # с какого времени Voice непрерывно отвечает
         self.heard_since: Optional[float] = None   # с какого времени Voice непрерывно слышит камеру (говорит сам Voice)
@@ -116,8 +120,12 @@ class VoiceStages:
             if stage is None or weak_drop(stage, e.get("peak_db")):
                 continue
             prev = c.seen_drop if stage == "drop" else c.seen_load
-            repeat = prev is not None and e["ts"] - prev <= DOUBLE_S
+            repeat = prev is not None and abs(e["ts"] - prev) <= DOUBLE_S          # ответ по старому звуку может прийти позже нового
             if stage == "drop":
+                if repeat:
+                    c.full_at = max(e["ts"], prev)
+                elif c.full_at is not None and e["ts"] > c.full_at:
+                    c.full_at = None
                 c.seen_drop = max(e["ts"], prev or 0.0)
             else:
                 c.seen_load = max(e["ts"], prev or 0.0)
@@ -145,7 +153,7 @@ class VoiceStages:
 
     def state(self, cid: str, now: Optional[float] = None, stall_s: float = 0.0) -> dict:
         """Этап камеры сейчас: {ok, stage ('drop' | 'load' | 'wait' | 'stall' | 'novoice'), since (с какого времени), drops, loads,
-        last_drop, error}. stall_s — через сколько секунд без засыпки «печь не грузит» (0 — не считать)."""
+        last_drop, full_at (время двойного сброса: печь, вероятно, полная), error}. stall_s — через сколько секунд без засыпки «печь не грузит» (0 — не считать)."""
         now = self.clock() if now is None else now
         with self._lock:
             c = self._poll(cid, now)
@@ -154,7 +162,7 @@ class VoiceStages:
                 c.last_end = max([a[0] for a in c.active] + [c.last_end or 0.0])
                 c.active = live
             out = {"ok": c.ok and not c.why, "drops": int(c.drops), "loads": int(c.loads), "last_drop": c.last_drop, "error": c.why or c.error,
-                   "answers": c.ok}
+                   "answers": c.ok, "full_at": c.full_at if c.ok and not c.why else None}
             if not c.ok or c.why:
                 return {**out, "stage": "novoice", "since": None}
             if live:

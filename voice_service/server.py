@@ -8,6 +8,7 @@
   GET  /history?camera=&window=  — распознанное камерой за период (до 7 суток) для тренда; guessed — «ожидаемые» свои звуки,
                                    закрытые звуком соседа (по ритму, см. rhythm.py).
   GET  /events.csv               — все распознанные звуки файлом.
+  GET  /report?camera=&back=&stall_min= — отчёт за смену (back=0 идущая, 1 прошлая …); /report.csv — он же для Excel.
   GET  /models                   — файлы в model/ и какой из них загружен.
   POST /model/upload?name=x.pt   — залить .pt (сырые байты), сохранить в model/ и сразу загрузить.
   POST /model/load  {"path":…}   — загрузить модель с диска (относительный путь — от папки сервиса).
@@ -32,6 +33,7 @@ from fastapi.responses import JSONResponse, Response
 import audio
 import overlap
 import rhythm
+import shift
 from cls_model import MODEL_EXTS
 from listener import Hub, motion_cameras
 from store import Store
@@ -113,7 +115,14 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
             store.add(x["ts"], event["camera"], event["camera_name"], x["cls"], x["conf"], x["probs"], x["peak_db"], x["dur_s"], name)
             log.info("[%s] %s %.0f%% под звуком соседа (+%.0f дБ, %.1f с)", event["camera"], x["cls"], x["conf"] * 100, x["peak_db"], x["dur_s"])
 
-    hub = Hub(cameras or (lambda: motion_cameras(motion_url)), classify)
+    def beat(states: list):
+        if state["model"] is None:
+            return
+        for c in states:
+            if c.get("ok"):
+                store.beat(c["id"], time.time())
+
+    hub = Hub(cameras or (lambda: motion_cameras(motion_url)), classify, beat=beat)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -127,7 +136,7 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
 
     boot()
     app = FastAPI(title="web_MVS voice service", version=version, lifespan=lifespan)
-    app.state.hub, app.state.classify = hub, classify
+    app.state.hub, app.state.classify, app.state.store, app.state.beat = hub, classify, store, beat
 
     def info() -> Optional[dict]:
         m = state["model"]
@@ -156,6 +165,24 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
         now = time.time()
         events = store.history(camera, now - window)
         return {"now": now, "window": window, "events": events, "guessed": rhythm.guess(events)}
+
+    def shift_report(camera: str, back: int, stall_min: float) -> dict:
+        now = time.time()
+        start, end = shift.bounds(now, back)
+        since = start - shift.LOOK_S
+        beats, first = store.beats(camera, since, min(end, now))
+        return shift.report(store.between(camera, since, min(end, now)), beats, first, start, end, now, max(0.0, min(float(stall_min), 240.0)) * 60)
+
+    @app.get("/report")
+    def report(camera: str, back: int = 0, stall_min: float = 6.0):
+        return shift_report(camera, back, stall_min)
+
+    @app.get("/report.csv")
+    def report_csv(camera: str, back: int = 0, stall_min: float = 6.0, name: str = ""):
+        r = shift_report(camera, back, stall_min)
+        fn = "smena_%s.csv" % time.strftime("%Y%m%d_%H", time.localtime(r["start"]))
+        return Response(("\ufeff" + shift.csv_text(r, name or camera)).encode("utf-8"), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="%s"' % fn})
 
     @app.get("/events.csv")
     def events_csv():

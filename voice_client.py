@@ -62,6 +62,21 @@ def history(service_url: str, camera: str, window: float, timeout: float = 5.0) 
     return _call(service_url, "/history?" + urllib.parse.urlencode({"camera": camera, "window": float(window)}), timeout=timeout)
 
 
+def report(service_url: str, camera: str, back: int, stall_min: float, timeout: float = 10.0) -> dict:
+    """Отчёт за смену (back=0 — идущая)."""
+    return _call(service_url, "/report?" + urllib.parse.urlencode({"camera": camera, "back": int(back), "stall_min": float(stall_min)}), timeout=timeout)
+
+
+def report_csv(service_url: str, camera: str, back: int, stall_min: float, name: str = "", timeout: float = 30.0) -> Optional[tuple]:
+    """(байты CSV, заголовок Content-Disposition) или None."""
+    q = urllib.parse.urlencode({"camera": camera, "back": int(back), "stall_min": float(stall_min), "name": name})
+    try:
+        with _opener.open(_base(service_url) + "/report.csv?" + q, timeout=timeout) as r:
+            return r.read(), r.headers.get("Content-Disposition") or 'attachment; filename="smena.csv"'
+    except Exception:
+        return None
+
+
 def events_csv(service_url: str, timeout: float = 30.0) -> Optional[bytes]:
     try:
         return _open(service_url, "/events.csv", timeout=timeout)

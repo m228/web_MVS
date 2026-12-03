@@ -4964,6 +4964,7 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .md-pack__chk input { width: 15px; height: 15px; margin: 0; }
 .md-pack__bar { height: 8px; border-radius: 4px; background: var(--surface-strong); overflow: hidden; }
 .md-pack__bar i { display: block; height: 100%; background: #38bdf8; transition: width .4s; }
+.md-shift { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--surface-strong); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }   /* отчёт за смену */
 .md-voice__body { display: flex; flex-direction: column; gap: 3px; }
 .md-vtr select { margin-left: 8px; width: auto; padding: 1px 6px; font-size: 12px; text-transform: none; letter-spacing: 0; }
 .md-vtr__cv { width: 100%; display: block; background: var(--surface-muted); border-radius: 10px; }          /* тренд распознанных звуков */

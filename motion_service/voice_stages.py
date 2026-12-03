@@ -4,6 +4,11 @@
 сбросом и засыпкой давал «сброс, засыпка, сброс». Теперь этап — это то, что назвала модель для камеры: класс 1_pervyj — сброс, 2_vtoroj — засыпка.
 Звук соседа, шум и «довески» этапом не становятся. Запасного счёта по громкости нет: Voice не отвечает — этап «Voice не отвечает», код ожидания.
 
+Простой «печь не грузит» (stall): от последней своей засыпки прошло больше stall_s. Считается только пока Voice слышит камеру: не отвечает,
+не слышит звук или без модели — это «нет данных», а не простой, и отсчёт начинается заново с того момента, как Voice снова слушает.
+Засыпка взята за основу, потому что на сверке со SCADA 03.12 она совпала с ходом скипа 52 раза из 52. Сбросы: два в пределах DOUBLE_S —
+один (затвор открывали в два приёма), тише DROP_MIN_DB над фоном — не сброс (подтверждённый ложный был 31 дБ, настоящие от 38).
+
 Модель отвечает через несколько секунд после начала звука (ей нужна картинка на 6 с), этап и код появляются с этой задержкой.
 Код этапа держится, пока идёт звук, и не меньше HOLD_S с момента, когда ответ получен (сценарий пишет в ПЛК раз в секунду).
 """
@@ -16,13 +21,18 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from bisect import bisect_right
 from typing import Callable, Optional
 
 log = logging.getLogger("motion.voice")
 
 DEFAULT_URL = "http://127.0.0.1:18775"
 CLASS_STAGE = {"1_pervyj": "drop", "2_vtoroj": "load"}
-STAGE_CODE = {"wait": 0, "drop": 1, "load": 2}      # номер этапа в истории (таблица sound), как HIST_STAGES в motion_sound
+STAGE_CODE = {"wait": 0, "drop": 1, "load": 2, "stall": 4}      # номер этапа в истории (таблица sound), как HIST_STAGES в motion_sound
+DOUBLE_S = 25.0               # сбросы (засыпки) не дальше этого друг от друга считаются одним
+DROP_MIN_DB = 35.0            # «сброс» тише — не считаем
+DEAF_S = 30.0                 # Voice не опрашивался дольше — что было в это время, не знаем: отсчёт простоя заново
+STALL_LOOKBACK_S = 43200.0    # столько истории берём до окна графика, чтобы увидеть простой, начавшийся раньше
 HOLD_S = 3.0
 POLL_S = 1.0                  # не чаще раза в секунду на камеру
 HIST_CACHE_S = 3.0
@@ -46,6 +56,13 @@ class _Cam:
         self.error = ""
         self.drops = self.loads = 0
         self.last_drop: Optional[float] = None
+        self.last_load: Optional[float] = None
+        self.seen_drop: Optional[float] = None     # последний сброс и засыпка, в том числе записанные до запуска: по ним склеиваются двойные
+        self.seen_load: Optional[float] = None
+        self.oldest: Optional[float] = None        # самое раннее из последних событий: засыпки среди них нет — она была раньше
+        self.ok_since: Optional[float] = None      # с какого времени Voice непрерывно отвечает
+        self.heard_since: Optional[float] = None   # с какого времени Voice непрерывно слышит камеру (говорит сам Voice)
+        self.why = ""                              # почему этапов нет, хотя Voice отвечает
         self.last_end: Optional[float] = None
         self.active: list = []                # [(до какого времени держим, этап, начало звука)]
 
@@ -62,6 +79,8 @@ class VoiceStages:
         c = self._cams.setdefault(cid, _Cam())
         if c.polled_at is not None and now - c.polled_at < POLL_S:
             return c
+        if c.polled_at is not None and now - c.polled_at > DEAF_S:
+            c.ok_since = None
         c.polled_at = now
         if c.started is None:
             c.started = now
@@ -70,31 +89,63 @@ class VoiceStages:
         except Exception as e:  # noqa: BLE001 — нет связи с Voice: этап «Voice не отвечает», сервис не падает
             if c.ok or not c.error:
                 log.warning("[%s] Voice_Service не отвечает: %s", cid, e)
-            c.ok, c.error = False, str(e)[:120]
+            c.ok, c.error, c.why, c.ok_since = False, str(e)[:120], "", None
             return c
         if not c.ok and c.error:
             log.info("[%s] Voice_Service снова отвечает", cid)
         c.ok, c.error = True, ""
+        try:
+            health = self.fetch("%s/state" % self.url)
+        except Exception:  # noqa: BLE001 — нет подробностей о Voice: этапы по его ответам всё равно считаем
+            health = {}
+        mine = next((x for x in health.get("cameras") or [] if x.get("id") == cid), None)
+        c.why = ("в Voice не загружена модель" if "model" in health and not health["model"]
+                 else "Voice не слышит камеру" if mine is not None and mine.get("ok") is False else "")
+        c.heard_since = mine.get("heard_since") if mine else None
+        if c.why:
+            c.ok_since = None
+        elif c.ok_since is None:
+            c.ok_since = now
+        if events:
+            c.oldest = min(e["ts"] for e in events)
         for e in sorted(events, key=lambda x: (x["ts"], x["id"])):
             if e["id"] in c.seen:
                 continue
             c.seen.add(e["id"])
             stage = CLASS_STAGE.get(e["cls"])
-            if stage is None or not c.primed:
+            if stage is None or weak_drop(stage, e.get("peak_db")):
+                continue
+            prev = c.seen_drop if stage == "drop" else c.seen_load
+            repeat = prev is not None and e["ts"] - prev <= DOUBLE_S
+            if stage == "drop":
+                c.seen_drop = max(e["ts"], prev or 0.0)
+            else:
+                c.seen_load = max(e["ts"], prev or 0.0)
+                c.last_load = c.seen_load
+            if not c.primed:
                 continue
             if stage == "drop":
-                c.drops += 1
+                c.drops += not repeat
                 c.last_drop = e["ts"]
             else:
-                c.loads += 1
+                c.loads += not repeat
             c.active.append((max(e["ts"] + float(e.get("dur_s") or 0.0), now + HOLD_S), stage, e["ts"]))
         c.primed = True
         if len(c.seen) > SEEN_MAX:
             c.seen = {e["id"] for e in events}
         return c
 
-    def state(self, cid: str, now: Optional[float] = None) -> dict:
-        """Этап камеры сейчас: {ok, stage ('drop' | 'load' | 'wait' | 'novoice'), since (с какого времени), drops, loads, last_drop, error}."""
+    @staticmethod
+    def _stall_from(c: _Cam) -> Optional[float]:
+        """С какого времени печь не грузит, насколько это известно: последняя засыпка, но не раньше, чем Voice начал слушать."""
+        heard = c.heard_since if c.heard_since is not None else c.ok_since
+        if heard is None:
+            return None
+        return max(heard, c.last_load if c.last_load is not None else (c.oldest or 0.0))
+
+    def state(self, cid: str, now: Optional[float] = None, stall_s: float = 0.0) -> dict:
+        """Этап камеры сейчас: {ok, stage ('drop' | 'load' | 'wait' | 'stall' | 'novoice'), since (с какого времени), drops, loads,
+        last_drop, error}. stall_s — через сколько секунд без засыпки «печь не грузит» (0 — не считать)."""
         now = self.clock() if now is None else now
         with self._lock:
             c = self._poll(cid, now)
@@ -102,12 +153,16 @@ class VoiceStages:
             if len(live) != len(c.active):
                 c.last_end = max([a[0] for a in c.active] + [c.last_end or 0.0])
                 c.active = live
-            out = {"ok": c.ok, "drops": c.drops, "loads": c.loads, "last_drop": c.last_drop, "error": c.error}
-            if not c.ok:
+            out = {"ok": c.ok and not c.why, "drops": int(c.drops), "loads": int(c.loads), "last_drop": c.last_drop, "error": c.why or c.error,
+                   "answers": c.ok}
+            if not c.ok or c.why:
                 return {**out, "stage": "novoice", "since": None}
             if live:
                 _until, stage, start = max(live, key=lambda a: a[2])
                 return {**out, "stage": stage, "since": start}
+            quiet = self._stall_from(c)
+            if stall_s > 0 and quiet is not None and now - quiet > stall_s:
+                return {**out, "stage": "stall", "since": quiet}
             return {**out, "stage": "wait", "since": c.last_end or c.started}
 
     def history_events(self, cid: str, window: float, now: Optional[float] = None) -> Optional[list]:
@@ -119,7 +174,7 @@ class VoiceStages:
                 return hit[2]
         try:
             rows = self.fetch("%s/history?camera=%s&window=%d" % (self.url, urllib.parse.quote(cid), int(window)))["events"]
-            events = [(r[0], float(r[4] or 0.0), CLASS_STAGE[r[1]]) for r in rows if r[1] in CLASS_STAGE]
+            events = [(r[0], float(r[4] or 0.0), CLASS_STAGE[r[1]]) for r in rows if r[1] in CLASS_STAGE and not weak_drop(CLASS_STAGE[r[1]], r[3])]
         except Exception as e:  # noqa: BLE001
             if not hit or hit[2] is not None:
                 log.warning("[%s] история Voice_Service не прочиталась: %s", cid, e)
@@ -129,12 +184,22 @@ class VoiceStages:
         return events
 
 
-def stage_codes(events: list, rows: list, step: int) -> list:
+def weak_drop(stage: str, peak_db) -> bool:
+    """Слишком тихий «сброс»: настоящие намного громче."""
+    return stage == "drop" and peak_db is not None and float(peak_db) < DROP_MIN_DB
+
+
+def stage_codes(events: list, rows: list, step: int, stall_s: float = 0.0) -> list:
     """Номер этапа для каждой корзины истории звука: rows — [(время последней секунды корзины, …)], корзина — step секунд от кратного step.
-    Самый «старший» из этапов, звук которых пересекает корзину."""
+    Самый «старший» из этапов, звук которых пересекает корзину; звуков нет, а последняя засыпка раньше stall_s — простой."""
+    loads = sorted(ts for ts, _dur, st in events if st == "load")
     out = []
     for r in rows:
         lo = (int(r[0]) // step) * step
         hi = lo + step
-        out.append(max([STAGE_CODE[st] for ts, dur, st in events if ts < hi and ts + max(dur, 1.0) > lo] + [0]))
+        code = max([STAGE_CODE[st] for ts, dur, st in events if ts < hi and ts + max(dur, 1.0) > lo] + [0])
+        i = bisect_right(loads, lo)
+        if not code and stall_s > 0 and i and lo - loads[i - 1] > stall_s:
+            code = STAGE_CODE["stall"]
+        out.append(code)
     return out

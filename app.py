@@ -1802,6 +1802,20 @@ def voice_history(camera: str, window: float = 3600.0):
     return voice_client.history(_voice_url(), camera, window)
 
 
+@app.get("/api/voice/report")
+def voice_report(camera: str, back: int = 0, stall_min: float = 6.0):
+    """Отчёт за смену по звуку печи: загрузки, в среднем за час, простои."""
+    return voice_client.report(_voice_url(), camera, back, stall_min)
+
+
+@app.get("/api/voice/report.csv")
+def voice_report_csv(camera: str, back: int = 0, stall_min: float = 6.0, name: str = ""):
+    r = voice_client.report_csv(_voice_url(), camera, back, stall_min, name)
+    if r is None:
+        return Response("Voice_Service не отвечает или его надо обновить", status_code=502, media_type="text/plain; charset=utf-8")
+    return Response(r[0], media_type="text/csv; charset=utf-8", headers={"Content-Disposition": r[1]})
+
+
 @app.get("/api/voice/events.csv")
 def voice_events_csv():
     data = voice_client.events_csv(_voice_url())

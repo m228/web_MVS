@@ -234,7 +234,7 @@ function drawMotionTile(index) {
     const txt = lg.name + ': ' + (off ? 'нет данных' : lg.stage_name + '  ' + mdKilnTime(lg.since_s));
     ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center';
     ctx.lineWidth = 4; ctx.strokeStyle = '#000'; ctx.strokeText(txt, g.w / 2, g.h - 10 - k * 22);
-    ctx.fillStyle = !off && (lg.bits || []).some(Boolean) ? '#4ade80' : '#e5e7eb'; ctx.fillText(txt, g.w / 2, g.h - 10 - k * 22);
+    ctx.fillStyle = !off && lg.stage === 'stall' ? '#f87171' : !off && (lg.bits || []).some(Boolean) ? '#4ade80' : '#e5e7eb'; ctx.fillText(txt, g.w / 2, g.h - 10 - k * 22);
     ctx.textAlign = 'left'; ctx.font = 'bold 13px sans-serif'; ctx.lineWidth = 2;
   });
   // разности валов в ряду и между рядами (вкладка «Валы»): строка на пару, в которой есть вал этой камеры; красная — тревога

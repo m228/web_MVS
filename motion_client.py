@@ -171,6 +171,15 @@ def video_rec(service_url: str) -> dict:
     return _call(service_url, "/video_rec")
 
 
+def sound_csv(service_url: str, cam: str, window: float = 0, timeout: float = 120.0) -> Optional[bytes]:
+    """Уровень звука камеры по секундам (CSV); None — сервис не отвечает, старый или звук не слушается."""
+    try:
+        with _opener.open(_base(service_url) + "/cameras/%s/sound.csv?window=%s" % (urllib.parse.quote(cam, safe=""), float(window)), timeout=timeout) as r:
+            return r.read()
+    except Exception:
+        return None
+
+
 def video_rec_limit(service_url: str, limit_gb) -> dict:
     return _call(service_url, "/video_rec", {"limit_gb": limit_gb}, method="PUT", timeout=30.0)
 

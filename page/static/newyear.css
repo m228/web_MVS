@@ -1,0 +1,79 @@
+/* Новогодняя тема: тёмно-синяя + атрибут data-ny (ставит js/theme.js). Все правила начинаются с html[data-ny] или
+   относятся к элементам, которые js/newyear.js создаёт только в этой теме. */
+
+/* ---------- цвета: задний фон лишь слегка просвечивает сквозь карточки; акцент зелёный, красный оставлен тревогам ---------- */
+html[data-theme][data-ny] {
+  --bg: #07121f;
+  --surface: rgba(13, 30, 50, .82);
+  --surface-muted: rgba(17, 36, 58, .86);
+  --surface-strong: #10243b;
+  --surface-elevated: rgba(18, 40, 64, .95);
+  --border: rgba(190, 220, 255, .2);
+  --border-strong: rgba(190, 220, 255, .36);
+  --accent: #34c98a;
+  --accent-strong: #22a870;
+  --accent-soft: rgba(52, 201, 138, .2);
+  --accent-contrast: #04160e;
+  --input-bg: rgba(8, 20, 36, .86);
+  --blob: 0;
+}
+html[data-ny] body { background: linear-gradient(#040c18, #0c2038) fixed; }
+html[data-ny] .card { backdrop-filter: blur(1.5px); }
+html[data-ny] .page-hero { background: linear-gradient(135deg, rgba(16, 36, 59, .88), rgba(13, 30, 50, .76)); }
+html[data-ny] .mv-bg { display: none; }
+.mv-rays.ny { --ray: 255, 214, 120; }
+
+/* ---------- задний фон ---------- */
+#nyScene { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+#nyScene > svg { position: absolute; overflow: visible; }
+#nyScene > canvas { position: absolute; inset: 0; }
+#nyScene .ny-art { opacity: .55; }
+#nyScene .ny-drift { left: 0; bottom: 0; width: 100%; height: 17vh; opacity: .28; }
+#nyScene .ny-heroes { left: 1vw; bottom: 3vh; width: min(30vw, 56vh); height: min(30vw, 56vh); }
+#nyScene .ny-tree-big { right: 1vw; bottom: 3vh; width: min(34vw, 62vh); height: min(45vw, 82vh); }
+#nyScene .ny-man { width: auto; aspect-ratio: 100 / 140; }
+#nyScene .ny-fir { opacity: .14; }
+#nyScene > canvas { opacity: .75; }
+#nyScene .p { transform-box: fill-box; transform-origin: 50% 100%; }
+#nyScene.in .p { animation: nyPop .8s cubic-bezier(.3, 1.55, .5, 1) var(--d, 0s) both; }
+#nyScene.in .rise { animation: nyRise 1.2s cubic-bezier(.2, 1.25, .4, 1) var(--d, 0s) both; }
+#nyScene .tw { animation: nyTwinkle 2.8s ease-in-out infinite; animation-delay: var(--t, 0s); }
+#nyScene .sway { transform-box: fill-box; transform-origin: 50% 100%; animation: nySway 5s ease-in-out infinite alternate; }
+@keyframes nyPop { from { opacity: 0; transform: scale(0); } 35% { opacity: 1; } to { opacity: 1; transform: scale(1); } }
+@keyframes nyRise { from { opacity: 0; transform: translateY(130px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes nyTwinkle { 50% { opacity: .35; } }
+@keyframes nySway { from { transform: rotate(-1.2deg); } to { transform: rotate(1.2deg); } }
+
+/* ---------- шапка: ёлка на кнопке темы, колпак на знаке ---------- */
+.ny-orb-tree, .ny-hat { display: none; }
+html[data-ny] .mv-orb { width: 68px; height: 68px; background: radial-gradient(circle at 50% 35%, #1d5f8a, #0a1d33 75%);
+  box-shadow: 0 0 0 3px #d8b45a, 0 0 34px rgba(255, 196, 70, .5); }
+html[data-ny] .mv-orb::before, html[data-ny] .mv-orb::after { opacity: 0; }
+html[data-ny] .mv-orb > svg:not(.ny-orb-tree) { visibility: hidden; }
+html[data-ny] .mv-orb > svg.ny-orb-tree { display: block; position: absolute; left: 50%; bottom: -6px; width: 90px; height: 106px;
+  transform: translateX(-50%); overflow: visible; pointer-events: none; filter: drop-shadow(0 5px 7px rgba(0, 0, 0, .45)); }
+.ny-orb-tree .tw { animation: nyTwinkle 2.4s ease-in-out infinite; animation-delay: var(--t, 0s); }
+html[data-ny] .mv-center { padding-top: 14px; }
+html[data-ny] .mv-tile { position: relative; }
+html[data-ny] .ny-hat { display: block; position: absolute; left: -15px; top: -19px; width: 52px; transform: rotate(-24deg);
+  pointer-events: none; }
+
+/* ---------- ячейки мультипросмотра: гирлянда лежит в отступе ячейки и не закрывает картинку ---------- */
+.ny-g { position: absolute; z-index: 9; pointer-events: none; display: none; }
+html[data-ny] .ny-g { display: block; }
+html[data-ny] .multi-grid.is-over .ny-g, html[data-ny] .mw-gallery .ny-g { display: none; }
+/* плотные сетки (12 и 16 камер) остаются без гирлянд: там каждый пиксель картинки на счету */
+html[data-ny] .multi-grid:not(.is-over, .is-dense) { gap: 28px; padding: 18px 16px; }
+html[data-ny] .multi-grid.is-scroll:not(.is-over, .is-dense) { overflow-x: hidden; padding: 26px; }
+html[data-ny] .multi-grid:not(.is-over, .is-dense) .multi-tile { position: relative; overflow: visible; padding: 16px; }
+html[data-ny] .multi-grid:not(.is-over, .is-dense) .mw-stage { gap: 28px; }
+html[data-ny] .multi-grid:not(.is-over) .mw-gallery .multi-tile { padding: 0; overflow: hidden; }
+html[data-ny] .multi-grid.is-dense .ny-g { display: none; }
+/* пустая ячейка просвечивает, картинка камеры остаётся на чёрном */
+html[data-ny] .multi-tile__screen:has(> .multi-tile__frame.hidden):has(> .multi-tile__shot.hidden) { background: rgba(5, 12, 24, .5); }
+/* рамка ячейки под гирляндой, поэтому фокус показан вокруг картинки */
+html[data-ny] .multi-tile.is-focused .multi-tile__screen, html[data-ny] .multi-tile.is-drop .multi-tile__screen {
+  box-shadow: 0 0 0 3px var(--accent); }
+
+@media (prefers-reduced-motion: reduce) { #nyScene *, .ny-orb-tree * { animation: none !important; } }
+@media print { #nyScene, .ny-g { display: none !important; } }

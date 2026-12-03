@@ -760,6 +760,7 @@ def _norm_group(g: dict, cam_id: str, zone_ids: list, cycle_ids=(), level_ids=()
         if not isinstance(codes, dict):
             raise ValueError("%s: коды этапов — объект «этап: число»" % where)
         out.update(out=None, threshold_db=_num(g.get("threshold_db", 30), where + ".threshold_db", 10, 60),
+                   stall_min=_num(g.get("stall_min", 6), where + ".stall_min", 0, 240),
                    codes={s: _num(codes.get(s, SOUND_CODES[s]), "%s.codes.%s" % (where, s), 0, 65535, True) for s in SOUND_CODES})
     if gtype == "monotonic":
         order = [str(x) for x in (g.get("order") or zs)]

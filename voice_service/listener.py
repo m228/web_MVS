@@ -26,6 +26,7 @@ log = logging.getLogger("voice")
 
 STALL_S = 20.0                   # звука нет дольше — ffmpeg перезапускается
 RETRY_MIN_S, RETRY_MAX_S = 5.0, 60.0
+DEAF_S = 30.0                    # звука не было дольше — «слушаю с такого-то времени» начинается заново
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))       # localhost — без системного прокси
 
 
@@ -123,6 +124,8 @@ class Listener(threading.Thread):
         self.detector = audio.Detector(threshold)
         self.error = ""
         self._last = 0.0                     # monotonic последнего куска звука
+        self._heard = 0.0                    # monotonic последнего куска, переживает перезапуск ffmpeg
+        self.heard_since = 0.0               # время, с которого звук идёт без перерывов дольше DEAF_S
         self._halt = threading.Event()
 
     def stop(self):
@@ -145,6 +148,9 @@ class Listener(threading.Thread):
             x = np.frombuffer(buf, dtype="<i2").astype(np.float32) / 32768.0
             buf = b""
             self._last, self.error = time.monotonic(), ""
+            if not self._heard or self._last - self._heard > DEAF_S:
+                self.heard_since = time.time()
+            self._heard = self._last
             try:
                 for e in self.detector.feed(x):
                     # время события — «сейчас» минус то, сколько звука прошло с его начала
@@ -215,7 +221,7 @@ class Listener(threading.Thread):
     def snapshot(self) -> dict:
         d, ok = self.detector, self.alive_sound
         state = "нет звука" if not ok else "копится фон" if d.listening else "слушаю"
-        return {"id": self.cid, "name": self.title, "ok": ok, "state": state, "threshold_db": d.threshold,
+        return {"id": self.cid, "name": self.title, "ok": ok, "state": state, "threshold_db": d.threshold, "heard_since": round(self.heard_since, 1) if ok else None,
                 "level_db": round(d.rel, 1) if ok and d.rel is not None else None, "error": "" if ok else (self.error or "подключаюсь")}
 
 
@@ -223,8 +229,9 @@ class Hub:
     """Слушатели камер и разбор событий моделью (в одном потоке: модель считает по одной картинке)."""
 
     def __init__(self, cameras: Callable[[], list], classify: Callable[[dict], None], ffmpeg: Callable[[], Optional[str]] = find_ffmpeg,
-                 tick_s: float = 5.0):
+                 tick_s: float = 5.0, beat: Optional[Callable[[list], None]] = None):
         self.cameras, self.classify, self.ffmpeg, self.tick_s = cameras, classify, ffmpeg, tick_s
+        self.beat = beat                     # каждый тик: состояния камер — отметить, где звук принимается
         self.listeners: dict[str, Listener] = {}
         self.error = ""
         self._queue: queue.Queue = queue.Queue(maxsize=100)
@@ -277,6 +284,8 @@ class Hub:
         while not self._halt.is_set():
             try:
                 self.sync()
+                if self.beat:
+                    self.beat(self.states())
             except Exception as e:  # noqa: BLE001
                 log.warning("сбой присмотра за камерами: %s", mask(e))
             self._halt.wait(self.tick_s)

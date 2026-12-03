@@ -216,8 +216,9 @@ class Manager:
         except (OSError, sqlite3.Error) as e:                  # диск не должен ронять графики движения и яркости
             log.warning("[%s] история звука не прочиталась: %s", cid, e)
             rows = []
-        events = self.voice.history_events(cid, window + step)       # этапы полоски — из Voice_Service; не отвечает — пусто, без запасного счёта
-        stage = voice_stages.stage_codes(events, rows, step) if events is not None else [0] * len(rows)
+        stall_s = next((float(g.get("stall_min", 6)) * 60 for g in cam["groups"] if g["type"] == "kiln_sound"), 0.0)
+        events = self.voice.history_events(cid, window + step + (voice_stages.STALL_LOOKBACK_S if stall_s else 0))   # этапы полоски — из Voice_Service
+        stage = voice_stages.stage_codes(events, rows, step, stall_s) if events is not None else [0] * len(rows)
         return {"now": round(now, 2), "step": step, "t": [r[0] for r in rows], "level": [round(r[1], 1) for r in rows],
                 "stage": stage, "voice": events is not None}
 

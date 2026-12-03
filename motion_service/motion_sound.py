@@ -41,9 +41,10 @@ HIST_S = 180                     # сколько секунд уровня от
 STALL_S = 20.0                   # звука нет дольше — ffmpeg перезапускается
 PENDING_MAX = 600                # столько секунд истории держим в памяти, если диск не успевает
 SILENT_DB = -100.0               # тише этого — не звук, а нули (микрофон камеры выключен): в фон не берём
-STAGE_NAMES = {"listen": "слушаю фон", "wait": "ожидание", "drop": "сброс", "load": "засыпка", "noise": "долгий шум", "novoice": "Voice не отвечает"}
-HIST_STAGES = ("wait", "drop", "load", "noise")     # номер этапа в истории (таблица sound); при прореживании берётся больший
-DEFAULT_CODES = {"wait": 0, "drop": 1, "load": 2}
+STAGE_NAMES = {"listen": "слушаю фон", "wait": "ожидание", "drop": "сброс", "load": "засыпка", "noise": "долгий шум", "novoice": "Voice не отвечает", "stall": "печь не грузит"}
+HIST_STAGES = ("wait", "drop", "load", "noise", "stall")     # номер этапа в истории (таблица sound); при прореживании берётся больший
+DEFAULT_CODES = {"wait": 0, "drop": 1, "load": 2, "stall": 3}
+STALL_MIN = 6.0                  # минут без засыпки — «печь не грузит» (по Voice_Service); 0 — не считать
 _WINDOW = np.hanning(NFFT).astype(np.float32)
 _STARTS = (0, (BLOCK - NFFT) // 2, BLOCK - NFFT)
 _LOW = int(LOW_HZ * NFFT / SR)
@@ -314,13 +315,15 @@ def group_state(group: dict, listener: Optional[Listener], now: float, blocked: 
     else:
         s = listener.snapshot(now)
         if voice is not None and s["stage"] is not None:          # звук идёт: что это за этап, решает модель, а не громкость
-            v = voice.state(cid or listener.cid, now)
-            s = {**s, "stage": v["stage"], "stage_name": STAGE_NAMES[v["stage"]], "since_s": int(max(0.0, now - v["since"])) if v["since"] else 0,
+            v = voice.state(cid or listener.cid, now, float(group.get("stall_min", STALL_MIN)) * 60)
+            deaf = v["answers"] and not v["ok"]                  # отвечает, но не слышит камеру или без модели
+            s = {**s, "stage": v["stage"], "stage_name": "нет данных Voice" if deaf else STAGE_NAMES[v["stage"]],
+                 "since_s": int(max(0.0, now - v["since"])) if v["since"] else 0,
                  "drops": v["drops"], "loads": v["loads"], "drop_ago_s": None if v["last_drop"] is None else int(max(0.0, now - v["last_drop"])),
-                 "voice": v["ok"], "error": "" if v["ok"] else "Voice_Service не отвечает"}
+                 "voice": v["ok"], "error": "" if v["ok"] else v["error"] if deaf else "Voice_Service не отвечает"}
     code = group["codes"]
     stage = s["stage"]
-    value = code.get(stage, code["wait"]) if stage else 0       # «слушаю» и «долгий шум» — код ожидания, нет звука — 0
+    value = code.get(stage, DEFAULT_CODES.get(stage, code["wait"])) if stage else 0       # «слушаю» и «долгий шум» — код ожидания, нет звука — 0
     return {"id": group["id"], "name": group["name"], "type": "kiln_sound", "value": int(value), "bits": [int(stage == "drop"), int(stage == "load")],
             "threshold": group["threshold_db"], "self_alive": stage is not None, **s}
 

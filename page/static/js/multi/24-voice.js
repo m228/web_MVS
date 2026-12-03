@@ -207,6 +207,7 @@ function mdVoiceHtml(cam) {
         <div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="voice_pick">Модель…</button><button type="button" class="btn-secondary md-x" ${a} data-f="voice_csv">CSV</button>
           <input type="file" accept=".pt" hidden ${a} data-f="voice_file" /></div>
         <div class="md-voice__body">${voiceBody(cam.id)}</div>
+        <div class="md-shift" data-shift="${c}">${voiceReportHtml(cam.id)}</div>
         <div class="md-pack" data-pack="${c}">${packHtml(cam.id)}</div>
       </div>`;
 }
@@ -232,6 +233,73 @@ function voicePaint() {
     const html = voiceBody(el.dataset.voice), body = el.querySelector('.md-voice__body');
     if (body && body.innerHTML !== html) body.innerHTML = html;
   });
+}
+
+// ---------- отчёт за смену: загрузки, в среднем за час, простои (voice_service/shift.py) ----------
+const SHIFT = { back: 0, data: {}, at: {}, busy: false };
+const SHIFT_BACK = ['идущая смена', 'прошлая', 'позапрошлая', '3 смены назад', '4 смены назад', '5 смен назад'];
+const SHIFT_EVERY_MS = 30000;
+const shiftClock = (ts) => new Date(ts * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const shiftNum = (v) => (v == null ? '–' : String(v).replace('.', ','));
+
+function voiceReportStall(cid) { return mdSndStallMin(mdSndGroup(mvCam(cid))); }
+
+function voiceReportHtml(cid) {
+  const a = `data-md="snd" data-cam="${escapeHtml(cid)}"`, r = SHIFT.data[cid];
+  const line = (text, cls) => `<div class="${cls || 'md-snd-cnt'}">${escapeHtml(text)}</div>`;
+  const opts = SHIFT_BACK.map((t, i) => `<option value="${i}"${i === SHIFT.back ? ' selected' : ''}>${t}</option>`).join('');
+  let out = `<div class="md-zone__row"><span class="md-lbl">отчёт за смену</span>${mdHelp('Смены 08–20 и 20–08. Загрузка — «засыпка», названная моделью. Простой — без засыпки дольше, чем задано выше. Пока звук не принимался — «нет данных», а не простой.')}</div>
+    <div class="md-zone__row"><select ${a} data-f="shift_back" title="Какая смена">${opts}</select><button type="button" class="btn-secondary md-x" ${a} data-f="shift_csv">CSV</button></div>`;
+  if (!r) return out + line('считаю…');
+  if (r.error) return out + line(r.error, 'md-snd-err');
+  out += line(r.title) + line('загрузок ' + r.loads + ' · в час ' + shiftNum(r.per_hour) + ' · цикл ' + (r.cycle_s ? r.cycle_s + ' с' : '–'), 'md-voice__last') +
+    line('простоев ' + r.stall_count + ' · всего ' + r.stall_minutes + ' мин');
+  out += r.stalls.slice(-5).reverse().map((s) => line(shiftClock(s.from) + '–' + (s.open ? 'идёт' : shiftClock(s.to)) + ' · ' + shiftNum(s.minutes) + ' мин' + (s.kind === 'простой' ? '' : ' · ' + s.kind))).join('');
+  if (r.no_data_minutes) out += line('звук не принимался ' + r.no_data_minutes + ' мин', 'md-snd-err');
+  if (r.unknown_minutes) out += line('за ' + r.unknown_minutes + ' мин смены приём не отмечался (записи до обновления)');
+  return out;
+}
+
+function voiceReportPaint(force) {
+  document.querySelectorAll('#mdBody [data-shift]').forEach((el) => {
+    if (!force && el.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;     // открытый список не перерисовываем
+    const html = voiceReportHtml(el.dataset.shift);
+    if (el._html !== html) { el.innerHTML = html; el._html = html; }
+  });
+}
+
+async function voiceReportRefresh(force) {
+  const cams = new Set(Array.from(document.querySelectorAll('#mdBody [data-shift]'), (c) => c.dataset.shift));
+  if (!cams.size || SHIFT.busy) return;
+  SHIFT.busy = true;
+  try {
+    for (const cid of cams) {
+      if (!force && Date.now() - (SHIFT.at[cid] || 0) < SHIFT_EVERY_MS) continue;
+      SHIFT.at[cid] = Date.now();
+      const back = SHIFT.back;
+      const r = await mvApi('/api/voice/report?camera=' + encodeURIComponent(cid) + '&back=' + back + '&stall_min=' + voiceReportStall(cid));
+      if (back !== SHIFT.back) { SHIFT.at[cid] = 0; continue; }       // пока шёл ответ, выбрали другую смену
+      SHIFT.data[cid] = r && r.stalls ? r : { error: r && r.error === 'HTTP 404' ? 'обновите Voice_Service' : 'Voice_Service не запущен' };
+    }
+  } finally { SHIFT.busy = false; }
+  voiceReportPaint(force);
+}
+
+function shiftOn(t) {
+  const f = t.dataset.f, cid = t.dataset.cam;
+  if (f === 'shift_back') {
+    SHIFT.back = Number(t.value) || 0;
+    SHIFT.data = {}; SHIFT.at = {};
+    voiceReportPaint(true);
+    voiceReportRefresh(true);
+    return true;
+  }
+  if (f === 'shift_csv') {
+    window.location.href = '/api/voice/report.csv?camera=' + encodeURIComponent(cid) + '&back=' + SHIFT.back + '&stall_min=' + voiceReportStall(cid) +
+      '&name=' + encodeURIComponent((mvCam(cid) || {}).name || cid);
+    return true;
+  }
+  return false;
 }
 
 // ---------- «Сбор данных»: ZIP для разбора ----------
@@ -314,6 +382,7 @@ function packOn(t) {
 async function voiceRefresh(force) {
   voiceTrendRefresh(force);
   packRefresh();
+  voiceReportRefresh();
   const boxes = Array.from(document.querySelectorAll('#mdBody [data-voice]'));
   if (!boxes.length || VOICE.busy || (!force && Date.now() - VOICE.at < 3000)) return;
   VOICE.busy = true;
@@ -346,6 +415,7 @@ async function voiceUpload(file) {
 function mdOnVoice(t) {
   const f = t.dataset.f;
   if (f && f.startsWith('pack_')) return packOn(t);
+  if (f && f.startsWith('shift_')) return shiftOn(t);
   if (f === 'voice_win') {
     voiceWin = Number(t.value) || voiceWin;
     try { localStorage.setItem(VOICE_WIN_KEY, String(voiceWin)); } catch (err) { /* не критично */ }

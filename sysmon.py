@@ -48,6 +48,8 @@ CONFIG_PATH = DATA_DIR / "monitor.json"
 
 SCHEMA = 1
 DEFAULTS = {"enabled": False, "url": "", "token": "", "plant": "", "interval_s": 300, "system_proxy": True, "no_probe_min": 30, "auto_off_min": 10, "allow_http": False,
+            "cv_cpu_alarm": True,      # тревога «CV считает на CPU» (Усп с 26.11: карта пропала, цикл замедлился в 1,7 раза); для завода без видеокарты выключить
+            "few_probes_n": 6,         # тревога «мало проб»: меньше стольких за последние 30 мин при идущей варке (норма 12–20; пауза 10 мин даёт 2–3)
             "auto_enroll": True,       # нет токена — самому просить его у приёмника (enroll_client); нужен ключ в сборке
             "motion_sync": True,       # раз в motion_sync_h часов слать остановки лент и сбои камер движения за 5 суток (motion_sync.py)
             "motion_sync_h": 3,
@@ -94,6 +96,8 @@ PARAM_LABELS = {"exposure_time": "экспозиция", "gain": "усилени
                 "pixel_format": "формат кадра", "width": "ширина кадра", "height": "высота кадра", "offset_x": "смещение X",
                 "offset_y": "смещение Y"}
 SERVICE_LABELS = {"cv": "CV-сервис", "video": "Видео-сервис", "motion": "Сервис движения", "voice": "Voice_Service"}
+FEW_PROBES_WINDOW_S = 30 * 60      # окно правила «мало проб»: условия цикла должны держаться столько же, иначе начало варки даёт ложную тревогу
+CV_CPU_FRESH_S = 3 * 3600          # «CV на CPU» верим, пока последняя проба с известным устройством не старше стольких секунд
 
 
 # ---------------------------------------------------------------------------------------------------------------- вспомогательное
@@ -270,7 +274,8 @@ def _clean_cfg(cfg: dict) -> dict:
     out["allow_http"] = bool(cfg.get("allow_http", False))
     out["auto_enroll"] = bool(cfg.get("auto_enroll", True))
     out["motion_sync"] = bool(cfg.get("motion_sync", True))
-    for k, lo, hi in (("motion_sync_h", 1, 24), ("interval_s", 60, 3600), ("no_probe_min", 5, 240), ("auto_off_min", 2, 240), ("gap_far_um", 10, 2000), ("gap_near_um", 10, 2000),
+    out["cv_cpu_alarm"] = bool(cfg.get("cv_cpu_alarm", True))
+    for k, lo, hi in (("few_probes_n", 1, 60), ("motion_sync_h", 1, 24), ("interval_s", 60, 3600), ("no_probe_min", 5, 240), ("auto_off_min", 2, 240), ("gap_far_um", 10, 2000), ("gap_near_um", 10, 2000),
                       ("drift_um", 10, 5000), ("overdue_h", 1, 168), ("bad_streak", 1, 10)):
         try:
             out[k] = max(lo, min(hi, int(cfg.get(k, DEFAULTS[k]))))
@@ -519,7 +524,8 @@ def default_sources() -> dict:
         c = db.conn()
         n = c.execute("SELECT COUNT(*) n FROM journal WHERE serial=? AND t>=?", (serial, since)).fetchone()["n"]
         last = c.execute("SELECT MAX(t) last FROM journal WHERE serial=?", (serial,)).fetchone()["last"]
-        return {"last_t": last, "today": n}
+        n30 = c.execute("SELECT COUNT(*) n FROM journal WHERE serial=? AND t>=?", (serial, time.time() - 1800)).fetchone()["n"]
+        return {"last_t": last, "today": n, "n30": n30}
 
     def motion():
         """Камеры сервиса движения. Сервис не запущен — None: блока в панели не будет."""
@@ -912,6 +918,17 @@ class Agent:
                     msg = "проба не разобрана: " + msg
                 found["cv_fail"] = ("high", (msg[:1].upper() + msg[1:])[:140])
 
+            # сайдкар CV считает на CPU (видеокарта пропала): кадр ~9 с вместо ~2 с, цикл медленнее в 1,7 раза, растут таймауты разбора (Усп с 26.11).
+            # Устройство известно только после первой пробы: пока её нет — тревогу не трогаем. Заводу без видеокарты — cv_cpu_alarm = false в monitor.json
+            dev = str(cv.get("device") or "").lower()
+            if self._cfg.get("cv_cpu_alarm", True):
+                if dev.startswith("cpu") and now - (_num(cv.get("dev_t")) or 0) <= CV_CPU_FRESH_S:
+                    ms = _num(cv.get("infer_ms"))
+                    found["cv_cpu"] = ("medium", "CV считает на CPU%s: пробы реже, растут таймауты разбора — проверь видеокарту и драйвер" % (
+                        " (%.1f с на пробу)" % (ms / 1000) if ms else ""))
+                elif not dev:
+                    keep.add("cv_cpu")
+
             conn = (d.get("status") or {}).get("connected")
             if conn is False:
                 found["plate_down"] = ("medium", "Плата микроскопа не отвечает")
@@ -952,6 +969,9 @@ class Agent:
                     ref = max(self._ready_since, pr.get("last_t") or 0)
                     if now - ref >= limit:
                         found["no_probes"] = ("medium", "Варка идёт, а проб нет уже %s" % fmt_dur(now - ref))
+                    elif pr.get("n30") is not None and now - self._ready_since >= FEW_PROBES_WINDOW_S and pr["n30"] < self._cfg["few_probes_n"]:
+                        # Усп 13–15.11: пауза 600 с, 14 проб за варку, мука 100 % от пустых кадров; «нет проб» молчит — одна проба за 11 минут у него есть
+                        found["few_probes"] = ("medium", "Варка идёт, а за последние 30 мин всего %d проб (норма 12–20)" % pr["n30"])
         return found, keep
 
     def _bad_flags(self, step: str, recs: list) -> list:

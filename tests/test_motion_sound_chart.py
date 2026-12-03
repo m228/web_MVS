@@ -25,6 +25,7 @@ import motion_store  # noqa: E402
 import motion_trends  # noqa: E402
 import server as srv  # noqa: E402
 from test_motion_sound import make_kiln_sound, needs_ffmpeg, wait_for  # noqa: E402
+from voice_stub import VoiceStub  # noqa: E402
 
 SOUND = {"id": "s", "name": "Звук", "type": "kiln_sound"}
 
@@ -191,21 +192,42 @@ def service(data: Path):
         assert not th.is_alive()
 
 
-def test_history_endpoint_adds_sound(tmp_path):
+def test_history_endpoint_adds_sound(tmp_path, monkeypatch):
+    """Уровень — из базы, этап полоски — из Voice_Service (громкость этап больше не решает)."""
+    voice = VoiceStub()
+    monkeypatch.setenv("VOICE_URL", voice.url)
+    try:
+        with service(tmp_path / "data") as call:
+            call("/config", {"cameras": [cam(), dict(cam(groups=()), id="c2")]})
+            st = motion_store.store_for(tmp_path / "data")
+            now = int(time.time())
+            voice.add(now - 100, "1_pervyj", 3.0, delay=-1e6)             # модель назвала звук сбросом
+            voice.add(now - 300, "3_sosed", 5.0, delay=-1e6)              # сосед этапом не бывает
+            for i in range(600):
+                st.add_sound("c1", now - 600 + i, 35.0 if i == 500 else 2.0, 2 if i == 300 else 0)    # в базе «этап» от громкости теперь не нужен
+            st.add_sound("c1", now - 5000, 50, 2)       # за окном
+            r = call("/cameras/c1/history", window=900, points=100)
+            s = r["sound"]
+            assert s["step"] == 9 and len(s["t"]) == len(s["level"]) == len(s["stage"]) <= 101 and s["voice"] is True
+            assert max(s["level"]) == 35.0 and s["stage"][s["level"].index(35.0)] == 1 and abs(s["now"] - time.time()) < 5
+            assert sorted(set(s["stage"])) == [0, 1], "этап 2 из базы не виден, сосед этапа не даёт"
+            assert r["t"] == [] and r["zones"] == {}                       # камера без картинки и зон: звук всё равно есть
+            assert "sound" not in call("/cameras/c2/history", window=900)       # старый конфиг — ответ как раньше
+            assert "sound" not in call("/cameras/c1/history", n=10)             # покадровый режим не трогаем
+    finally:
+        voice.close()
+
+
+def test_history_stage_is_empty_when_voice_is_down(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOICE_URL", "http://127.0.0.1:9")                 # там никто не слушает
     with service(tmp_path / "data") as call:
-        call("/config", {"cameras": [cam(), dict(cam(groups=()), id="c2")]})
+        call("/config", {"cameras": [cam()]})
         st = motion_store.store_for(tmp_path / "data")
         now = int(time.time())
-        for i in range(600):
-            st.add_sound("c1", now - 600 + i, 35.0 if i == 500 else 2.0, 1 if i == 500 else 0)
-        st.add_sound("c1", now - 5000, 50, 2)       # за окном
-        r = call("/cameras/c1/history", window=900, points=100)
-        s = r["sound"]
-        assert s["step"] == 9 and len(s["t"]) == len(s["level"]) == len(s["stage"]) <= 101
-        assert max(s["level"]) == 35.0 and s["stage"][s["level"].index(35.0)] == 1 and abs(s["now"] - time.time()) < 5
-        assert r["t"] == [] and r["zones"] == {}                       # камера без картинки и зон: звук всё равно есть
-        assert "sound" not in call("/cameras/c2/history", window=900)       # старый конфиг — ответ как раньше
-        assert "sound" not in call("/cameras/c1/history", n=10)             # покадровый режим не трогаем
+        for i in range(60):
+            st.add_sound("c1", now - 60 + i, 30.0, 1)                     # громкость «слышит сброс», но запасного счёта нет
+        s = call("/cameras/c1/history", window=120, points=100)["sound"]
+        assert s["voice"] is False and set(s["stage"]) == {0} and max(s["level"]) == 30.0
 
 
 def test_history_endpoint_survives_broken_store(tmp_path, monkeypatch):
@@ -277,20 +299,17 @@ def test_store_stops_after_shutdown(tmp_path):
 
 # ─── настоящий ffmpeg и сервис целиком ───
 @needs_ffmpeg
-def test_service_records_sound_history_from_file(tmp_path):
-    """Звук из файла идёт в реальном времени, картинки нет: уровень и этапы ложатся в базу, /history их отдаёт и после перезапуска."""
+def test_service_records_sound_history_from_file(tmp_path, monkeypatch):
+    """Звук из файла идёт в реальном времени, картинки нет: уровень ложится в базу, этапы полоски берутся у Voice, /history отдаёт и после перезапуска."""
     src = tmp_path / "kiln.wav"
     make_kiln_sound(src)
     config = {"cameras": [cam(url=str(src), enabled=True)]}
-    with service(tmp_path / "data") as call:
-        call("/config", config)
-
-        def history():
-            return call("/cameras/c1/history", window=120, points=600)["sound"]
-
-        assert wait_for(lambda: 2 in history()["stage"], 100, 1.0), history()
-        time.sleep(3)
-        s = history()
+    voice = VoiceStub()
+    monkeypatch.setenv("VOICE_URL", voice.url)
+    try:
+        s = _history_from_file(tmp_path, config, voice)
+    finally:
+        voice.close()
     assert s["step"] == 1 and 25 <= len(s["t"]) <= 80
     drop = [lv for lv, st in zip(s["level"], s["stage"]) if st == 1]
     load = [lv for lv, st in zip(s["level"], s["stage"]) if st == 2]
@@ -301,3 +320,18 @@ def test_service_records_sound_history_from_file(tmp_path):
     with service(tmp_path / "data") as call:                                   # после перезапуска история на месте
         again = call("/cameras/c1/history", window=600, points=600)["sound"]
         assert set(s["t"]) <= set(again["t"])
+
+
+def _history_from_file(tmp_path, config, voice):
+    with service(tmp_path / "data") as call:
+        t0 = time.time()
+        voice.add(t0 + 40.5, "1_pervyj", 4.0)             # «камни» в файле на 40-й и 58-й секундах; модель отвечает через 5 с
+        voice.add(t0 + 58.5, "2_vtoroj", 6.0)
+        call("/config", config)
+
+        def history():
+            return call("/cameras/c1/history", window=120, points=600)["sound"]
+
+        assert wait_for(lambda: 2 in history()["stage"], 100, 1.0), history()
+        time.sleep(3)
+        return history()

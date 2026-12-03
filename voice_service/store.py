@@ -27,6 +27,7 @@ class Store:
         self._c.execute("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, camera TEXT NOT NULL, "
                         "camera_name TEXT, cls TEXT NOT NULL, conf REAL NOT NULL, probs TEXT NOT NULL, peak_db REAL, dur_s REAL, model TEXT)")
         self._c.execute("CREATE INDEX IF NOT EXISTS events_ts ON events (ts)")
+        self._c.execute("CREATE TABLE IF NOT EXISTS beats (camera TEXT NOT NULL, minute INTEGER NOT NULL, PRIMARY KEY (camera, minute))")
         self._c.commit()
 
     def add(self, ts: float, camera: str, camera_name: str, cls: str, conf: float, probs: dict, peak_db: float, dur_s: float, model: str):
@@ -34,6 +35,26 @@ class Store:
             self._c.execute("INSERT INTO events (ts, camera, camera_name, cls, conf, probs, peak_db, dur_s, model) VALUES (?,?,?,?,?,?,?,?,?)",
                             (ts, camera, camera_name, cls, conf, json.dumps(probs, ensure_ascii=False), peak_db, dur_s, model))
             self._c.commit()
+
+    def beat(self, camera: str, ts: float):
+        """Отметка: в эту минуту звук камеры принимался и модель была загружена (по ним отчёт отличает простой от «нет данных»)."""
+        with self._lock:
+            self._c.execute("INSERT OR IGNORE INTO beats (camera, minute) VALUES (?,?)", (camera, int(ts // 60)))
+            self._c.commit()
+
+    def beats(self, camera: str, since: float, until: float) -> tuple:
+        """(минуты с отметками на отрезке, самая первая минута камеры в базе или None)."""
+        with self._lock:
+            rows = self._c.execute("SELECT minute FROM beats WHERE camera=? AND minute>=? AND minute<=?", (camera, int(since // 60), int(until // 60))).fetchall()
+            first = self._c.execute("SELECT MIN(minute) FROM beats WHERE camera=?", (camera,)).fetchone()[0]
+        return {r[0] for r in rows}, first
+
+    def between(self, camera: str, since: float, until: float) -> list:
+        """[[время, класс, уверенность, пик дБ, длительность с], …] камеры на отрезке, по возрастанию времени."""
+        with self._lock:
+            rows = self._c.execute("SELECT ts, cls, conf, peak_db, dur_s FROM events WHERE camera=? AND ts>=? AND ts<=? ORDER BY ts",
+                                   (camera, since, until)).fetchall()
+        return [list(r) for r in rows]
 
     def last(self, limit: int = 50, camera: Optional[str] = None) -> list:
         """Последние события, свежие первыми."""

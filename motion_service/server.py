@@ -63,6 +63,7 @@ import motion_sound  # noqa: E402
 import motion_store  # noqa: E402
 import motion_trends  # noqa: E402
 import motion_videorec  # noqa: E402
+import voice_stages  # noqa: E402
 from perf_stats import PERF  # noqa: E402
 from motion_autocal_job import AutocalJob  # noqa: E402
 from motion_autocal_report import build_report  # noqa: E402
@@ -192,7 +193,8 @@ class Manager:
         self.watch = AutocalWatch(self)            # сторож видимости палок: сам запускает подгонку при просадке и откатывает, если стало хуже
         self.video = motion_videorec.VideoRec(self.dir, lambda: self.cfg["cameras"],   # запись видео со звуком на диск (data\video_rec)
                                               activity=self._motion_activity)
-        self.sound = motion_sound.SoundHub(lambda: self.cfg["cameras"], sink=self._sound_point)   # этапы печи по звуку камеры
+        self.voice = voice_stages.VoiceStages()                    # этапы печи (сброс, засыпка) называет модель Voice_Service, не громкость
+        self.sound = motion_sound.SoundHub(lambda: self.cfg["cameras"], sink=self._sound_point, voice=self.voice)   # уровень звука камеры
 
     def _motion_activity(self, cid: str, t0: float, t1: float) -> Optional[list]:
         """Для нарезки записи: секундные строки движения камеры за [t0, t1] или None, если у неё нет окон движения."""
@@ -221,8 +223,20 @@ class Manager:
         except (OSError, sqlite3.Error) as e:                  # диск не должен ронять графики движения и яркости
             log.warning("[%s] история звука не прочиталась: %s", cid, e)
             rows = []
+        stall_s = next((float(g.get("stall_min", 6)) * 60 for g in cam["groups"] if g["type"] == "kiln_sound"), 0.0)
+        events = self.voice.history_events(cid, window + step + (voice_stages.STALL_LOOKBACK_S if stall_s else 0))   # этапы полоски — из Voice_Service
+        stage = voice_stages.stage_codes(events, rows, step, stall_s) if events is not None else [0] * len(rows)
         return {"now": round(now, 2), "step": step, "t": [r[0] for r in rows], "level": [round(r[1], 1) for r in rows],
-                "stage": [r[2] for r in rows]}
+                "stage": stage, "voice": events is not None}
+
+    def sound_csv(self, cid: str, window: float) -> Optional[str]:
+        """Уровень звука камеры по секундам за последние window секунд (0 — всё) для сбора данных. None — звук у камеры не слушается."""
+        cam = next((c for c in self.cfg["cameras"] if c["id"] == cid), None)
+        if cam is None or not any(g["type"] == "kiln_sound" for g in cam["groups"]):
+            return None
+        now = time.time()
+        rows = motion_store.store_for(self.dir).sound_history(cid, now - window if window > 0 else 0, now + 5, 1)
+        return "ts;time;level_db\n" + "".join("%d;%s;%.1f\n" % (r[0], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r[0])), r[1]) for r in rows)
 
     # --- автоподгонка валов ---
     def autocal_start(self, cid: str, zones: list, seconds: float) -> dict:
@@ -541,6 +555,13 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     def shafts_live():
         # лёгкий снимок углов и разностей для плавающего виджета (опрос 6–8 раз в секунду, без побочных эффектов)
         return mgr.shafts.live()
+
+    @app.get("/cameras/{cid}/sound.csv")
+    def sound_csv(cid: str, window: float = 0.0):
+        data = mgr.sound_csv(cid, window)
+        if data is None:
+            raise HTTPException(status_code=404, detail="у камеры звук не слушается")
+        return Response(data.encode("utf-8"), media_type="text/csv; charset=utf-8")
 
     @app.get("/shafts/history")
     def shafts_history(pair: str, window: float = 3600.0, points: int = 600):

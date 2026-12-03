@@ -50,6 +50,7 @@ class MicroscopeService:
         self._cv_run_lock = threading.Lock()      # один разбор за раз
         # статус последнего разбора — показывается в UI (вместо тихих отказов)
         self._cv_status = {"state": "idle", "message": "", "ts": None}
+        self._cv_dev: dict = {}      # на чём считал сайдкар в последней пробе: мониторинг по нему ловит «CV на CPU» (Усп с 26.11)
         # автофокус М2 (поиск фокуса по резкости) — фоновый поток + статус/результат
         self._af_thread = None
         self._af_running = False
@@ -335,7 +336,7 @@ class MicroscopeService:
                       {"state": state, "stage": getattr(self.fsm, "stage", None)})
 
     def cv_status(self):
-        return dict(self._cv_status)
+        return {**self._cv_status, **self._cv_dev}
 
     def _cv_frames_per_probe(self, cv, stage=None):
         """Кадров на пробу: на подкачке (стадия 5) — из быстрого цикла (probe_cycle.fast.frames), иначе обычное cv.frames_per_probe."""
@@ -590,6 +591,9 @@ class MicroscopeService:
                 run["timing"] = det["timing"]
                 # чем и как снята проба: паспорт модели от сайдкара + параметры, что реально ушли в infer
                 run["detector"] = resp.get("detector")
+                dd, tm = (resp.get("detector") or {}), (det["timing"] or {})
+                self._cv_dev = {"device": str(dd.get("device") or ""), "device_name": str(dd.get("device_name") or ""),
+                                "infer_ms": tm.get("infer_ms") or tm.get("total_ms"), "dev_t": time.time()}
                 run["infer"] = det["meta"]
                 sv = self.fsm.sv if self.fsm else None
                 run["svs"].append(sv)

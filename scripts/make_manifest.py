@@ -19,6 +19,8 @@
       * файлы сервиса изменились, а его версия та же — СТОП (забыли поднять версию: клиенты не обновили бы сервис);
       * версия компонента не меньше прошлой.
   Хеш сервиса — по именам и CRC файлов в его архиве (без VERSION): одинаковый код — одинаковый хеш при любых датах файлов.
+  sha зависит ещё и от окончаний строк (в разных копиях репозитория они бывают разные), поэтому рядом пишется sha_lf — тот же
+  хеш без учёта CRLF/LF: совпал он — код не менялся.
 """
 import argparse
 import hashlib
@@ -74,6 +76,18 @@ def zip_sha(path: Path) -> str:
     return h.hexdigest()
 
 
+def zip_sha_lf(path: Path) -> str:
+    """Как zip_sha, но CRLF и LF не различаются: сборка из свежей копии репозитория не должна выглядеть изменением кода."""
+    h = hashlib.sha256()
+    with zipfile.ZipFile(path) as zf:
+        for info in sorted(zf.infolist(), key=lambda i: i.filename.replace("\\", "/")):
+            name = info.filename.replace("\\", "/")
+            if info.is_dir() or name == "VERSION":
+                continue
+            h.update(("%s:%s\n" % (name, hashlib.sha256(zf.read(info).replace(b"\r\n", b"\n")).hexdigest())).encode("utf-8"))
+    return h.hexdigest()
+
+
 def asset_name(key: str, version: str) -> str:
     """Имя архива компонента в релизе: по версии компонента."""
     return "%s_v%s.zip" % ("web_MVS" if key == "main" else SERVICES[key], version)
@@ -115,7 +129,7 @@ def build_manifest(dist: Path, root: Path = ROOT) -> dict:
         z = dist / asset_name(key, ver[key])
         if not z.is_file():
             raise FileNotFoundError("нет архива %s — сначала упакуйте сервисы" % z)
-        comps[key] = {"version": ver[key], "sha": zip_sha(z)}
+        comps[key] = {"version": ver[key], "sha": zip_sha(z), "sha_lf": zip_sha_lf(z)}
     return {"release": ver["release"], "components": comps}
 
 
@@ -137,6 +151,8 @@ def finalize_manifest(cand: dict, prev, dist: Path):
     for key, c in cand["components"].items():
         if prev is not None and key in (prev.get("components") or {}) and not is_changed(key, c["version"], prev):
             comps[key] = _carry(prev, key)
+            if c.get("sha_lf"):                         # проверка пройдена, код тот же: запоминаем хеш без окончаний строк
+                comps[key]["sha_lf"] = c["sha_lf"]
             continue
         name = asset_name(key, c["version"])
         if not (dist / name).is_file():
@@ -171,7 +187,8 @@ def check_against_prev(new: dict, prev) -> list:
         ov, nv = (old.get("version") if isinstance(old, dict) else old), cur["version"]
         if _vt(nv) < _vt(ov):
             errs.append("%s: версия %s ниже прошлой %s" % (key, nv, ov))
-        elif key != "main" and nv == ov and isinstance(old, dict) and old.get("sha") and old["sha"] != cur["sha"]:
+        elif (key != "main" and nv == ov and isinstance(old, dict) and old.get("sha") and old["sha"] != cur["sha"]
+              and not (old.get("sha_lf") and old["sha_lf"] == cur.get("sha_lf"))):          # отличаются только окончания строк
             errs.append("%s: файлы сервиса изменились, а версия та же (%s) — поднимите её в component_versions.json" % (key, nv))
     return errs
 

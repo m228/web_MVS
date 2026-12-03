@@ -3,6 +3,9 @@
 const VOICE = { at: 0, busy: false, state: null, events: {}, msg: '' };
 const VOICE_HELP = 'Отдельный Voice_Service: на каждый звук громче порога PT-модель называет класс. Записываются время, класс и уверенность; сам звук не хранится, фон не записывается.\n' +
   '«Модель…» — залить .pt (YOLO-cls) с этого компьютера. «CSV» — всё распознанное таблицей.';
+const PACK = { at: 0, busy: false, s: null, days: 3, video: false, model: false, msg: '' };       // «Сбор данных» (data_pack.py)
+const PACK_HELP = 'Всё для разбора звуков одним ZIP: распознанные звуки, звук камер с галочкой «Звук», уровень по секундам, настройки без паролей и журналы.\n' +
+  'Звук занимает около 0,5 ГБ в сутки; с видеоклипами архив намного больше. Хранятся два последних архива в папке export.';
 const voiceTime = (ts) => new Date(ts * 1000).toLocaleTimeString('ru-RU');
 
 // что за звук — по-русски и цветом; порядок — как строки на тренде. own — своя печь (подписывается именем камеры), n — соседняя
@@ -132,6 +135,14 @@ function voiceDraw(cv) {
     if (row < 0 || x < VOICE_LEFT) return;
     mark(row, x, (VOICE_KINDS[kinds[i]] || [kinds[i], '#38bdf8'])[1], e, voiceName(kinds[i], cid));
   });
+  // «ожидаемые» звуки своей печи, закрытые звуком соседа: догадка по ритму (voice_service/rhythm.py), метка пустая
+  ((data && data.guessed) || []).forEach(([ts, k]) => {
+    const row = lines.findIndex((l) => l.kind === k), x = X(ts);
+    if (row < 0 || x < VOICE_LEFT) return;
+    g.strokeStyle = VOICE_KINDS[k][1]; g.lineWidth = 1.5;
+    g.strokeRect(x - 1.5, row * VOICE_ROW + 2.5, 3, VOICE_ROW - 5);
+    marks.push({ x, row, e: [ts], name: voiceName(k, cid) + ' · ожидаемый (закрыт звуком соседа, по ритму)', guess: true });
+  });
   // в строке с названием печи — её циклы: полоса от сброса до засыпки
   ['own', 'n'].forEach((who) => {
     const row = lines.findIndex((l) => l.who === who);
@@ -171,8 +182,8 @@ document.addEventListener('mousemove', (ev) => {
   const row = Math.floor(((ev.clientY - r.top) * (cv.height / r.height)) / VOICE_ROW);
   let best = null;
   (cv._marks || []).forEach((m) => { if (m.row === row && Math.abs(m.x - x) <= 5 && (!best || Math.abs(m.x - x) < Math.abs(best.x - x))) best = m; });
-  cv.title = best ? new Date(best.e[0] * 1000).toLocaleString('ru-RU') + ' · ' + best.name + ' · ' + Math.round(best.e[2] * 100) + ' % · ' +
-    Math.round(best.e[3]) + ' дБ' : '';
+  cv.title = !best ? '' : new Date(best.e[0] * 1000).toLocaleString('ru-RU') + ' · ' + best.name +
+    (best.guess ? '' : ' · ' + Math.round(best.e[2] * 100) + ' % · ' + Math.round(best.e[3]) + ' дБ');
 });
 
 // история для всех трендов на экране: не чаще раза в 10 с на камеру
@@ -196,6 +207,8 @@ function mdVoiceHtml(cam) {
         <div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="voice_pick">Модель…</button><button type="button" class="btn-secondary md-x" ${a} data-f="voice_csv">CSV</button>
           <input type="file" accept=".pt" hidden ${a} data-f="voice_file" /></div>
         <div class="md-voice__body">${voiceBody(cam.id)}</div>
+        <div class="md-shift" data-shift="${c}">${voiceReportHtml(cam.id)}</div>
+        <div class="md-pack" data-pack="${c}">${packHtml(cam.id)}</div>
       </div>`;
 }
 
@@ -222,9 +235,154 @@ function voicePaint() {
   });
 }
 
+// ---------- отчёт за смену: загрузки, в среднем за час, простои (voice_service/shift.py) ----------
+const SHIFT = { back: 0, data: {}, at: {}, busy: false };
+const SHIFT_BACK = ['идущая смена', 'прошлая', 'позапрошлая', '3 смены назад', '4 смены назад', '5 смен назад'];
+const SHIFT_EVERY_MS = 30000;
+const shiftClock = (ts) => new Date(ts * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const shiftNum = (v) => (v == null ? '–' : String(v).replace('.', ','));
+
+function voiceReportStall(cid) { return mdSndStallMin(mdSndGroup(mvCam(cid))); }
+
+function voiceReportHtml(cid) {
+  const a = `data-md="snd" data-cam="${escapeHtml(cid)}"`, r = SHIFT.data[cid];
+  const line = (text, cls) => `<div class="${cls || 'md-snd-cnt'}">${escapeHtml(text)}</div>`;
+  const opts = SHIFT_BACK.map((t, i) => `<option value="${i}"${i === SHIFT.back ? ' selected' : ''}>${t}</option>`).join('');
+  let out = `<div class="md-zone__row"><span class="md-lbl">отчёт за смену</span>${mdHelp('Смены 08–20 и 20–08. Загрузка — «засыпка», названная моделью. Простой — без засыпки дольше, чем задано выше. Пока звук не принимался — «нет данных», а не простой.')}</div>
+    <div class="md-zone__row"><select ${a} data-f="shift_back" title="Какая смена">${opts}</select><button type="button" class="btn-secondary md-x" ${a} data-f="shift_csv">CSV</button></div>`;
+  if (!r) return out + line('считаю…');
+  if (r.error) return out + line(r.error, 'md-snd-err');
+  out += line(r.title) + line('загрузок ' + r.loads + ' · в час ' + shiftNum(r.per_hour) + ' · цикл ' + (r.cycle_s ? r.cycle_s + ' с' : '–'), 'md-voice__last') +
+    line('простоев ' + r.stall_count + ' · всего ' + r.stall_minutes + ' мин');
+  out += r.stalls.slice(-5).reverse().map((s) => line(shiftClock(s.from) + '–' + (s.open ? 'идёт' : shiftClock(s.to)) + ' · ' + shiftNum(s.minutes) + ' мин' + (s.kind === 'простой' ? '' : ' · ' + s.kind))).join('');
+  if (r.no_data_minutes) out += line('звук не принимался ' + r.no_data_minutes + ' мин', 'md-snd-err');
+  if (r.unknown_minutes) out += line('за ' + r.unknown_minutes + ' мин смены приём не отмечался (записи до обновления)');
+  return out;
+}
+
+function voiceReportPaint(force) {
+  document.querySelectorAll('#mdBody [data-shift]').forEach((el) => {
+    if (!force && el.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;     // открытый список не перерисовываем
+    const html = voiceReportHtml(el.dataset.shift);
+    if (el._html !== html) { el.innerHTML = html; el._html = html; }
+  });
+}
+
+async function voiceReportRefresh(force) {
+  const cams = new Set(Array.from(document.querySelectorAll('#mdBody [data-shift]'), (c) => c.dataset.shift));
+  if (!cams.size || SHIFT.busy) return;
+  SHIFT.busy = true;
+  try {
+    for (const cid of cams) {
+      if (!force && Date.now() - (SHIFT.at[cid] || 0) < SHIFT_EVERY_MS) continue;
+      SHIFT.at[cid] = Date.now();
+      const back = SHIFT.back;
+      const r = await mvApi('/api/voice/report?camera=' + encodeURIComponent(cid) + '&back=' + back + '&stall_min=' + voiceReportStall(cid));
+      if (back !== SHIFT.back) { SHIFT.at[cid] = 0; continue; }       // пока шёл ответ, выбрали другую смену
+      SHIFT.data[cid] = r && r.stalls ? r : { error: r && r.error === 'HTTP 404' ? 'обновите Voice_Service' : 'Voice_Service не запущен' };
+    }
+  } finally { SHIFT.busy = false; }
+  voiceReportPaint(force);
+}
+
+function shiftOn(t) {
+  const f = t.dataset.f, cid = t.dataset.cam;
+  if (f === 'shift_back') {
+    SHIFT.back = Number(t.value) || 0;
+    SHIFT.data = {}; SHIFT.at = {};
+    voiceReportPaint(true);
+    voiceReportRefresh(true);
+    return true;
+  }
+  if (f === 'shift_csv') {
+    window.location.href = '/api/voice/report.csv?camera=' + encodeURIComponent(cid) + '&back=' + SHIFT.back + '&stall_min=' + voiceReportStall(cid) +
+      '&name=' + encodeURIComponent((mvCam(cid) || {}).name || cid);
+    return true;
+  }
+  return false;
+}
+
+// ---------- «Сбор данных»: ZIP для разбора ----------
+const packSize = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' ГБ' : Math.max(1, Math.round(b / 1048576)) + ' МБ');
+
+function packHtml(cid) {
+  const s = PACK.s || {}, run = s.state === 'running', a = `data-md="snd" data-cam="${escapeHtml(cid)}"`;
+  const line = (text, cls) => `<div class="${cls || 'md-snd-cnt'}">${escapeHtml(text)}</div>`;
+  const opts = [[3, '3 суток'], [1, 'сутки'], [0, 'всё']].map(([v, t]) => `<option value="${v}"${v === PACK.days ? ' selected' : ''}>${t}</option>`).join('');
+  const box = (f, on, text) => `<label class="md-lbl md-pack__chk"><input type="checkbox" ${a} data-f="${f}"${on ? ' checked' : ''}${run ? ' disabled' : ''} /> ${text}</label>`;
+  let out = `<div class="md-zone__row"><span class="md-lbl">сбор данных</span>${mdHelp(PACK_HELP)}</div>
+    <div class="md-zone__row"><select ${a} data-f="pack_days" title="За какое время брать звук"${run ? ' disabled' : ''}>${opts}</select>
+      <button type="button" class="btn-secondary md-x" ${a} data-f="${run ? 'pack_cancel' : 'pack_start'}">${run ? 'Отмена' : 'Сбор данных'}</button></div>
+    <div class="md-zone__row">${box('pack_video', PACK.video, 'видеоклипы')}${box('pack_model', PACK.model, 'модель')}</div>`;
+  if (run) {
+    out += `<div class="md-pack__bar" role="progressbar" aria-valuenow="${s.percent}" aria-valuemin="0" aria-valuemax="100"><i style="width:${s.percent}%"></i></div>` +
+      line(s.percent + ' % · ' + s.step + (s.total_bytes ? ' · ' + packSize(s.done_bytes) + ' из ' + packSize(s.total_bytes) : ''));
+  } else if (s.state === 'done' && s.file) {
+    out += `<div class="md-zone__row"><button type="button" class="btn-primary md-x" ${a} data-f="pack_get">Скачать ZIP</button><span class="md-lbl">${packSize(s.size)}</span></div>` +
+      line(s.folder + '\\' + s.file);
+  } else if (s.state === 'cancelled') out += line(s.step);
+  if (PACK.msg) out += line(PACK.msg, 'md-snd-err');
+  if (s.state === 'error') out += line(s.error, 'md-snd-err');
+  if (!run) out += (s.warnings || []).slice(0, 6).map((w) => line('не взято: ' + w, 'md-snd-err')).join('');
+  return out;
+}
+
+function packPaint(force) {
+  document.querySelectorAll('#mdBody [data-pack]').forEach((el) => {
+    // открытый список периода не перерисовываем под рукой
+    if (!force && el.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
+    const html = packHtml(el.dataset.pack);
+    if (el._html !== html) { el.innerHTML = html; el._html = html; }
+  });
+}
+
+// пока идёт сбор — раз в секунду, иначе раз в 10 с (зовёт voiceRefresh, пока блок на экране)
+async function packRefresh(force) {
+  if (!document.querySelector('#mdBody [data-pack]') || PACK.busy) return;
+  const every = PACK.s && PACK.s.state === 'running' ? 900 : 10000;
+  if (!force && Date.now() - PACK.at < every) return;
+  PACK.busy = true;
+  try {
+    const r = await mvApi('/api/datapack');
+    if (r && r.state) PACK.s = r;
+    PACK.at = Date.now();
+  } finally { PACK.busy = false; }
+  packPaint();
+}
+
+async function packSend(path, body) {
+  PACK.msg = '';
+  const r = await mvApi(path, { method: 'POST', body: JSON.stringify(body || {}), headers: { 'Content-Type': 'application/json' } });
+  if (r && r.state) PACK.s = r;
+  else PACK.msg = (r && (r.error || r.detail)) || 'нет ответа';
+  PACK.at = 0;
+  packPaint(true);
+  packWatch();
+}
+
+// свой таймер на время сбора: полоса должна двигаться, даже если звуку камеры нечего обновлять
+function packWatch() {
+  clearTimeout(PACK.timer);
+  if (!PACK.s || PACK.s.state !== 'running') return;
+  PACK.timer = setTimeout(async () => { await packRefresh(true); packWatch(); }, 1000);
+}
+
+function packOn(t) {
+  const f = t.dataset.f;
+  if (f === 'pack_days') { PACK.days = Number(t.value); return true; }
+  if (f === 'pack_video') { PACK.video = t.checked; return true; }
+  if (f === 'pack_model') { PACK.model = t.checked; return true; }
+  if (f === 'pack_start') { packSend('/api/datapack', { days: PACK.days, video: PACK.video, model: PACK.model }); return true; }
+  if (f === 'pack_cancel') { packSend('/api/datapack/cancel'); return true; }
+  if (f === 'pack_get') { if (PACK.s && PACK.s.file) window.location.href = '/api/datapack/file?name=' + encodeURIComponent(PACK.s.file); return true; }
+  return false;
+}
+
 // не чаще раза в 3 с и только пока блок на экране (зовёт mdSndPaint)
 async function voiceRefresh(force) {
   voiceTrendRefresh(force);
+  packRefresh();
+  voiceReportRefresh();
   const boxes = Array.from(document.querySelectorAll('#mdBody [data-voice]'));
   if (!boxes.length || VOICE.busy || (!force && Date.now() - VOICE.at < 3000)) return;
   VOICE.busy = true;
@@ -256,6 +414,8 @@ async function voiceUpload(file) {
 // кнопки блока; true — событие наше
 function mdOnVoice(t) {
   const f = t.dataset.f;
+  if (f && f.startsWith('pack_')) return packOn(t);
+  if (f && f.startsWith('shift_')) return shiftOn(t);
   if (f === 'voice_win') {
     voiceWin = Number(t.value) || voiceWin;
     try { localStorage.setItem(VOICE_WIN_KEY, String(voiceWin)); } catch (err) { /* не критично */ }

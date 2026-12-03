@@ -41,9 +41,10 @@ HIST_S = 180                     # сколько секунд уровня от
 STALL_S = 20.0                   # звука нет дольше — ffmpeg перезапускается
 PENDING_MAX = 600                # столько секунд истории держим в памяти, если диск не успевает
 SILENT_DB = -100.0               # тише этого — не звук, а нули (микрофон камеры выключен): в фон не берём
-STAGE_NAMES = {"listen": "слушаю фон", "wait": "ожидание", "drop": "сброс", "load": "засыпка", "noise": "долгий шум"}
-HIST_STAGES = ("wait", "drop", "load", "noise")     # номер этапа в истории (таблица sound); при прореживании берётся больший
-DEFAULT_CODES = {"wait": 0, "drop": 1, "load": 2}
+STAGE_NAMES = {"listen": "слушаю фон", "wait": "ожидание", "drop": "сброс", "load": "засыпка", "noise": "долгий шум", "novoice": "Voice не отвечает", "stall": "печь не грузит"}
+HIST_STAGES = ("wait", "drop", "load", "noise", "stall")     # номер этапа в истории (таблица sound); при прореживании берётся больший
+DEFAULT_CODES = {"wait": 0, "drop": 1, "load": 2, "stall": 3}
+STALL_MIN = 6.0                  # минут без засыпки — «печь не грузит» (по Voice_Service); 0 — не считать
 _WINDOW = np.hanning(NFFT).astype(np.float32)
 _STARTS = (0, (BLOCK - NFFT) // 2, BLOCK - NFFT)
 _LOW = int(LOW_HZ * NFFT / SR)
@@ -305,16 +306,24 @@ class Listener(threading.Thread):
                     "error": "" if ok else (self.error or "подключаюсь")}
 
 
-def group_state(group: dict, listener: Optional[Listener], now: float, blocked: str = "") -> dict:
-    """Запись группы «этапы по звуку» в состоянии камеры: value — код для ПЛК; self_alive — значение считается и без картинки."""
+def group_state(group: dict, listener: Optional[Listener], now: float, blocked: str = "", voice=None, cid: str = "") -> dict:
+    """Запись группы «этапы по звуку» в состоянии камеры: value — код для ПЛК; self_alive — значение считается и без картинки.
+    voice (voice_stages.VoiceStages) — этап, счётчики сбросов и засыпок берутся у Voice_Service; громкость остаётся только уровнем на графике."""
     if listener is None:
         s = {"stage": None, "stage_name": "нет звука", "since_s": 0, "level": None, "series": [], "drops": 0, "loads": 0, "drop_ago_s": None,
              "error": blocked or "подключаюсь"}
     else:
         s = listener.snapshot(now)
+        if voice is not None and s["stage"] is not None:          # звук идёт: что это за этап, решает модель, а не громкость
+            v = voice.state(cid or listener.cid, now, float(group.get("stall_min", STALL_MIN)) * 60)
+            deaf = v["answers"] and not v["ok"]                  # отвечает, но не слышит камеру или без модели
+            s = {**s, "stage": v["stage"], "stage_name": "нет данных Voice" if deaf else STAGE_NAMES[v["stage"]],
+                 "since_s": int(max(0.0, now - v["since"])) if v["since"] else 0,
+                 "drops": v["drops"], "loads": v["loads"], "drop_ago_s": None if v["last_drop"] is None else int(max(0.0, now - v["last_drop"])),
+                 "voice": v["ok"], "error": "" if v["ok"] else v["error"] if deaf else "Voice_Service не отвечает"}
     code = group["codes"]
     stage = s["stage"]
-    value = code.get(stage, code["wait"]) if stage else 0       # «слушаю» и «долгий шум» — код ожидания, нет звука — 0
+    value = code.get(stage, DEFAULT_CODES.get(stage, code["wait"])) if stage else 0       # «слушаю» и «долгий шум» — код ожидания, нет звука — 0
     return {"id": group["id"], "name": group["name"], "type": "kiln_sound", "value": int(value), "bits": [int(stage == "drop"), int(stage == "load")],
             "threshold": group["threshold_db"], "self_alive": stage is not None, **s}
 
@@ -323,8 +332,8 @@ class SoundHub:
     """Слушатели камер: следит за настройками (камера включена и у неё есть вычисление по звуку) и отдаёт состояния групп."""
 
     def __init__(self, cameras: Callable[[], list], ffmpeg: Callable[[], Optional[str]] = vr.find_ffmpeg, tick_s: float = 2.0,
-                 sink: Optional[Callable] = None):
-        self.cameras, self.ffmpeg, self.tick_s, self.sink = cameras, ffmpeg, tick_s, sink
+                 sink: Optional[Callable] = None, voice=None):
+        self.cameras, self.ffmpeg, self.tick_s, self.sink, self.voice = cameras, ffmpeg, tick_s, sink, voice
         self.listeners: dict[str, Listener] = {}
         self._blocked = ""
         self._lock = threading.RLock()
@@ -373,7 +382,7 @@ class SoundHub:
         if not g:
             return []
         blocked = "КЗ камеры выключено" if not cam.get("enabled", True) else self._blocked
-        return [group_state(g, self.listeners.get(cam["id"]), time.time() if now is None else now, blocked)]
+        return [group_state(g, self.listeners.get(cam["id"]), time.time() if now is None else now, blocked, self.voice, cam["id"])]
 
     def _loop(self):
         while not self._halt.is_set():

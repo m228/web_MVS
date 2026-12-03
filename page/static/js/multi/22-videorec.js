@@ -12,7 +12,7 @@ function vrHtml(cam) {
         ${mdField('Писать на диск', '<label class="switch-toggle md-sw md-sw--sm"><span class="switch"><input type="checkbox" data-vr="on" disabled /><span class="switch-track"></span></span></label>')}
         ${mdField('Поток', `<select data-vr="stream" disabled>${mdSel([['sub', 'второй (меньше места)'], ['main', 'основной']], 'sub')}</select>`)}
         ${mdField('Кадров/с в файле', '<input type="number" data-vr="fps" min="1" max="25" step="1" disabled />')}
-        ${mdField('Лимит на все записи, ГБ', '<input type="number" data-vr="limit_gb" min="1" max="10000" step="1" disabled />', 'Общий на все камеры. Когда записи его превышают, удаляются самые старые куски.')}
+        ${mdField('Лимит на все записи, ГБ', '<input type="number" data-vr="limit_gb" min="1" max="10000" step="1" disabled />', 'Общий на все камеры. Когда записи его превышают, удаляются самые старые куски. Звуковые файлы за последние 14 суток в лимит не входят и им не удаляются.')}
         ${mdField('Область кадра', '<span class="vr-area"><span id="vrAreaTxt">—</span><button type="button" class="btn-secondary md-x" data-vr="pick" disabled>Выбрать</button><button type="button" class="btn-secondary md-x" data-vr="full" hidden>Весь кадр</button></span>', '', 'md-wide')}
         ${mdField('Что хранить', `<select data-vr="keep" disabled>${mdSel([['all', 'всё видео'], ['events', 'видео только вокруг событий']], 'all')}</select>`, 'Закрытый кусок разбирается: остаются видео вокруг движения в окнах и громких звуков и весь звук отдельным файлом. Если судить нечем (камера не анализировалась, звука нет), кусок остаётся целиком.', 'md-wide')}
         ${mdField('Секунд до события', '<input type="number" data-vr="pre_s" min="0" max="120" step="1" disabled />', '', 'vr-trim')}
@@ -63,7 +63,7 @@ function vrPaint() {
   else if (c.on && c.error) { text = 'не пишется: ' + c.error; cls = 'is-bad'; }
   else if (c.on) { text = 'подключаюсь…'; cls = 'is-warn'; }
   const kind = c.keep === 'events' ? ' · файлов: ' + c.files + ' (отрезков ' + c.clips + ', полных кусков ' + c.full + '), ' : ' · кусков: ' + c.files + ', ';
-  state.textContent = text + kind + vrSize(c.size_mb) + ' · все камеры: ' + vrSize(d.total_mb) + ' из ' + vrNum(d.limit_gb) + ' ГБ'
+  state.textContent = text + kind + vrSize(c.size_mb) + ' · все камеры: ' + vrSize(d.total_mb - (d.audio_kept_mb || 0)) + ' из ' + vrNum(d.limit_gb) + ' ГБ' + (d.audio_kept_mb ? ' + звук за ' + d.audio_keep_days + ' суток: ' + vrSize(d.audio_kept_mb) : '')
     + (d.free_gb == null ? '' : ' · свободно на диске ' + vrNum(d.free_gb) + ' ГБ');
   state.className = 'vr-state net-hint ' + cls;
   const warn = mdEl('vrWarn');
@@ -117,8 +117,8 @@ function vrBind() {
       e.target.value = name === 'limit_gb' ? (VR.data ? VR.data.limit_gb : '') : (cur ? cur[name] : '');
       return;
     }
-    if (name === 'limit_gb' && VR.data && Number(e.target.value) * 1024 < VR.data.total_mb
-      && !confirm('Записей уже ' + vrSize(VR.data.total_mb) + '. С лимитом ' + vrNum(e.target.value) + ' ГБ самые старые куски удалятся сразу и без возврата. Уменьшить?')) {
+    if (name === 'limit_gb' && VR.data && Number(e.target.value) * 1024 < VR.data.total_mb - (VR.data.audio_kept_mb || 0)
+      && !confirm('Записей уже ' + vrSize(VR.data.total_mb - (VR.data.audio_kept_mb || 0)) + '. С лимитом ' + vrNum(e.target.value) + ' ГБ самые старые куски удалятся сразу и без возврата. Уменьшить?')) {
       e.target.value = VR.data.limit_gb;
       return;
     }

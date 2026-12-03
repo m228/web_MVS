@@ -1,15 +1,17 @@
 // ---------- КЗ: звук камеры в раскрытой карточке — колонка «Звук», график уровня с этапами, карточка камеры без окон ----------
 // Микрофон у камеры один: колонка во всех её окнах показывает одно и то же вычисление «этапы по звуку» (группа kiln_sound).
 // Уровень по секундам и этап копит сервис движения (data\motion.db) и отдаёт в /api/motion/history полем sound.
-const MD_SND_STAGE = ['ожидание', 'сброс', 'засыпка', 'долгий шум'];          // номер этапа из истории звука
-const MD_SND_COLOR = ['#64748b', '#f59e0b', '#4ade80', '#a78bfa'];
-const MD_SND_KEY = { drop: 1, load: 2, noise: 3 };                            // этап из состояния камеры → тот же номер
+const MD_SND_STAGE = ['ожидание', 'сброс', 'засыпка', 'долгий шум', 'печь не грузит'];          // номер этапа из истории звука
+const MD_SND_COLOR = ['#64748b', '#f59e0b', '#4ade80', '#a78bfa', '#ef4444'];
+const MD_SND_KEY = { drop: 1, load: 2, noise: 3, stall: 4 };                            // этап из состояния камеры → тот же номер
 const MD_SND_THR = 30;
+const MD_SND_STALL = 6;                                                       // минут без засыпки — «печь не грузит»; 0 — не считать
+const mdSndStallMin = (g) => (g && g.stall_min != null ? g.stall_min : MD_SND_STALL);
 const MD_SND_HELP = 'Звук камеры: уровень в полосе камней (2–8 кГц) над фоном. Громче порога не меньше 1 с — событие: первое — сброс, следующее через 8–45 с — засыпка. Картинка не нужна — работает и ночью. Первые 30 с слушает фон.\n' +
   'Микрофон у камеры один: настройка общая для всех её окон. В ПЛК этап пишет сценарий (вкладка «ПЛК»), коды этапов — там же, в вычислении «этапы по звуку».\n' +
-  'График — по секундам, пунктир — порог; полоска под ним: жёлтый — сброс, зелёный — засыпка, фиолетовый — долгий шум, серый — ожидание. Хранится вместе с трендами.\n' +
+  'График — по секундам, пунктир — порог; полоска под ним: жёлтый — сброс, зелёный — засыпка, красный — печь не грузит, серый — ожидание. Хранится вместе с трендами.\n' +
   'Если работает Voice_Service, цветные полосы на графике и подписи печей — по модели; полоска снизу — этап по громкости, он и пишется в ПЛК.';
-const MD_SND_LEGEND = `<span class="md-snd-lg">${[1, 2].map((i) => `<span><i style="background:${MD_SND_COLOR[i]}"></i>${MD_SND_STAGE[i]}</span>`).join('')}</span>`;
+const MD_SND_LEGEND = `<span class="md-snd-lg">${[1, 2, 4].map((i) => `<span><i style="background:${MD_SND_COLOR[i]}"></i>${MD_SND_STAGE[i]}</span>`).join('')}</span>`;
 
 const mdSndGroup = (cam) => ((cam && cam.groups) || []).find((g) => g.type === 'kiln_sound') || null;
 // окна — зоны с карточкой «движение / яркость»; палки, уровнемеры, стёкла уровня и стаканы окнами не считаются
@@ -28,6 +30,7 @@ function mdSndColHtml(cam) {
   const v = (name) => `data-sv="${name}" data-sndcam="${c}"`;
   return `<div class="md-zr__col md-sndcol">${mdSndSwitch(cam, a)}` + (g ? `
         <div class="md-zone__row"><span class="md-lbl" title="На сколько звук должен быть громче фона, чтобы это было событием">порог</span>${mdNum(a + ' data-f="thr"', g.threshold_db || MD_SND_THR, 'min="10" max="60" step="1"')}<span class="md-lbl">дБ над фоном</span></div>
+        <div class="md-zone__row"><span class="md-lbl" title="Если с последней засыпки прошло больше — «печь не грузит» (и код этапа в ПЛК). 0 — не считать. Считается по Voice_Service">простой</span>${mdNum(a + ' data-f="stall"', mdSndStallMin(g), 'min="0" max="240" step="1"')}<span class="md-lbl">мин</span></div>
         <div class="md-zone__row"><span class="md-snd-pill" ${v('pill')}>–</span><span class="md-lbl" ${v('lvl')}></span></div>
         <div class="md-gl md-gl--wide"><i ${v('bar')}></i></div>
         <div class="md-snd-cnt" ${v('cnt')}></div>
@@ -65,6 +68,15 @@ function mdSndCardHtml(cam) {
 function mdOnSound(t, cam) {
   if (mdOnVoice(t)) return;
   const g = mdSndGroup(cam);
+  if (t.dataset.f === 'stall') {
+    if (!g) return;
+    const v = parseFloat(t.value);
+    const min = Number.isFinite(v) ? Math.min(240, Math.max(0, v)) : MD_SND_STALL;
+    mdEdit(() => { g.stall_min = min; }, false);
+    document.querySelectorAll('#mdBody input[data-md="snd"][data-f="stall"]').forEach((i) => { if (i.dataset.cam === cam.id) i.value = min; });
+    voiceReportRefresh(true);
+    return;
+  }
   if (t.dataset.f === 'thr') {
     if (!g) return;
     const v = parseFloat(t.value);
@@ -82,7 +94,7 @@ function mdOnSound(t, cam) {
     if (!mdHasWindows(cam)) MD.open['snd~' + cam.id] = true;
     mdEdit(() => {
       cam.groups = (cam.groups || []).concat([{ id: 'g' + n, name: 'Этапы по звуку', type: 'kiln_sound', zones: [], out: null,
-        threshold_db: MD_SND_THR, codes: Object.fromEntries(MD_SOUND_STAGES.map(([k, , d]) => [k, d])) }]);
+        threshold_db: MD_SND_THR, stall_min: MD_SND_STALL, codes: Object.fromEntries(MD_SOUND_STAGES.map(([k, , d]) => [k, d])) }]);
     }, true);
     return;
   }
@@ -117,7 +129,7 @@ function mdSndPaint(cam) {
   const text = {
     num: level == null ? '–' : String(Math.round(level)),
     pill: live ? stage + ' · ' + mdKilnTime(s.since_s) : stage,
-    head: stage,
+    head: code === 4 ? stage + ' · ' + mdKilnTime(s.since_s) : stage,
     lvl: level == null ? (live ? 'копится фон' : '') : Math.round(level) + ' дБ над фоном',
     cnt: s ? 'сбросов ' + s.drops + ' · засыпок ' + s.loads + (s.drop_ago_s == null ? '' : ' · сброс ' + mdKilnTime(s.drop_ago_s) + ' назад') : '',
     err: !MV.online ? 'сервис КЗ не запущен' : s && !live ? s.error || 'нет звука' : '',
@@ -128,7 +140,7 @@ function mdSndPaint(cam) {
     if (name === 'bar') el.innerHTML = gauge;
     else el.textContent = text[name];
     if (name === 'pill') el.dataset.s = live ? String(code) : 'off';
-    if (name === 'head') el.closest('.md-zr').dataset.st = !live ? 'e' : code === 3 ? 'p' : code ? 'm' : 'i';
+    if (name === 'head') el.closest('.md-zr').dataset.st = !live || code === 4 ? 'e' : code === 3 ? 'p' : code ? 'm' : 'i';
   });
 }
 

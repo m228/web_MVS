@@ -1467,7 +1467,7 @@ function mdBindPlc() {
 const MD_GROUP_TYPES = { sum: 'сумма зон', monotonic: 'уровень снизу вверх', worktimer: 'наработка за окно', mirror: 'синхронность валов', level: 'уровень жидкости', kiln: 'этапы печи', kiln_sound: 'этапы по звуку' };
 // этапы печи по картинке и по звуку: оба — число-код этапа
 const mdIsKilnType = (t) => t === 'kiln' || t === 'kiln_sound';
-const MD_SOUND_STAGES = [['wait', 'Ожидание', 0], ['drop', 'Сброс', 1], ['load', 'Засыпка', 2]];
+const MD_SOUND_STAGES = [['wait', 'Ожидание', 0], ['drop', 'Сброс', 1], ['load', 'Засыпка', 2], ['stall', 'Печь не грузит', 3]];
 const mdSoundCodes = (g) => MD_SOUND_STAGES.map(([k, t, d]) => t.toLowerCase() + ' ' + mdKilnCode(g, k, d)).join(' · ');
 // этапы печи: [ключ этапа, подпись, код в ПЛК по умолчанию]
 const MD_KILN_STAGES = [['wait_drop', 'Ждём сброс', 0], ['drop', 'Сброс', 1], ['wait_load', 'Ждём засыпку', 0], ['load', 'Засыпка', 2], ['wait_rot', 'Ждём прокрутку', 0], ['rot', 'Прокрутка', 3]];
@@ -1681,7 +1681,8 @@ function mdOnGroup(t) {
     }
     if (type === 'kiln_sound') {
       const thr = parseFloat(mdEl('geSndThr').value);
-      Object.assign(ng, { threshold_db: Number.isFinite(thr) ? Math.min(60, Math.max(10, thr)) : 30,
+      Object.assign(ng, { stall_min: old && old.stall_min != null ? old.stall_min : 6,        // правится в колонке «Звук»
+        threshold_db: Number.isFinite(thr) ? Math.min(60, Math.max(10, thr)) : 30,
         codes: Object.fromEntries([...document.querySelectorAll('#mdGe input[data-snd]')].map((x) => {
           const v = parseInt(x.value, 10), d = MD_SOUND_STAGES.find(([k]) => k === x.dataset.snd)[2];
           return [x.dataset.snd, Number.isFinite(v) ? v : d];

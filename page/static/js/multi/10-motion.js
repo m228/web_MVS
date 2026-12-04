@@ -605,9 +605,9 @@ function initClarityDrag() {
   }, true);
 }
 
-// ---------- быстрое обновление разметки на плитках с палками (~8 Гц) ----------
+// ---------- быстрое обновление разметки на плитках с палками и лентой (~8 Гц) ----------
 // Полный /state с секундным шагом остаётся для всего остального; тут только состояние одной камеры и только для плиток,
-// где есть палки валов. Запросы идут строго по очереди, на скрытой вкладке — пауза.
+// где есть палки валов или лента по клеткам. Запросы идут строго по очереди, на скрытой вкладке — пауза.
 const MV_FAST_MS = 125;
 function mvFastTiles() {
   const out = [];
@@ -616,7 +616,7 @@ function mvFastTiles() {
     const cam = mvCam(tile.serial);
     if (!cam || !cam.enabled) return;
     const pairs = typeof shPairsOfCamera === 'function' && shPairsOfCamera(cam.id).length > 0;
-    if (pairs || cam.zones.some((z) => z.enabled !== false && z.type === 'cycle')) out.push({ i, id: cam.id, pairs });
+    if (pairs || cam.zones.some((z) => z.enabled !== false && (z.type === 'cycle' || z.type === 'belt'))) out.push({ i, id: cam.id, pairs });
   });
   return out;
 }

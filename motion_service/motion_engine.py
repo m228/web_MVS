@@ -10,7 +10,8 @@
 Зона type=motion активна при ВЫСОКОЙ метрике (движется), type=presence — при НИЗКОЙ (густой ровный жом гасит поток).
 
 Группы зон (groups): level — уровень жидкости по маске YOLO-модели и зонам-стёклам (motion_level.py, декантатор); sum — сколько зон активно; monotonic — уровень снизу вверх (верхнее окно полное → нижние тоже, шахта);
-worktimer — сколько секунд (в % окна) за последнее окно были активны зоны (лента жома).
+worktimer — сколько секунд (в % окна) за последнее окно были активны зоны (лента жома); agg=fill (только зоны-ленты) — секунды по наполнению:
+полсекунды за секунду, в которую жом занимал половину ленты.
 Зона type=belt — лента по клеткам (motion_belt.py): бит «жом идёт», занято %, состояние пусто / стоит / идёт.
 
 Выход в ПЛК описывается полями out у зоны / группы / камеры (status_out), compute_writes() превращает состояние в список записей.
@@ -119,6 +120,7 @@ FILL_RING_MARGIN = 1.0                 # «металл вокруг окна» 
 FILL_RING_GAP = 0.25                   # рамка окна (доля высоты), которая в металл не входит
 GROUP_OUT_KINDS = ("holding", "bits", "coils")
 AGGS = ("any", "majority", "all")
+AGG_FILL = "fill"                      # наработка по наполнению ленты: секунда весит долю занятых клеток
 CAMERA_ROWS = ("", "lower", "upper")           # ряд валов камеры: не задан / нижний (Н) / верхний (В) — для разностей валов (motion_shafts.py)
 SHAFT_IDS = ("nl", "np", "vl", "vp")           # НЛВ, НПВ, ВЛВ, ВПВ
 PAIR_IDS = ("nlr", "vlr", "lnv", "rnv")        # НЛВ–НПВ, ВЛВ–ВПВ, НЛВ–ВЛВ, НПВ–ВПВ
@@ -680,7 +682,7 @@ def _norm_cycle(z: dict, zid: str, where: str) -> dict:
     }
 
 
-def _norm_group(g: dict, cam_id: str, zone_ids: list, cycle_ids=(), level_ids=(), kiln_zones=None) -> dict:
+def _norm_group(g: dict, cam_id: str, zone_ids: list, cycle_ids=(), level_ids=(), kiln_zones=None, belt_ids=()) -> dict:
     gid = str(g.get("id") or "")
     if not ID_RE.match(gid):
         raise ValueError("камера %s: id группы %r — только латиница, цифры, _ и -" % (cam_id, gid))
@@ -774,8 +776,10 @@ def _norm_group(g: dict, cam_id: str, zone_ids: list, cycle_ids=(), level_ids=()
         out["order"] = order
     if gtype == "worktimer":
         agg = g.get("agg", "any")
-        if agg not in AGGS:
-            raise ValueError("%s: agg %r не из %s" % (where, agg, list(AGGS)))
+        if agg not in AGGS + (AGG_FILL,):
+            raise ValueError("%s: agg %r не из %s" % (where, agg, list(AGGS + (AGG_FILL,))))
+        if agg == AGG_FILL and any(x not in belt_ids for x in zs):
+            raise ValueError("%s: «по наполнению» считается только по зонам-лентам" % where)
         out.update(window_s=_num(g.get("window_s", 60), where + ".window_s", 1, 86400, True),
                    min_active=_num(g.get("min_active", 1), where + ".min_active", 1, len(zs), True),
                    agg=agg,
@@ -921,7 +925,8 @@ def normalize_camera(c: dict) -> dict:
     cycle_ids = [z["id"] for z in zones if z["type"] == "cycle"]
     level_ids = [z["id"] for z in zones if z["type"] == "level"]
     kiln_zones = {z["id"]: z for z in zones if z["type"] == "motion" and z.get("motion", True)}
-    groups = [_norm_group(g, cid, ids, cycle_ids, level_ids, kiln_zones) for g in (c.get("groups") or [])]
+    belt_ids = [z["id"] for z in zones if z["type"] == "belt"]
+    groups = [_norm_group(g, cid, ids, cycle_ids, level_ids, kiln_zones, belt_ids) for g in (c.get("groups") or [])]
     gids = [g["id"] for g in groups]
     if len(set(gids)) != len(gids):
         raise ValueError("камера %s: id групп повторяются" % cid)
@@ -2491,18 +2496,21 @@ class Hysteresis:
 
 class WorkTimer:
     """Наработка: сколько секунд из последнего окна зона была активна (посекундная сетка). agg решает, считать ли
-    секунду рабочей по кадрам внутри неё: any — хватает одного кадра, majority — не меньше половины, all — все."""
+    секунду рабочей по кадрам внутри неё: any — хватает одного кадра, majority — не меньше половины, all — все.
+    fill — на вход идёт доля 0..1, секунда весит среднее по своим кадрам; в сумму идут только законченные секунды."""
 
     def __init__(self, window: int, agg: str = "any"):
         self.window = max(1, int(window))
         self.slots = deque(maxlen=self.window)
         self.cur_sec = None
         self.act = self.tot = 0
-        self.agg = agg if agg in AGGS else "any"
+        self.agg = agg if agg in AGGS + (AGG_FILL,) else "any"
 
     def _worked(self, act, tot):
         if tot == 0:
-            return False
+            return 0
+        if self.agg == AGG_FILL:
+            return act / tot
         if self.agg == "all":
             return act == tot
         if self.agg == "majority":
@@ -2514,7 +2522,7 @@ class WorkTimer:
         self.cur_sec = None
         self.act = self.tot = 0
 
-    def update(self, now: float, active: bool) -> int:
+    def update(self, now: float, active) -> float:
         sec = int(now)
         if self.cur_sec is None:
             self.cur_sec = sec
@@ -2526,8 +2534,9 @@ class WorkTimer:
             self.cur_sec = sec
             self.act = self.tot = 0
         self.tot += 1
-        if active:
-            self.act += 1
+        self.act += active if self.agg == AGG_FILL else bool(active)
+        if self.agg == AGG_FILL:                       # незаконченную секунду не добавляем: на полном окне она была бы лишней
+            return min(self.window, sum(self.slots))
         total = sum(1 for s in self.slots if s) + (1 if self._worked(self.act, self.tot) else 0)
         return min(self.window, total)
 
@@ -2777,7 +2786,10 @@ class CameraEngine:
             elif g["type"] == "sum":
                 value = sum(gb.values())
             else:
-                active = sum(gb.values()) >= g["min_active"]
+                if g["agg"] == AGG_FILL:
+                    active = sum(self._belt_load(zid) for zid in g["zones"]) / len(g["zones"])
+                else:
+                    active = sum(gb.values()) >= g["min_active"]
                 if alive and update_timers:
                     sec = self.timers[g["id"]].update(now, active)
                 else:
@@ -2787,6 +2799,11 @@ class CameraEngine:
                            "bits": [int(gb[zid]) for zid in g["zones"]]})
         return {"ts": now, "alive": alive, "reason": reason, "frame_wh": list(self.frame_wh) if self.frame_wh else None,
                 "zones": zones, "groups": groups}
+
+    def _belt_load(self, zid: str) -> float:
+        """Наполнение ленты идущим жомом, 0..1: доля занятых клеток; лента не движется (порог «идёт от») — 0."""
+        b = self.belts.get(zid)
+        return b.fill_pct / 100.0 if b and b.ready and b.move_bit else 0.0
 
     def _kiln_group(self, g: dict, bits: dict, zones: dict, now: float, alive: bool) -> dict:
         """Этапы печи: «движется» — хоть одна зона группы, вид окна — у зон с этим признаком. value — код этапа для ПЛК,

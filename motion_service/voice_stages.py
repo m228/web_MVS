@@ -7,7 +7,9 @@
 Простой «печь не грузит» (stall): от последней своей засыпки прошло больше stall_s. Считается только пока Voice слышит камеру: не отвечает,
 не слышит звук или без модели — это «нет данных», а не простой, и отсчёт начинается заново с того момента, как Voice снова слушает.
 «Печь, вероятно, полная»: два сброса в пределах DOUBLE_S — колокол не смог опуститься и открывался повторно (10 из 10 двойных сбросов
-01–03.12, прослушаны на слух; с уровнемером не сверялось). Пометка держится до следующего обычного сброса; на код в ПЛК не влияет.
+01–03.12, прослушаны на слух; с уровнемером не сверялось). Повторный сброс считается, только если он не короче FULL_MIN_S и назван
+с уверенностью от FULL_MIN_CONF: 04.12 07:37 довесок (1,3 с, 60 %) назвали вторым сбросом, а у тех десяти повтор был от 4,4 с и от 99 %.
+Пометка держится до следующего обычного сброса; на код в ПЛК не влияет.
 
 Засыпка взята за основу, потому что на сверке со SCADA 03.12 она совпала с ходом скипа 52 раза из 52. Сбросы: два в пределах DOUBLE_S —
 один (затвор открывали в два приёма), тише DROP_MIN_DB над фоном — не сброс (подтверждённый ложный был 31 дБ, настоящие от 38).
@@ -34,6 +36,7 @@ CLASS_STAGE = {"1_pervyj": "drop", "2_vtoroj": "load"}
 STAGE_CODE = {"wait": 0, "drop": 1, "load": 2, "stall": 4}      # номер этапа в истории (таблица sound), как HIST_STAGES в motion_sound
 DOUBLE_S = 25.0               # сбросы (засыпки) не дальше этого друг от друга считаются одним
 DROP_MIN_DB = 35.0            # «сброс» тише — не считаем
+FULL_MIN_S, FULL_MIN_CONF = 3.0, 0.9   # повторный сброс короче или с меньшей уверенностью пометку «печь полная» не ставит
 DEAF_S = 30.0                 # Voice не опрашивался дольше — что было в это время, не знаем: отсчёт простоя заново
 STALL_LOOKBACK_S = 43200.0    # столько истории берём до окна графика, чтобы увидеть простой, начавшийся раньше
 HOLD_S = 3.0
@@ -62,6 +65,7 @@ class _Cam:
         self.last_load: Optional[float] = None
         self.seen_drop: Optional[float] = None     # последний сброс и засыпка, в том числе записанные до запуска: по ним склеиваются двойные
         self.seen_load: Optional[float] = None
+        self.drop_solid = False                    # годится ли последний сброс (seen_drop) как повторный для «печь полная»
         self.full_at: Optional[float] = None       # последний двойной сброс, после которого обычного ещё не было: печь, вероятно, полная
         self.oldest: Optional[float] = None        # самое раннее из последних событий: засыпки среди них нет — она была раньше
         self.ok_since: Optional[float] = None      # с какого времени Voice непрерывно отвечает
@@ -122,10 +126,15 @@ class VoiceStages:
             prev = c.seen_drop if stage == "drop" else c.seen_load
             repeat = prev is not None and abs(e["ts"] - prev) <= DOUBLE_S          # ответ по старому звуку может прийти позже нового
             if stage == "drop":
+                newest = prev is None or e["ts"] >= prev
+                solid = solid_repeat(e.get("conf"), e.get("dur_s"))
                 if repeat:
-                    c.full_at = max(e["ts"], prev)
+                    if solid if newest else c.drop_solid:      # судим по тому из двух звуков, что позже по времени
+                        c.full_at = max(e["ts"], prev)
                 elif c.full_at is not None and e["ts"] > c.full_at:
                     c.full_at = None
+                if newest:
+                    c.drop_solid = solid
                 c.seen_drop = max(e["ts"], prev or 0.0)
             else:
                 c.seen_load = max(e["ts"], prev or 0.0)
@@ -195,6 +204,11 @@ class VoiceStages:
 def weak_drop(stage: str, peak_db) -> bool:
     """Слишком тихий «сброс»: настоящие намного громче."""
     return stage == "drop" and peak_db is not None and float(peak_db) < DROP_MIN_DB
+
+
+def solid_repeat(conf, dur_s) -> bool:
+    """Повторный сброс похож на настоящий (то же правило, что в voice_service/shift.py). Нет значения — не отбрасываем."""
+    return (dur_s is None or float(dur_s) >= FULL_MIN_S) and (conf is None or float(conf) >= FULL_MIN_CONF)
 
 
 def stage_codes(events: list, rows: list, step: int, stall_s: float = 0.0) -> list:

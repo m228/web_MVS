@@ -2,7 +2,7 @@
 
 Загрузка — «засыпка» (на сверке со SCADA 03.12 совпала с ходом скипа 52 из 52); два звука не дальше DOUBLE_S — один. Сброс тише
 DROP_MIN_DB не считается. Простой — между двумя засыпками прошло больше stall_s. Пока звук не принимался (нет отметок о приёме),
-это «нет данных», а не простой. Два сброса подряд — «печь, вероятно, полная» (колокол не опустился); за время до появления отметок (старые записи базы) приём считается неизвестным.
+это «нет данных», а не простой. Два сброса подряд (повторный не короче FULL_MIN_S и с уверенностью от FULL_MIN_CONF) — «печь, вероятно, полная» (колокол не опустился); за время до появления отметок (старые записи базы) приём считается неизвестным.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from statistics import median
 DROP, LOAD = "1_pervyj", "2_vtoroj"
 DOUBLE_S = 25.0
 DROP_MIN_DB = 35.0
+FULL_MIN_S, FULL_MIN_CONF = 3.0, 0.9   # повторный сброс короче или с меньшей уверенностью — не «печь полная»: так выглядит довесок, названный сбросом
 CYCLE_RANGE = (150.0, 330.0)        # какие интервалы между засыпками считаем обычным циклом
 NO_DATA_MIN = 2                     # столько минут без отметки о приёме внутри перерыва — «нет данных»
 SILENT_S = 1800.0                   # без отметок о приёме (старые записи): столько без единого звука — тоже «нет данных»
@@ -47,13 +48,18 @@ def _merge(times: list) -> list:
     return out
 
 
-def _repeated(times: list) -> list:
-    """Времена первых звуков тех серий, где звук повторился не позже чем через DOUBLE_S."""
+def solid_repeat(conf, dur_s) -> bool:
+    """Повторный сброс похож на настоящий: не короче FULL_MIN_S и назван уверенно. Нет значения — не отбрасываем."""
+    return (dur_s is None or float(dur_s) >= FULL_MIN_S) and (conf is None or float(conf) >= FULL_MIN_CONF)
+
+
+def _repeated(sounds: list) -> list:
+    """sounds — [(время, годится ли как повтор)]. Времена первых звуков тех серий, где не позже чем через DOUBLE_S был годный повтор."""
     out, first, last, done = [], None, None, False
-    for t in times:
+    for t, solid in sounds:
         if last is None or t - last > DOUBLE_S:
             first, done = t, False
-        elif not done:
+        elif solid and not done:
             out.append(first)
             done = True
         last = t
@@ -73,9 +79,9 @@ def report(events: list, beats: set, first_beat, start: float, end: float, now: 
     в которые звук принимался; first_beat — самая первая такая минута в базе или None."""
     stop = max(start, min(end, now))
     loads = _merge([e[0] for e in events if e[1] == LOAD and e[0] <= stop])
-    loud = [e[0] for e in events if e[1] == DROP and e[0] <= stop and (e[3] is None or e[3] >= DROP_MIN_DB)]
-    drops = _merge(loud)
-    full = [round(t, 1) for t in _repeated(loud) if t >= start]
+    loud = [e for e in events if e[1] == DROP and e[0] <= stop and (e[3] is None or e[3] >= DROP_MIN_DB)]
+    drops = _merge([e[0] for e in loud])
+    full = [round(t, 1) for t in _repeated([(e[0], solid_repeat(e[2], e[4])) for e in loud]) if t >= start]
     inside = [t for t in loads if t >= start]
     total_min = int((stop - start) // 60)
     gone = min(_missing(beats, first_beat, start, stop), total_min)

@@ -281,3 +281,40 @@ def test_report_lists_full_kiln_times():
     text = shift.csv_text(r, "ИОП 2")
     assert "вероятно, полная (двойной сброс), раз;1" in text and time.strftime("%H:%M:%S", time.localtime(firsts[0][0])) in text
 
+
+@pytest.mark.parametrize("conf,dur", [(0.60, 1.3), (1.0, 1.3), (0.60, 5.0)])
+def test_tail_named_drop_is_not_full_kiln(conf, dur):
+    """04.12 07:37: довесок через 4 с назван вторым сбросом — это не «печь полная»."""
+    fake = Voice(heard=0.0)
+    v = vs.VoiceStages(url="http://v", fetch=lambda url: _with_conf(fake, url, {2: conf}))
+    run(v, 100.0)
+    fake.add(101.0, "1_pervyj", 51.0, 3.5)
+    run(v, 104.0)
+    fake.add(105.0, "1_pervyj", 42.0, dur)
+    s = run(v, 110.0)
+    assert s["full_at"] is None and s["drops"] == 1
+    ev = [[101.0, "1_pervyj", 1.0, 51.0, 3.5], [105.0, "1_pervyj", conf, 42.0, dur]]
+    r = shift.report(ev, set(), None, 0.0, 3600.0, 3600.0)
+    assert r["full"] == [] and r["drops"] == 1
+
+
+def _with_conf(fake, url, conf):
+    out = fake(url)
+    if "/events" in url:
+        for e in out["events"]:
+            e["conf"] = conf.get(e["id"], 1.0)
+    return out
+
+
+def test_full_kiln_survives_tail_and_late_answer_judged_by_later_sound():
+    fake = Voice(heard=0.0)
+    v = vs.VoiceStages(url="http://v", fetch=fake)
+    run(v, 100.0)
+    fake.add(101.0, "1_pervyj", 43.0)
+    fake.add(111.0, "1_pervyj", 50.0)
+    fake.add(115.0, "1_pervyj", 42.0, 1.3)                      # довесок после настоящего двойного пометку не снимает
+    assert run(v, 120.0)["full_at"] == 111.0
+    fake.add(405.0, "1_pervyj", 42.0, 1.3)
+    run(v, 410.0)
+    fake.add(401.0, "1_pervyj", 51.0)                           # ответ по раннему звуку пришёл позже: повтор — короткий, пометки нет
+    assert run(v, 415.0)["full_at"] is None

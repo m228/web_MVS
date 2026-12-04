@@ -6,6 +6,29 @@
 // Проверки смотрят на настоящее состояние страницы КЗ (MV, MD, MDL) — те же переменные, что и в обычной работе.
 // точки зоны (в пикселях кадра, на котором размечали) -> точки экрана поверх картинки камеры в ячейке
 window.TRAINER_UI = {
+  CAM: 'rtsp_train',
+  byId: (id) => document.getElementById(id),
+  cam: () => (typeof mvCam === 'function' ? mvCam('rtsp_train') : null),
+  tile: () => document.querySelector('[data-tile-screen]'),
+  saved: () => !MV.dirty,
+  // мышка «щёлкает» в точке кадра разметки: подъезжает снизу справа
+  tap: ([x, y]) => ({ path: [[x + 90, y + 100], [x, y]], lead: true }),
+  // первые три шага почти всех уроков
+  intro(text, label) {
+    return { title: 'Что будем делать', text: text + ' Нажмите «Далее»: потом урок будет переходить дальше сам.',
+      why: 'Это учебная камера: вместо живой картинки идёт запись с завода. Настоящие настройки и ПЛК тренажёр не трогает.',
+      target: () => [[this.tile(), label]] };
+  },
+  openPanel() {
+    return { title: 'Откройте панель КЗ', text: 'Нажмите кнопку КЗ в меню камеры.', why: 'КЗ — компьютерное зрение. В этой панели разметка, значения и графики.',
+      target: () => [[this.byId('multiMotionBtn'), 'кнопка КЗ']], point: () => this.byId('multiMotionBtn'), done: () => MV.dockOpen };
+  },
+  openMark(kind, name, why, already) {
+    const tab = () => document.querySelector('[data-mm-kind="' + kind + '"]');
+    return { title: 'Откройте разметку', text: 'Нажмите «Разметить», потом вкладку «' + name + '».', why,
+      target: () => (!MD.mark ? [[this.byId('mdMark'), 'нажмите']] : [[tab(), 'вкладка «' + name + '»']]),
+      point: () => (!MD.mark ? this.byId('mdMark') : tab()), done: () => !!(MD.mark && MD.mark.kind === kind) || already() };
+  },
   onScreen(points, cam) {
     const el = document.querySelector('[data-tile-screen]'), g = typeof tileFrameGeom === 'function' ? tileFrameGeom(0) : null;
     if (!el || !g || !cam || MD.mark) return null;
@@ -19,7 +42,7 @@ window.TRAINER_SECTIONS = [
   { id: 'kiln', title: 'Печь (ИОП)', note: 'Окна печи, этапы сброса и засыпки.' },
   { id: 'juice', title: 'Стаканы сока', note: 'Круги на стаканах, «чистый» и «грязный».', ready: true },
   { id: 'shafts', title: 'Валы', note: 'Палки по цвету, разность валов.' },
-  { id: 'gauge', title: 'Уровнемер', note: 'Столбик и стрелка, 0 и 100 %.' },
+  { id: 'gauge', title: 'Уровнемер', note: 'Шибер: линейка и указатель, значение в процентах.', ready: true },
   { id: 'glass', title: 'Стёкла уровня', note: 'Разметка мерных стёкол.' },
   { id: 'belt', title: 'Лента', note: 'Лента по клеткам.' },
   { id: 'micro', title: 'Микроскоп', note: 'Камера, цикл пробы, рассев, тренды, отчёт.' },

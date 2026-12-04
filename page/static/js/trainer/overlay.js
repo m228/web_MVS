@@ -9,6 +9,7 @@
   window.wallOnConnect = (tile) => { tile.stopped = false; tile.view = 'live'; tile.liveSince = Date.now(); return false; };
 
   const [FW, FH] = lesson.frame;          // размер кадра учебного ролика
+  document.documentElement.style.setProperty('--tr-ratio', String(FW / FH));
   if (lesson.aspect) {                    // широкий ролик: ячейка без чёрных полос, чтобы камера и кнопки помещались на экране вместе
     document.documentElement.classList.add('tr-wide');
     document.documentElement.style.setProperty('--tr-aspect', lesson.aspect);

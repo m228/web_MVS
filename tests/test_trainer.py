@@ -34,9 +34,8 @@ def _clip(path: Path, moving: bool):
 def pack(tmp_path):
     d = tmp_path / "pack"
     d.mkdir()
-    _clip(d / "kiln_still.mp4", False)
-    _clip(d / "kiln_move.mp4", True)
-    _clip(d / "juice.mp4", False)
+    for name in trainer_api.PACK_FILES:
+        _clip(d / name, name == "kiln_move.mp4")
     return d
 
 
@@ -143,7 +142,7 @@ def test_pack_takes_only_known_files(tmp_path):
     assert trainer_api.unpack(buf.getvalue(), tmp_path / "p") == ["kiln_still.mp4"]
     assert [p.name for p in (tmp_path / "p").iterdir()] == ["kiln_still.mp4"]
     assert not (tmp_path / "evil.py").exists()
-    assert trainer_api.missing_files(tmp_path / "p") == ["kiln_move.mp4", "juice.mp4"]
+    assert trainer_api.missing_files(tmp_path / "p") == [n for n in trainer_api.PACK_FILES if n != "kiln_still.mp4"]
     with pytest.raises(ValueError):
         trainer_api.unpack(b"not zip", tmp_path / "p")
 
@@ -152,7 +151,10 @@ def test_lesson_page_loads_sandbox_first_and_targets_exist():
     html = (ROOT / "page" / "multi.html").read_text(encoding="utf-8")
     page = trainer_api.inject(html, "1")
     assert page.index("trainer/sandbox.js") < page.index("js/logger.js")
-    assert page.index("multi/09-init.js") < page.index("trainer/lessons.js") < page.index("trainer/lesson-juice.js") < page.index("trainer/overlay.js")
+    assert page.index("multi/09-init.js") < page.index("trainer/lessons.js") < page.index("trainer/overlay.js")
+    for lesson in trainer_api.PACK:                      # урок каждого раздела подключён между общим файлом и оверлеем
+        if lesson != "zone":
+            assert page.index("trainer/lessons.js") < page.index("trainer/lesson-%s.js" % lesson) < page.index("trainer/overlay.js")
     lessons = (ROOT / "page" / "static" / "js" / "trainer" / "lessons.js").read_text(encoding="utf-8")
     scripts = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "page" / "static" / "js" / "multi").glob("*.js"))
     # элементы и переменные страницы, на которые опираются шаги: переименуют в интерфейсе — урок не должен сломаться молча

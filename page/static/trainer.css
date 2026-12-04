@@ -11,19 +11,27 @@
 .tr-live polygon { stroke-width: 5; stroke-linejoin: round; }
 .tr-live .is-move { fill: rgba(74, 222, 128, .14); stroke: #4ade80; stroke-dasharray: 18 12; animation: tr-run .7s linear infinite; }
 .tr-live .is-still { fill: rgba(248, 113, 113, .14); stroke: #f87171; }
+.tr-live .is-clear { fill: none; stroke: #4ade80; }
+.tr-live .is-turbid { fill: none; stroke: #fbbf24; }
+.tr-live .is-dirty { fill: none; stroke: #f87171; }
 @keyframes tr-run { to { stroke-dashoffset: -30; } }
 .tr-badge { position: fixed; z-index: 100001; pointer-events: none; display: flex; align-items: center; gap: 10px; padding: 8px 18px; border-radius: 10px;
   font: 800 20px/1.2 "Segoe UI", system-ui, sans-serif; white-space: nowrap; box-shadow: 0 6px 20px rgba(0, 0, 0, .5); }
 .tr-badge[hidden] { display: none; }
 .tr-badge.is-move { background: #16a34a; color: #fff; }
-.tr-badge.is-still { background: #dc2626; color: #fff; }
+.tr-badge.is-still, .tr-badge.is-dirty { background: #dc2626; color: #fff; }
+.tr-badge.is-clear { background: #16a34a; color: #fff; }
+.tr-badge.is-turbid { background: #f59e0b; color: #1f1300; }
+.tr-badge.is-small { font-size: 13px; padding: 3px 8px; gap: 0; border-radius: 7px; }
 .tr-badge i { font-style: normal; display: inline-flex; }
 .tr-badge i b { font-size: 26px; line-height: .8; animation: tr-go .9s ease-in-out infinite; }
 .tr-badge i b:nth-child(2) { animation-delay: .15s; }
 .tr-badge i b:nth-child(3) { animation-delay: .3s; }
 @keyframes tr-go { 0%, 100% { opacity: .25; transform: translateX(-3px); } 50% { opacity: 1; transform: translateX(3px); } }
 .tr-example { position: fixed; z-index: 100001; pointer-events: none; display: none; }
-.tr-example polygon { fill: rgba(74, 222, 128, .18); stroke: #4ade80; stroke-width: 4; stroke-dasharray: 14 10; }
+.tr-example polygon, .tr-example circle { fill: rgba(74, 222, 128, .18); stroke: #4ade80; stroke-width: 4; stroke-dasharray: 14 10; }
+.tr-example circle { stroke-width: 3; stroke-dasharray: 8 6; }
+.tr-example text { fill: #4ade80; stroke: #000; stroke-width: 4; paint-order: stroke; font: 800 26px "Segoe UI", sans-serif; text-anchor: middle; }
 /* нарисованная мышка: остриё стрелки — в левом верхнем углу блока, он и ездит по экрану */
 .tr-mouse { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 100003; pointer-events: none; }
 .tr-mouse[hidden] { display: none; }
@@ -53,6 +61,7 @@
 .tr-card .tr-next { background: #0284c7; border-color: #38bdf8; font-weight: 700; }
 /* кадр разметки без чёрных полей: страница считает клики по всей ширине рамки, и с полями зона легла бы мимо камня */
 .is-trainer .motion-mark__stage img { max-height: none; }
+.tr-wide .multi-tile__screen { aspect-ratio: var(--tr-aspect); }
 .is-trainer #trainerLink, .is-trainer #multiUpdateBtn, .is-trainer #multiAddRtspBtn { display: none !important; }
 
 body.tr-menu { margin: 0; min-height: 100vh; background: #0a1220; color: #e8eefc; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }

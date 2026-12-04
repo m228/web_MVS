@@ -891,6 +891,10 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     def trainer_clip(req: dict = Body(...)):
         return _train(lambda: trainer.set_clip(str(req.get("clip") or "")))
 
+    @app.post("/trainer/clarity_sample")
+    def trainer_clarity_sample(req: dict = Body(...)):
+        return _train(lambda: trainer.clarity_sample(req.get("zones") or [], float(req.get("seconds") or 30)))
+
     @app.get("/trainer/config")
     def trainer_get_config():
         return _train(trainer.config)

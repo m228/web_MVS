@@ -22,20 +22,20 @@
   <script>
     (() => {
       const $ = (id) => document.getElementById(id);
-      let canStart = false;
+      let ready = {};
       function paintList() {
         $('lessons').innerHTML = window.TRAINER_SECTIONS.map((s) => {
           const done = localStorage.getItem('mvs_trainer_done_' + s.id);
           return '<section class="tr-item' + (s.ready ? '' : ' is-soon') + '"><h2>' + s.title + (done ? ' <span class="tr-done">✓ пройден</span>' : '') +
-            '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '"' + (s.ready && canStart ? '' : ' disabled') + '>' +
-            (!s.ready ? 'скоро' : done ? 'Пройти ещё раз' : 'Начать') + '</button></section>';
+            '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '"' + (s.ready && ready[s.id] ? '' : ' disabled') + '>' +
+            (!s.ready ? 'скоро' : !ready[s.id] ? 'нет роликов' : done ? 'Пройти ещё раз' : 'Начать') + '</button></section>';
         }).join('');
       }
       async function refresh(note) {
         const st = await fetch('/api/trainer/status').then((r) => r.json()).catch(() => ({ online: false, error: 'программа не отвечает', missing: [] }));
-        canStart = st.online && !st.missing.length;
+        ready = (st.online && st.ready) || {};
         $('packState').textContent = note || (!st.online ? 'Сервис КЗ не отвечает или его версия без тренажёра: ' + st.error
-          : st.missing.length ? 'Учебных роликов на этом ПК нет: загрузите набор (zip).' : 'Учебный набор на месте.');
+          : st.missing.length ? 'Не все учебные ролики на этом ПК: загрузите набор (zip). Нет: ' + st.missing.join(', ') : 'Учебный набор на месте.');
         paintList();
       }
       $('lessons').addEventListener('click', (e) => {

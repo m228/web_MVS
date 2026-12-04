@@ -20,7 +20,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 import motion_client
 
 CAMERA_ID = "rtsp_train"
-PACK_FILES = ("kiln_still.mp4", "kiln_move.mp4")     # из архива берутся только эти имена, остальное не распаковывается
+# какие ролики нужны уроку (те же имена, что в motion_service/motion_trainer.py)
+PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",)}
+PACK_FILES = tuple(n for names in PACK.values() for n in names)     # из архива берутся только эти имена, остальное не распаковывается
 PACK_MAX = 300 * 1024 * 1024
 
 
@@ -68,8 +70,7 @@ def inject(html: str, version: str) -> str:
     q = "?v=" + version
     head = ('<head>\n  <script src="/static/js/trainer/sandbox.js%s"></script>\n'
             '  <link rel="stylesheet" href="/static/trainer.css%s" />' % (q, q))
-    tail = ('  <script src="/static/js/trainer/lessons.js%s"></script>\n'
-            '  <script src="/static/js/trainer/overlay.js%s"></script>\n</body>' % (q, q))
+    tail = "".join('  <script src="/static/js/trainer/%s.js%s"></script>\n' % (n, q) for n in ("lessons", "lesson-juice", "overlay")) + "</body>"
     if "<head>" not in html or "</body>" not in html:
         raise ValueError("multi.html: не нашёл <head> или </body>")
     return html.replace("<head>", head, 1).replace("</body>", tail, 1)
@@ -103,8 +104,9 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
     def status():
         res = motion_client._call(motion_url(), "/trainer/status", timeout=2.0)
         online = "error" not in res
-        return {"online": online, "error": "" if online else res["error"], "active": bool(online and res.get("active")),
-                "missing": missing_files(pack_dir), "pack_dir": str(pack_dir)}
+        return {"online": online, "error": "" if online else res["error"], "active": bool(online and res.get("active")), "run": res.get("run") if online else None,
+                "missing": missing_files(pack_dir), "pack_dir": str(pack_dir),
+                "ready": {lesson: all((pack_dir / n).is_file() for n in names) for lesson, names in PACK.items()}}
 
     @r.post("/api/trainer/pack")
     async def pack(request: Request):
@@ -151,6 +153,10 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
     @r.get("/api/trainer/motion/camera_state")
     def camera_state():
         return call("camera_state")
+
+    @r.post("/api/trainer/motion/clarity_sample")
+    def clarity_sample(req: dict = Body(...)):
+        return call("clarity_sample", {"zones": req.get("zones") or [], "seconds": req.get("seconds") or 30})
 
     @r.get("/api/trainer/motion/history")
     def history(n: int = 300, window: float = 0, points: int = 600):

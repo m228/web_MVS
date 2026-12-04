@@ -2,12 +2,22 @@
 // проверка (done — выполнено: урок сам идёт дальше), строка состояния (status), ролик на этом шаге (clip).
 // target — что подсветить: элемент или несколько пар [элемент, подпись]; первая пара главная (к ней подвозится экран).
 // point — куда ведёт нарисованная мышка: элемент, путь по кадру разметки ({ path } в пикселях ролика) или ничего.
-// watch — крупная надпись у зоны на камере: { move, text }; pause — сколько показывать «выполнено» перед переходом, мс.
+// watch — метки поверх камеры: [{ pts, kind, text }]; pause — сколько показывать «выполнено» перед переходом, мс.
 // Проверки смотрят на настоящее состояние страницы КЗ (MV, MD, MDL) — те же переменные, что и в обычной работе.
+// точки зоны (в пикселях кадра, на котором размечали) -> точки экрана поверх картинки камеры в ячейке
+window.TRAINER_UI = {
+  onScreen(points, cam) {
+    const el = document.querySelector('[data-tile-screen]'), g = typeof tileFrameGeom === 'function' ? tileFrameGeom(0) : null;
+    if (!el || !g || !cam || MD.mark) return null;
+    const r = el.getBoundingClientRect();
+    return zonePointsOnTile({ points }, cam, g).map(([x, y]) => [r.left + x, r.top + y]);
+  },
+};
+
 window.TRAINER_SECTIONS = [
   { id: 'zone', title: 'Зона движения', note: 'Разметить зону, обучить пороги «стоит / движется», проверить.', ready: true },
   { id: 'kiln', title: 'Печь (ИОП)', note: 'Окна печи, этапы сброса и засыпки.' },
-  { id: 'juice', title: 'Стаканы сока', note: 'Круги на стаканах, «чистый» и «грязный».' },
+  { id: 'juice', title: 'Стаканы сока', note: 'Круги на стаканах, «чистый» и «грязный».', ready: true },
   { id: 'shafts', title: 'Валы', note: 'Палки по цвету, разность валов.' },
   { id: 'gauge', title: 'Уровнемер', note: 'Столбик и стрелка, 0 и 100 %.' },
   { id: 'glass', title: 'Стёкла уровня', note: 'Разметка мерных стёкол.' },
@@ -147,15 +157,13 @@ window.TRAINER_LESSONS = (() => {
   // ---- надпись у зоны: по цвету понимают не все ----
   const watchBit = () => {
     const z = live();
-    return z ? { move: !!z.bit, text: z.bit ? 'ЗОНА: ДВИЖЕТСЯ' : 'ЗОНА: СТОИТ' } : null;
+    return z ? mark(!!z.bit, z.bit ? 'ЗОНА: ДВИЖЕТСЯ' : 'ЗОНА: СТОИТ') : [];
   };
-  const watchClip = (ph) => () => ({ move: ph === 'move', text: ph === 'move' ? 'КАМЕНЬ ДВИЖЕТСЯ' : 'КАМЕНЬ СТОИТ' });
-  // контур зоны в точках экрана — поверх картинки камеры в ячейке
-  const outline = () => {
-    const z = zone(), c = cam(), el = tile(), g = tileFrameGeom(0);
-    if (!z || !el || !g || MD.mark) return null;
-    const r = el.getBoundingClientRect();
-    return zonePointsOnTile(z, c, g).map(([x, y]) => [r.left + x, r.top + y]);
+  const watchClip = (ph) => () => mark(ph === 'move', ph === 'move' ? 'КАМЕНЬ ДВИЖЕТСЯ' : 'КАМЕНЬ СТОИТ');
+  // метка поверх камеры: контур зоны и надпись под ним
+  const mark = (move, text) => {
+    const z = zone(), pts = z && window.TRAINER_UI.onScreen(z.points, cam());
+    return pts ? [{ pts, kind: move ? 'is-move' : 'is-still', icon: move ? 'go' : 'stop', text }] : [];
   };
 
   const zoneSteps = [
@@ -254,5 +262,7 @@ window.TRAINER_LESSONS = (() => {
     },
   ];
 
-  return { zone: { title: 'Зона движения', steps: zoneSteps, outline } };
+  return {
+    zone: { title: 'Зона движения', frame: [960, 580], clips: { still: 'на ролике: камень СТОИТ', move: 'на ролике: камень ДВИЖЕТСЯ' }, steps: zoneSteps },
+  };
 })();

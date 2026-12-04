@@ -2,7 +2,7 @@
 
 Своя папка данных (data\\training), вместо камеры ролик по кругу. Рабочий конфиг не читается и не пишется,
 в ПЛК писать нечем: связь выключена, выходов и сценариев нет, а клиент Modbus на любой вызов отвечает ошибкой.
-Из присланного интерфейсом конфига берутся только зоны движения — остальное собирается здесь заново.
+Из присланного интерфейсом конфига берутся только зоны того вида, которому учит урок, — остальное собирается здесь заново.
 """
 from __future__ import annotations
 
@@ -19,9 +19,12 @@ log = logging.getLogger("motion")
 CAMERA_ID = "rtsp_train"          # под тем же id учебная камера стоит в ячейке страницы
 CLIENT_URL = "training://lesson"  # что видит интерфейс вместо пути к ролику
 IDLE_S = 900.0                    # страницу закрыли и забыли — учебный движок гаснет сам
-MAX_ZONES = 8
-ZONE_TYPES = ("motion", "presence")
-LESSONS = {"zone": {"still": "kiln_still.mp4", "move": "kiln_move.mp4"}}
+MAX_ZONES = 12
+# урок: ролики, с какого начинать, какие зоны разрешены и какие настройки камеры (кроме зон) берутся из интерфейса
+LESSONS = {
+    "zone": {"clips": {"still": "kiln_still.mp4", "move": "kiln_move.mp4"}, "start": "move", "zones": ("motion", "presence"), "camera": ()},
+    "juice": {"clips": {"main": "juice.mp4"}, "start": "main", "zones": ("clarity",), "camera": ("clarity_refs", "clarity_clean", "clarity_shift")},
+}
 
 
 class TrainerOff(Exception):
@@ -32,21 +35,22 @@ def no_plc(*_a, **_k):
     raise RuntimeError("тренажёр: запись в ПЛК запрещена")
 
 
-def clean_zones(cfg) -> tuple:
-    """(зоны, frame_size) из конфига интерфейса: только зоны движения и без выходов в ПЛК."""
+def clean_zones(cfg, lesson: str) -> tuple:
+    """(зоны, настройки камеры урока вместе с frame_size) из конфига интерфейса: только зоны урока и без выходов в ПЛК."""
+    spec = LESSONS[lesson]
     cams = (cfg or {}).get("cameras") or []
     cam = next((c for c in cams if isinstance(c, dict) and c.get("id") == CAMERA_ID), None)
     if cam is None:
-        return [], None
+        return [], {}
     zones = []
     for z in cam.get("zones") or []:
-        if not isinstance(z, dict) or z.get("type", "motion") not in ZONE_TYPES:
+        if not isinstance(z, dict) or z.get("type", "motion") not in spec["zones"]:
             continue
         z = copy.deepcopy(z)
         z["out"] = None
         z.pop("rpm_out", None)
         zones.append(z)
-    return zones[:MAX_ZONES], cam.get("frame_size")
+    return zones[:MAX_ZONES], {k: copy.deepcopy(cam[k]) for k in ("frame_size",) + spec["camera"] if k in cam}
 
 
 class Trainer:
@@ -56,30 +60,32 @@ class Trainer:
         self.idle_s = idle_s
         self.mgr = None
         self.clip = ""
+        self.lesson = ""
+        self.run = 0                            # номер запуска: страница урока видит, что движок забрали в другом окне
         self._clips: dict = {}
         self._zones: list = []
-        self._frame_size = None
+        self._extra: dict = {}
         self._seen = 0.0
         self._lock = threading.RLock()
         self._timer: Optional[threading.Timer] = None
 
     # --- жизнь ---
-    def start(self, clips_dir, lesson: str = "zone", clip: str = "move") -> dict:
-        names = LESSONS.get(lesson)
-        if not names:
+    def start(self, clips_dir, lesson: str = "zone") -> dict:
+        spec = LESSONS.get(lesson)
+        if not spec:
             raise ValueError("нет такого урока: %s" % lesson)
-        clips = {k: Path(clips_dir) / v for k, v in names.items()}
+        clip = spec["start"]
+        clips = {k: Path(clips_dir) / v for k, v in spec["clips"].items()}
         missing = [p.name for p in clips.values() if not p.is_file()]
         if missing:
             raise ValueError("нет учебных роликов: %s" % ", ".join(missing))
-        if clip not in clips:
-            raise ValueError("нет такого ролика: %s" % clip)
         with self._lock:
             self.stop()
             mgr = self.factory(self.root)
             mgr.start()
-            self.mgr, self._clips, self.clip = mgr, clips, clip
-            self._zones, self._frame_size = [], None
+            self.mgr, self._clips, self.clip, self.lesson = mgr, clips, clip, lesson
+            self._zones, self._extra = [], {}
+            self.run += 1
             self._seen = time.monotonic()
             try:
                 self._apply()
@@ -96,7 +102,7 @@ class Trainer:
                 self._timer.cancel()
                 self._timer = None
             mgr, self.mgr = self.mgr, None
-            self.clip, self._zones, self._frame_size = "", [], None
+            self.clip, self.lesson, self._zones, self._extra = "", "", [], {}
             if mgr is not None:
                 mgr.shutdown()
                 log.info("Тренажёр остановлен")
@@ -130,13 +136,13 @@ class Trainer:
         return self.manager().worker(CAMERA_ID)
 
     def status(self) -> dict:
-        return {"active": self.mgr is not None, "clip": self.clip}
+        return {"active": self.mgr is not None, "clip": self.clip, "lesson": self.lesson, "run": self.run}
 
     # --- конфиг и ролик ---
     def _config(self, url: str) -> dict:
         cam = {"id": CAMERA_ID, "name": "Учебная камера", "enabled": True, "url": url, "loop": True, "proc_fps": 3,
                "hw_accel": "off", "freeze_eps": 0,          # спокойный ролик иначе объявляется «камера застыла»
-               "frame_size": self._frame_size, "zones": self._zones}
+               "zones": self._zones, **self._extra}
         return {"version": 1, "modbus": {"enable": False}, "cameras": [cam], "scenarios": []}
 
     def _apply(self):
@@ -151,14 +157,21 @@ class Trainer:
     def put_config(self, raw: dict) -> dict:
         with self._lock:
             self.manager()
-            before = (self._zones, self._frame_size)
-            self._zones, self._frame_size = clean_zones(raw)
+            before = (self._zones, self._extra)
+            self._zones, self._extra = clean_zones(raw, self.lesson)
             try:
                 self._apply()
             except Exception:
-                self._zones, self._frame_size = before
+                self._zones, self._extra = before
                 raise
             return self.config()
+
+    def clarity_sample(self, zones: list, seconds: float) -> dict:
+        """Цвет кругов сока за последние секунды — для кнопок «чистый» / «грязный»."""
+        res = self.worker().clarity_sample([str(z) for z in zones or []], seconds)
+        if not res:
+            raise ValueError("на учебной камере нет кругов прозрачности")
+        return {"zones": res}
 
     def set_clip(self, clip: str) -> dict:
         with self._lock:

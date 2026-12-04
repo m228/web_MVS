@@ -36,6 +36,7 @@ def pack(tmp_path):
     d.mkdir()
     _clip(d / "kiln_still.mp4", False)
     _clip(d / "kiln_move.mp4", True)
+    _clip(d / "juice.mp4", False)
     return d
 
 
@@ -68,7 +69,7 @@ def test_trainer_never_touches_real_config_or_plc(tmp_path, pack):
         assert r.json()["cameras"][0]["url"] == motion_trainer.CLIENT_URL           # путь к файлу наружу не отдаём
         assert c.get("/config").json() == real_cfg
         assert (real.read_bytes() if real.exists() else None) == before
-        assert c.post("/trainer/stop").json() == {"active": False, "clip": ""}
+        assert c.post("/trainer/stop").json() == {"active": False, "clip": "", "lesson": "", "run": 1}
         assert not (tmp_path / "data" / "training").exists()
 
 
@@ -142,7 +143,7 @@ def test_pack_takes_only_known_files(tmp_path):
     assert trainer_api.unpack(buf.getvalue(), tmp_path / "p") == ["kiln_still.mp4"]
     assert [p.name for p in (tmp_path / "p").iterdir()] == ["kiln_still.mp4"]
     assert not (tmp_path / "evil.py").exists()
-    assert trainer_api.missing_files(tmp_path / "p") == ["kiln_move.mp4"]
+    assert trainer_api.missing_files(tmp_path / "p") == ["kiln_move.mp4", "juice.mp4"]
     with pytest.raises(ValueError):
         trainer_api.unpack(b"not zip", tmp_path / "p")
 
@@ -151,7 +152,7 @@ def test_lesson_page_loads_sandbox_first_and_targets_exist():
     html = (ROOT / "page" / "multi.html").read_text(encoding="utf-8")
     page = trainer_api.inject(html, "1")
     assert page.index("trainer/sandbox.js") < page.index("js/logger.js")
-    assert page.index("trainer/overlay.js") > page.index("multi/09-init.js")
+    assert page.index("multi/09-init.js") < page.index("trainer/lessons.js") < page.index("trainer/lesson-juice.js") < page.index("trainer/overlay.js")
     lessons = (ROOT / "page" / "static" / "js" / "trainer" / "lessons.js").read_text(encoding="utf-8")
     scripts = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "page" / "static" / "js" / "multi").glob("*.js"))
     # элементы и переменные страницы, на которые опираются шаги: переименуют в интерфейсе — урок не должен сломаться молча
@@ -163,6 +164,27 @@ def test_lesson_page_loads_sandbox_first_and_targets_exist():
         assert piece in scripts + html, piece
 
 
+def test_juice_lesson_keeps_cups_and_refs_but_no_plc(tmp_path, pack):
+    app = server.create_app(tmp_path / "data")
+    cup = {"id": "j1", "name": "Стакан 1", "type": "clarity", "center": [100, 100], "radius": 20, "points": [], "out": {"kind": "holding", "address": 5}}
+    motion = {"id": "z1", "type": "motion", "points": [[1, 1], [50, 1], [50, 50]]}
+    cfg = {"cameras": [{"id": "rtsp_train", "frame_size": [320, 200], "clarity_clean": [20, 0, 0], "clarity_shift": [30, 0, 0],
+                        "zones": [cup, motion], "status_out": {"kind": "coil", "address": 1}}]}
+    with TestClient(app) as c:
+        assert c.post("/trainer/start", json={"clips_dir": str(pack), "lesson": "juice"}).json() == {"active": True, "clip": "main", "lesson": "juice", "run": 1}
+        r = c.put("/trainer/config", json=cfg)
+        assert r.status_code == 200, r.text
+        cam = app.state.trainer.mgr.cfg["cameras"][0]
+        assert [z["id"] for z in cam["zones"]] == ["j1"] and cam["zones"][0]["out"] is None
+        assert cam["clarity_clean"] == [20, 0, 0] and cam["clarity_shift"] == [30, 0, 0] and cam["status_out"] is None
+        end, got = time.time() + 20, None
+        while time.time() < end and not got:
+            s = c.post("/trainer/clarity_sample", json={"zones": ["j1"], "seconds": 5})
+            got = s.status_code == 200 and "lab" in (s.json()["zones"].get("j1") or {})
+            time.sleep(0.5)
+        assert got, s.text
+
+
 def test_lesson_files_are_the_ones_the_pack_gives():
-    assert sorted(motion_trainer.LESSONS["zone"].values()) == sorted(trainer_api.PACK_FILES)
+    assert {k: sorted(v["clips"].values()) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items()}
     assert json.loads((ROOT / "component_versions.json").read_text(encoding="utf-8"))["motion"]

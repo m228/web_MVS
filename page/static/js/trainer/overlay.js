@@ -8,7 +8,11 @@
   RtspApi.buildStreamUrl = () => '/api/trainer/stream?cam=1';      // страница дописывает к адресу «&r=…»
   window.wallOnConnect = (tile) => { tile.stopped = false; tile.view = 'live'; tile.liveSince = Date.now(); return false; };
 
-  const CLIPS = { still: 'на ролике: камень СТОИТ', move: 'на ролике: камень ДВИЖЕТСЯ' };
+  const [FW, FH] = lesson.frame;          // размер кадра учебного ролика
+  if (lesson.aspect) {                    // широкий ролик: ячейка без чёрных полос, чтобы камера и кнопки помещались на экране вместе
+    document.documentElement.classList.add('tr-wide');
+    document.documentElement.style.setProperty('--tr-aspect', lesson.aspect);
+  }
   // fresh — шаг ещё не был выполнен, когда на него пришли: только такой переключается сам (после «Назад» — кнопкой «Далее»)
   const S = { i: -1, passed: new Set(), fresh: true, doneAt: 0, scrollKey: '', clip: '', clipAt: 0, busy: false, dead: '', why: false, example: false, min: false, polls: 0 };
   const PAUSE = 1200;       // сколько видно «✓ выполнено» перед переходом, мс
@@ -16,10 +20,10 @@
   const el = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; (parent || document.body).appendChild(e); return e; };
   const svg = (cls) => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); e.setAttribute('class', cls); document.body.appendChild(e); return e; };
   const dim = svg('tr-dim');               // затемнение с окнами: подсвеченных мест может быть несколько
-  const live = svg('tr-live');             // контур зоны поверх камеры
+  const live = svg('tr-live');             // контуры зон поверх камеры
   const shape = svg('tr-example');         // пример обводки на кадре разметки
   const tags = el('div', 'tr-tags');       // подписи к подсвеченным местам
-  const badge = el('div', 'tr-badge');     // крупно у зоны: движется или стоит
+  const badges = el('div', 'tr-badges');   // надписи под зонами: словами, что с каждой
   const card = el('section', 'tr-card');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', 'Тренажёр');
@@ -116,26 +120,30 @@
     return placed;
   }
 
-  // контур зоны на камере и крупная надпись под ним; возвращает занятую область — карточка туда не встаёт
-  function paintZone(s) {
-    let state = null, pts = null;
-    try { if (!S.min && !S.busy && s.watch) { state = s.watch(); pts = lesson.outline(); } } catch (e) { state = null; }
-    if (!state || !pts) { badge.hidden = true; live.style.display = 'none'; return null; }
-    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-    const box = { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
-    const kind = state.move ? 'is-move' : 'is-still';
-    live.style.display = 'block';
-    draw(live, '<polygon class="' + kind + '" points="' + pts.map((p) => Math.round(p[0]) + ',' + Math.round(p[1])).join(' ') + '"/>');
-    badge.hidden = false;
-    badge.className = 'tr-badge ' + kind;
-    draw(badge, '<i>' + (state.move ? '<b>›</b><b>›</b><b>›</b>' : '■') + '</i><span></span>');
-    set(badge.lastChild, state.text);
-    const bw = badge.offsetWidth, bh = badge.offsetHeight;
-    const x = Math.max(6, Math.min(window.innerWidth - bw - 6, (box.left + box.right - bw) / 2));
-    const y = Math.max(6, Math.min(window.innerHeight - bh - 6, box.bottom + 10));
-    badge.style.left = x + 'px';
-    badge.style.top = y + 'px';
-    return { left: Math.min(box.left, x), right: Math.max(box.right, x + bw), top: box.top, bottom: y + bh };
+  // контуры зон на камере и надписи под ними; возвращает занятые области — карточка туда не встаёт
+  const ICONS = { go: '<b>›</b><b>›</b><b>›</b>', stop: '■', '': '' };
+  function paintMarks(s) {
+    let marks = [];
+    try { if (!S.min && !S.busy && s.watch) marks = s.watch() || []; } catch (e) { marks = []; }
+    live.style.display = marks.length ? 'block' : 'none';
+    draw(live, marks.map((m) => '<polygon class="' + m.kind + '" points="' + m.pts.map((p) => Math.round(p[0]) + ',' + Math.round(p[1])).join(' ') + '"/>').join(''));
+    while (badges.children.length < marks.length) el('div', 'tr-badge', badges);
+    return [...badges.children].map((badge, i) => {
+      const m = marks[i];
+      badge.hidden = !m;
+      if (!m) return null;
+      badge.className = 'tr-badge ' + m.kind + (m.small ? ' is-small' : '');
+      draw(badge, '<i>' + ICONS[m.icon || ''] + '</i><span></span>');
+      set(badge.lastChild, m.text);
+      const xs = m.pts.map((p) => p[0]), ys = m.pts.map((p) => p[1]);
+      const box = { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+      const bw = badge.offsetWidth, bh = badge.offsetHeight;
+      const x = Math.max(6, Math.min(window.innerWidth - bw - 6, (box.left + box.right - bw) / 2));
+      const y = Math.max(6, Math.min(window.innerHeight - bh - 6, box.bottom + (m.small ? 6 + (m.row || 0) * (bh + 4) : 10)));
+      badge.style.left = x + 'px';
+      badge.style.top = y + 'px';
+      return { left: Math.min(box.left, x), right: Math.max(box.right, x + bw), top: box.top, bottom: y + bh };
+    }).filter(Boolean);
   }
 
   // карточка встаёт как можно ближе к главному месту и не закрывает ничего из подсвеченного
@@ -175,9 +183,11 @@
     if (!show) return;
     const c = cv.getBoundingClientRect();
     Object.assign(shape.style, { left: c.left + 'px', top: c.top + 'px', width: c.width + 'px', height: c.height + 'px' });
-    shape.setAttribute('viewBox', '0 0 960 580');
+    shape.setAttribute('viewBox', '0 0 ' + FW + ' ' + FH);
     shape.setAttribute('preserveAspectRatio', 'none');
-    draw(shape, '<polygon points="' + s.example.map((p) => p.join(',')).join(' ') + '"/>');
+    const e = s.example;                       // контур (массив точек) или кружки { dots, r }
+    draw(shape, e.dots ? e.dots.map(([x, y], i) => '<circle cx="' + x + '" cy="' + y + '" r="' + e.r + '"/><text x="' + x + '" y="' + (y - e.r - 8) + '">' + (i + 1) + '</text>').join('')
+      : '<polygon points="' + e.map((p) => p.join(',')).join(' ') + '"/>');
   }
 
   function paintScreen() {
@@ -186,9 +196,9 @@
     let list = targets(s);
     if (bring(list)) list = targets(s);
     const labels = paintLights(list);
-    const zone = paintZone(s);
+    const zones = paintMarks(s);
     paintExample(s);
-    placeCard(list, labels.concat(zone ? [zone] : []));
+    placeCard(list, labels.concat(zones));
   }
 
   function paint() {
@@ -210,7 +220,7 @@
     set(q('.tr-text'), s.text);
     set(q('.tr-why'), s.why || '');
     q('.tr-why').hidden = !S.why;
-    set(q('.tr-clip'), CLIPS[S.clip] || '');
+    set(q('.tr-clip'), lesson.clips[S.clip] || '');
     q('.tr-clip').dataset.clip = S.clip;
     set(q('.tr-status'), status);
     q('.tr-status').classList.toggle('is-ok', !!s.done && S.passed.has(S.i));
@@ -236,7 +246,7 @@
       const cv = document.getElementById('mmCanvas');
       if (!cv || !cv.getClientRects().length) return [];
       const c = cv.getBoundingClientRect();
-      return p.path.map(([x, y]) => ({ x: c.left + x / 960 * c.width, y: c.top + y / 580 * c.height, click: true }));
+      return p.path.map(([x, y], i) => ({ x: c.left + x / FW * c.width, y: c.top + y / FH * c.height, click: i > 0 || !p.lead }));
     }
     if (!p.getClientRects().length) return [];
     let r = p.getBoundingClientRect();
@@ -276,7 +286,7 @@
 
   async function exit() {
     btn('exit').disabled = true;
-    await fetch('/api/trainer/stop', { method: 'POST' }).catch(() => {});
+    if (!S.taken) await fetch('/api/trainer/stop', { method: 'POST' }).catch(() => {});      // чужой урок не гасим
     location.href = '/trainer';
   }
 
@@ -293,12 +303,15 @@
 
   async function watch() {
     const st = await fetch('/api/trainer/status').then((x) => x.json()).catch(() => null);
-    if (st && !st.active) S.dead = st.online ? 'учебный движок остановлен. Нажмите «Выйти» и начните урок заново' : st.error;
+    if (!st) return;
+    if (!st.active) S.dead = st.online ? 'учебный движок остановлен. Нажмите «Выйти» и начните урок заново' : st.error;
+    else if (st.run && S.run && st.run !== S.run) { S.dead = 'урок запустили в другом окне. Закройте лишнее и начните заново'; S.taken = true; }
   }
 
   window.addEventListener('DOMContentLoaded', async () => {
     const st = await T.ready;
     if (!st.ok) S.dead = st.error;
+    S.run = st.run;
     go(0);
     requestAnimationFrame(animateMouse);
     setInterval(() => { paint(); S.polls += 1; if (S.polls % 25 === 0 && st.ok) watch(); }, 400);

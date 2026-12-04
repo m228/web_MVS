@@ -21,11 +21,11 @@
   const lesson = new URLSearchParams(location.search).get('lesson') || 'zone';
   // каждый заход на урок начинается с чистого учебного движка; запросы КЗ ждут, пока он поднимется
   const ready = realFetch('/api/trainer/start?lesson=' + encodeURIComponent(lesson), { method: 'POST' })
-    .then(async (r) => { const j = await r.json().catch(() => ({})); return r.ok && !j.error ? { ok: true } : { ok: false, error: j.error || 'HTTP ' + r.status }; })
+    .then(async (r) => { const j = await r.json().catch(() => ({})); return r.ok && !j.error ? { ok: true, run: j.run } : { ok: false, error: j.error || 'HTTP ' + r.status }; })
     .catch((e) => ({ ok: false, error: String(e) }));
 
   const json = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
-  const MOTION = ['health', 'config', 'state', 'camera_state', 'snapshot', 'history', 'stats', 'visibility'];
+  const MOTION = ['health', 'config', 'state', 'camera_state', 'snapshot', 'history', 'stats', 'visibility', 'clarity_sample'];
   const FAKE = {
     '/api/rtsp/saved': () => ({ items: [{ url: 'training://lesson', label: 'Учебная камера', serial: 'rtsp_train', autostart: true }] }),
     '/api/multi/config': () => ({ autostart: true, layout: { layout: 1, tiles: ['rtsp_train'] } }),

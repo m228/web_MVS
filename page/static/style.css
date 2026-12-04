@@ -5013,7 +5013,9 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 
 .motion-mark__card { width: min(1100px, 96vw); max-width: 96vw; }
 .motion-mark__stage { position: relative; display: block; background: #000; border-radius: 12px; overflow: hidden; line-height: 0; }
-.motion-mark__stage img { width: 100%; height: auto; max-height: 68vh; object-fit: contain; display: block; margin: 0 auto; }
+/* обёртка ровно по картинке (не выше 68vh, --mm-ar — ширина/высота кадра): клик и холст считают, что чёрных полей внутри нет */
+.motion-mark__frame { position: relative; width: min(100%, calc(68vh * var(--mm-ar, 1.7778))); margin: 0 auto; }
+.motion-mark__stage img { width: 100%; height: auto; display: block; }
 .motion-mark__stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
 .motion-mark__tabs { margin-bottom: 10px; }
 /* подсказка и строка радиуса одной высоты на всех вкладках — окно не прыгает при переключении */

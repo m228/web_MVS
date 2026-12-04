@@ -21,7 +21,7 @@ import motion_client
 
 CAMERA_ID = "rtsp_train"
 # какие ролики нужны уроку (те же имена, что в motion_service/motion_trainer.py)
-PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",), "gauge": ("gauge.mp4",)}
+PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",), "gauge": ("gauge.mp4",), "shafts": ("shafts.mp4",)}
 PACK_FILES = tuple(n for names in PACK.values() for n in names)     # из архива берутся только эти имена, остальное не распаковывается
 PACK_MAX = 300 * 1024 * 1024
 
@@ -70,7 +70,7 @@ def inject(html: str, version: str) -> str:
     q = "?v=" + version
     head = ('<head>\n  <script src="/static/js/trainer/sandbox.js%s"></script>\n'
             '  <link rel="stylesheet" href="/static/trainer.css%s" />' % (q, q))
-    tail = "".join('  <script src="/static/js/trainer/%s.js%s"></script>\n' % (n, q) for n in ("lessons", "lesson-juice", "lesson-gauge", "overlay")) + "</body>"
+    tail = "".join('  <script src="/static/js/trainer/%s.js%s"></script>\n' % (n, q) for n in ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "overlay")) + "</body>"
     if "<head>" not in html or "</body>" not in html:
         raise ValueError("multi.html: не нашёл <head> или </body>")
     return html.replace("<head>", head, 1).replace("</body>", tail, 1)
@@ -82,7 +82,8 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
 
     def call(path: str, body=None, method=None, timeout: float = 5.0):
         res = motion_client._call(motion_url(), "/trainer/" + path, body, method, timeout)
-        return JSONResponse(res, status_code=409) if isinstance(res, dict) and "error" in res else res
+        failed = isinstance(res, dict) and set(res) == {"error"}        # у состояния камеры тоже есть поле error — пустое
+        return JSONResponse(res, status_code=409) if failed else res
 
     def frame(w: int):
         url = motion_client._base(motion_url()) + "/trainer/snapshot?w=%d" % w

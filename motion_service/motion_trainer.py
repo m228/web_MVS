@@ -25,6 +25,7 @@ LESSONS = {
     "zone": {"clips": {"still": "kiln_still.mp4", "move": "kiln_move.mp4"}, "start": "move", "zones": ("motion", "presence"), "camera": ()},
     "juice": {"clips": {"main": "juice.mp4"}, "start": "main", "zones": ("clarity",), "camera": ("clarity_refs", "clarity_clean", "clarity_shift")},
     "gauge": {"clips": {"main": "gauge.mp4"}, "start": "main", "zones": ("gate", "tube"), "camera": ()},
+    "shafts": {"clips": {"main": "shafts.mp4"}, "start": "main", "zones": ("cycle",), "camera": (), "groups": ("mirror",)},
 }
 
 
@@ -51,7 +52,13 @@ def clean_zones(cfg, lesson: str) -> tuple:
         z["out"] = None
         z.pop("rpm_out", None)
         zones.append(z)
-    return zones[:MAX_ZONES], {k: copy.deepcopy(cam[k]) for k in ("frame_size",) + spec["camera"] if k in cam}
+    zones = zones[:MAX_ZONES]
+    extra = {k: copy.deepcopy(cam[k]) for k in ("frame_size",) + spec["camera"] if k in cam}
+    if spec.get("groups"):
+        ids = {z.get("id") for z in zones}
+        extra["groups"] = [dict(copy.deepcopy(g), out=None) for g in cam.get("groups") or []
+                           if isinstance(g, dict) and g.get("type") in spec["groups"] and set(g.get("zones") or []) <= ids][:MAX_ZONES]
+    return zones, extra
 
 
 class Trainer:

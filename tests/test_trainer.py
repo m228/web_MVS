@@ -134,6 +134,16 @@ def test_guard_blocks_real_api_from_trainer_page():
     assert c.get("/api/micro/estop").status_code == 200
 
 
+def test_proxy_passes_camera_state_with_empty_error(tmp_path, monkeypatch):
+    answers = {"/trainer/camera_state": {"id": "rtsp_train", "error": "", "result": None}, "/trainer/state": {"error": "тренажёр не запущен"}}
+    monkeypatch.setattr(trainer_api.motion_client, "_call", lambda url, path, *a, **k: answers[path])
+    app = FastAPI()
+    app.include_router(trainer_api.router(ROOT / "page", tmp_path, lambda: "http://x", "1"))
+    c = TestClient(app)
+    assert c.get("/api/trainer/motion/camera_state?camera=rtsp_train").status_code == 200
+    assert c.get("/api/trainer/motion/state").status_code == 409
+
+
 def test_pack_takes_only_known_files(tmp_path):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
@@ -185,6 +195,17 @@ def test_juice_lesson_keeps_cups_and_refs_but_no_plc(tmp_path, pack):
             got = s.status_code == 200 and "lab" in (s.json()["zones"].get("j1") or {})
             time.sleep(0.5)
         assert got, s.text
+
+
+def test_shafts_lesson_keeps_mirror_group_without_plc():
+    rod = lambda i: {"id": "rod%d" % i, "type": "cycle", "center": [100 * i, 100], "radius": 50, "points": [], "out": {"kind": "holding", "address": i},
+                     "rpm_out": {"kind": "holding", "address": 9}}                                                    # noqa: E731
+    groups = [{"id": "s1", "type": "mirror", "zones": ["rod1", "rod2"], "out": {"kind": "coils", "address": 3}},
+              {"id": "s2", "type": "mirror", "zones": ["rod1", "нет"]}, {"id": "k1", "type": "kiln_sound", "zones": []}]
+    zones, extra = motion_trainer.clean_zones({"cameras": [{"id": "rtsp_train", "zones": [rod(1), rod(2)], "groups": groups}]}, "shafts")
+    assert [z["out"] for z in zones] == [None, None] and all("rpm_out" not in z for z in zones)
+    assert [(g["id"], g["out"]) for g in extra["groups"]] == [("s1", None)]
+    assert "groups" not in motion_trainer.clean_zones({"cameras": [{"id": "rtsp_train", "zones": [], "groups": groups}]}, "zone")[1]
 
 
 def test_lesson_files_are_the_ones_the_pack_gives():

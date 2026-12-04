@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Тренажёр — MaxVision</title>
+  <link rel="icon" href="/static/icon/maxvision.svg" />
+  <link rel="stylesheet" href="/static/trainer.css" />
+</head>
+<body class="tr-menu">
+  <main class="tr-wrap">
+    <a href="/multi">← Мультипросмотр</a>
+    <h1>Тренажёр</h1>
+    <p>Учимся на записях с завода. Настоящие камеры, настройки и ПЛК тренажёр не трогает.</p>
+    <div class="tr-pack">
+      <span id="packState">проверяю…</span>
+      <label>Загрузить учебный набор<input type="file" id="packFile" accept=".zip" /></label>
+    </div>
+    <div class="tr-grid" id="lessons"></div>
+  </main>
+  <script src="/static/js/trainer/lessons.js"></script>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      let canStart = false;
+      function paintList() {
+        $('lessons').innerHTML = window.TRAINER_SECTIONS.map((s) => {
+          const done = localStorage.getItem('mvs_trainer_done_' + s.id);
+          return '<section class="tr-item' + (s.ready ? '' : ' is-soon') + '"><h2>' + s.title + (done ? ' <span class="tr-done">✓ пройден</span>' : '') +
+            '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '"' + (s.ready && canStart ? '' : ' disabled') + '>' +
+            (!s.ready ? 'скоро' : done ? 'Пройти ещё раз' : 'Начать') + '</button></section>';
+        }).join('');
+      }
+      async function refresh(note) {
+        const st = await fetch('/api/trainer/status').then((r) => r.json()).catch(() => ({ online: false, error: 'программа не отвечает', missing: [] }));
+        canStart = st.online && !st.missing.length;
+        $('packState').textContent = note || (!st.online ? 'Сервис КЗ не отвечает или его версия без тренажёра: ' + st.error
+          : st.missing.length ? 'Учебных роликов на этом ПК нет: загрузите набор (zip).' : 'Учебный набор на месте.');
+        paintList();
+      }
+      $('lessons').addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-id]');
+        if (b) location.href = '/trainer/multi?lesson=' + b.dataset.id;
+      });
+      $('packFile').addEventListener('change', async (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        $('packState').textContent = 'загружаю…';
+        const r = await fetch('/api/trainer/pack', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: f })
+          .then((x) => x.json()).catch((err) => ({ error: String(err) }));
+        e.target.value = '';
+        refresh(r.error ? 'Набор не загружен: ' + r.error : '');
+      });
+      refresh();
+    })();
+  </script>
+</body>
+</html>

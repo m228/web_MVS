@@ -1,0 +1,168 @@
+"""Тренажёр: учебный движок не трогает рабочий конфиг и не пишет в ПЛК, приложение не пускает запросы мимо учебной ветки."""
+import io
+import json
+import re
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "motion_service"))
+
+import motion_trainer  # noqa: E402
+import server  # noqa: E402
+import trainer_api  # noqa: E402
+
+
+def _clip(path: Path, moving: bool):
+    w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 5, (320, 200))
+    rng = np.random.default_rng(1)
+    base = rng.integers(0, 255, (200, 320, 3), np.uint8)
+    for i in range(40):
+        w.write(np.roll(base, i * 7, axis=1) if moving else base)
+    w.release()
+
+
+@pytest.fixture
+def pack(tmp_path):
+    d = tmp_path / "pack"
+    d.mkdir()
+    _clip(d / "kiln_still.mp4", False)
+    _clip(d / "kiln_move.mp4", True)
+    return d
+
+
+def _bad_cfg():
+    """То, что мог бы прислать интерфейс: ПЛК включён, выходы, сценарии, чужая камера и чужой путь."""
+    zone = {"id": "z1", "name": "Скип", "type": "motion", "metric": "diff", "points": [[10, 10], [300, 10], [300, 190], [10, 190]],
+            "on": 4, "off": 2, "out": {"kind": "holding", "address": 100}}
+    return {"modbus": {"enable": True, "host": "10.0.0.1"},
+            "scenarios": [{"id": "s1", "sources": [{"camera": "rtsp_train", "zone": "z1"}]}],
+            "cameras": [{"id": "rtsp_train", "url": "rtsp://real/stream", "status_out": {"kind": "coil", "address": 1}, "frame_size": [320, 200], "zones": [zone]},
+                        {"id": "rtsp_1", "url": "rtsp://real/other", "zones": []}]}
+
+
+def test_trainer_never_touches_real_config_or_plc(tmp_path, pack):
+    app = server.create_app(tmp_path / "data", client_factory=lambda *a, **k: pytest.fail("рабочему движку ПЛК тут не нужен"))
+    with TestClient(app) as c:
+        real = (tmp_path / "data" / "motion_config.json")
+        before = real.read_bytes() if real.exists() else None
+        real_cfg = c.get("/config").json()
+        assert c.get("/trainer/state").status_code == 409
+        assert c.post("/trainer/start", json={"clips_dir": str(pack), "lesson": "zone"}).json()["active"]
+        r = c.put("/trainer/config", json=_bad_cfg())
+        assert r.status_code == 200, r.text
+        inner = app.state.trainer.mgr.cfg
+        assert inner["modbus"]["enable"] is False and inner["scenarios"] == []
+        assert [x["id"] for x in inner["cameras"]] == ["rtsp_train"]
+        cam = inner["cameras"][0]
+        assert cam["url"] == str(pack / "kiln_move.mp4") and cam["status_out"] is None and cam["freeze_eps"] == 0
+        assert cam["zones"][0]["out"] is None and cam["zones"][0]["name"] == "Скип"
+        assert r.json()["cameras"][0]["url"] == motion_trainer.CLIENT_URL           # путь к файлу наружу не отдаём
+        assert c.get("/config").json() == real_cfg
+        assert (real.read_bytes() if real.exists() else None) == before
+        assert c.post("/trainer/stop").json() == {"active": False, "clip": ""}
+        assert not (tmp_path / "data" / "training").exists()
+
+
+def test_trainer_counts_still_and_motion_on_clips(tmp_path, pack):
+    app = server.create_app(tmp_path / "data")
+    with TestClient(app) as c:
+        c.post("/trainer/start", json={"clips_dir": str(pack), "lesson": "zone"})
+        c.put("/trainer/config", json=_bad_cfg())
+
+        def diff_of(clip):
+            assert c.post("/trainer/clip", json={"clip": clip}).status_code == 200
+            end, vals = time.time() + 25, []
+            while time.time() < end and len(vals) < 8:
+                res = (c.get("/trainer/camera_state").json() or {}).get("result")
+                if res and res["alive"] and res["zones"]:
+                    vals.append(res["zones"][0]["diff"])
+                time.sleep(0.4)
+            assert vals, "учебная камера не дала ни одного живого кадра"
+            return max(vals)
+
+        assert diff_of("still") < 1.0
+        assert diff_of("move") > 4.0
+        assert c.get("/trainer/snapshot").headers["X-Frame-W"] == "320"
+
+
+def test_trainer_rejects_bad_start_and_clip(tmp_path, pack):
+    app = server.create_app(tmp_path / "data")
+    with TestClient(app) as c:
+        assert c.post("/trainer/start", json={"clips_dir": str(tmp_path / "нет"), "lesson": "zone"}).status_code == 400
+        assert c.post("/trainer/start", json={"clips_dir": str(pack), "lesson": "нет"}).status_code == 400
+        c.post("/trainer/start", json={"clips_dir": str(pack), "lesson": "zone"})
+        assert c.post("/trainer/clip", json={"clip": "../x"}).status_code == 400
+
+
+def test_trainer_stops_when_forgotten(tmp_path, pack):
+    t = motion_trainer.Trainer(tmp_path / "training", lambda d: server.Manager(d, auto_record=False), idle_s=0.4)
+    t.start(pack)
+    end = time.time() + 15
+    while t.status()["active"] and time.time() < end:
+        time.sleep(0.1)
+    assert not t.status()["active"]
+
+
+def test_no_plc_client_raises():
+    with pytest.raises(RuntimeError):
+        motion_trainer.no_plc("10.0.0.1", 502)
+
+
+def test_guard_blocks_real_api_from_trainer_page():
+    app = FastAPI()
+    app.add_middleware(trainer_api.TrainerGuard)
+
+    @app.get("/api/{rest:path}")
+    def any_api(rest: str):
+        return {"hit": rest}
+
+    c = TestClient(app)
+    from_trainer = {"Referer": "http://pc:8000/trainer/multi?lesson=zone"}
+    assert c.get("/api/micro/estop", headers=from_trainer).status_code == 403
+    assert c.get("/api/motion/config", headers=from_trainer).status_code == 403
+    assert c.get("/api/trainer/status", headers=from_trainer).status_code == 200
+    assert c.get("/api/micro/estop", headers={"Referer": "http://pc:8000/multi"}).status_code == 200
+    assert c.get("/api/micro/estop").status_code == 200
+
+
+def test_pack_takes_only_known_files(tmp_path):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("folder/kiln_still.mp4", b"a")
+        z.writestr("../evil.py", b"x")
+    assert trainer_api.unpack(buf.getvalue(), tmp_path / "p") == ["kiln_still.mp4"]
+    assert [p.name for p in (tmp_path / "p").iterdir()] == ["kiln_still.mp4"]
+    assert not (tmp_path / "evil.py").exists()
+    assert trainer_api.missing_files(tmp_path / "p") == ["kiln_move.mp4"]
+    with pytest.raises(ValueError):
+        trainer_api.unpack(b"not zip", tmp_path / "p")
+
+
+def test_lesson_page_loads_sandbox_first_and_targets_exist():
+    html = (ROOT / "page" / "multi.html").read_text(encoding="utf-8")
+    page = trainer_api.inject(html, "1")
+    assert page.index("trainer/sandbox.js") < page.index("js/logger.js")
+    assert page.index("trainer/overlay.js") > page.index("multi/09-init.js")
+    lessons = (ROOT / "page" / "static" / "js" / "trainer" / "lessons.js").read_text(encoding="utf-8")
+    scripts = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "page" / "static" / "js" / "multi").glob("*.js"))
+    # элементы и переменные страницы, на которые опираются шаги: переименуют в интерфейсе — урок не должен сломаться молча
+    ids = set(re.findall(r"(?:getElementById|byId)\('([A-Za-z0-9_]+)'\)", lessons))
+    assert {"mdMark", "mmOk", "mmName", "mmClose", "mmCancel", "multiMotionBtn"} <= ids
+    for el in ids:
+        assert 'id="%s"' % el in html, el
+    for piece in ("md-lb-", "md-lr-", "data-zt=", "data-tile-screen", "const mdLearnDone", "function mdLearnCalc", "const MDL", "MD.openAll", "mmForm"):
+        assert piece in scripts + html, piece
+
+
+def test_lesson_files_are_the_ones_the_pack_gives():
+    assert sorted(motion_trainer.LESSONS["zone"].values()) == sorted(trainer_api.PACK_FILES)
+    assert json.loads((ROOT / "component_versions.json").read_text(encoding="utf-8"))["motion"]

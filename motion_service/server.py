@@ -61,6 +61,7 @@ import motion_lvldec  # noqa: E402
 import motion_records  # noqa: E402
 import motion_sound  # noqa: E402
 import motion_store  # noqa: E402
+import motion_trainer  # noqa: E402
 import motion_trends  # noqa: E402
 import motion_videorec  # noqa: E402
 import voice_stages  # noqa: E402
@@ -502,16 +503,22 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
                   keep_days=float(os.environ.get("MOTION_KEEP_DAYS", str(motion_trends.KEEP_DAYS))),
                   shots_keep_days=float(os.environ.get("MOTION_SHOTS_KEEP_DAYS", str(motion_trends.SHOTS_KEEP_DAYS))))
 
+    # тренажёр: отдельный учебный движок со своей папкой; поднимается только на время урока, в ПЛК писать не может
+    trainer = motion_trainer.Trainer(data_dir / "training", lambda d: Manager(d, capture_factory, motion_trainer.no_plc, level_post,
+                                                                              auto_record=False, shots_min=0.0))
+
     @asynccontextmanager
     async def lifespan(_app):
         mgr.start()
         try:
             yield
         finally:
+            trainer.stop()
             mgr.shutdown()
 
     app = FastAPI(title="web_MVS motion service", version=SERVICE_VERSION, lifespan=lifespan)
     app.state.mgr = mgr
+    app.state.trainer = trainer
 
     @app.get("/health")
     def health():
@@ -859,6 +866,70 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     @app.get("/logs")
     def logs(n: int = 100):
         return {"lines": list(ring.lines)[-max(1, min(int(n), 300)):]}
+
+    def _train(fn):
+        try:
+            return fn()
+        except motion_trainer.TrainerOff:
+            raise HTTPException(409, "тренажёр не запущен")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/trainer/status")
+    def trainer_status():
+        return trainer.status()
+
+    @app.post("/trainer/start")
+    def trainer_start(req: dict = Body(...)):
+        return _train(lambda: trainer.start(str(req.get("clips_dir") or ""), str(req.get("lesson") or "zone")))
+
+    @app.post("/trainer/stop")
+    def trainer_stop():
+        return trainer.stop()
+
+    @app.post("/trainer/clip")
+    def trainer_clip(req: dict = Body(...)):
+        return _train(lambda: trainer.set_clip(str(req.get("clip") or "")))
+
+    @app.get("/trainer/config")
+    def trainer_get_config():
+        return _train(trainer.config)
+
+    @app.put("/trainer/config")
+    def trainer_put_config(cfg: dict = Body(...)):
+        return _train(lambda: trainer.put_config(cfg))
+
+    @app.get("/trainer/state")
+    def trainer_state():
+        def f():
+            m = trainer.manager()
+            return {"cameras": [w.state() for w in m.workers.values()], "scenarios": [], "shafts": m.shafts.snapshot(), "perf": {}, "autocal_events": []}
+        return _train(f)
+
+    @app.get("/trainer/camera_state")
+    def trainer_camera_state():
+        return _train(lambda: trainer.worker().state())
+
+    @app.get("/trainer/snapshot")
+    def trainer_snapshot(w: int = 0):
+        r = _train(lambda: trainer.worker().snapshot_jpeg(max(0, min(int(w), 4096))))
+        if r is None:
+            raise HTTPException(404, "кадра ещё нет")
+        data, (fw, fh) = r
+        return Response(content=data, media_type="image/jpeg", headers={"X-Frame-W": str(fw), "X-Frame-H": str(fh), "Cache-Control": "no-store"})
+
+    @app.get("/trainer/history")
+    def trainer_history(n: int = 300, window: float = 0, points: int = 600):
+        window, points = max(0.0, min(float(window), 7200.0)), max(10, min(int(points), 2000))
+        return _train(lambda: trainer.worker().history(max(1, min(int(n), 900)), window, points))
+
+    @app.get("/trainer/stats")
+    def trainer_stats(window: float = 10800.0):
+        return _train(lambda: trainer.worker().stats(window))
+
+    @app.get("/trainer/visibility")
+    def trainer_visibility(window: float = 86400.0):
+        return _train(lambda: trainer.worker().visibility(window))
 
     return app
 

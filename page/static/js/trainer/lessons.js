@@ -1,0 +1,258 @@
+// Уроки тренажёра. Раздел программы — свой урок. Шаг: что сделать (text), зачем (why), что подсветить (target),
+// проверка (done — выполнено: урок сам идёт дальше), строка состояния (status), ролик на этом шаге (clip).
+// target — что подсветить: элемент или несколько пар [элемент, подпись]; первая пара главная (к ней подвозится экран).
+// point — куда ведёт нарисованная мышка: элемент, путь по кадру разметки ({ path } в пикселях ролика) или ничего.
+// watch — крупная надпись у зоны на камере: { move, text }; pause — сколько показывать «выполнено» перед переходом, мс.
+// Проверки смотрят на настоящее состояние страницы КЗ (MV, MD, MDL) — те же переменные, что и в обычной работе.
+window.TRAINER_SECTIONS = [
+  { id: 'zone', title: 'Зона движения', note: 'Разметить зону, обучить пороги «стоит / движется», проверить.', ready: true },
+  { id: 'kiln', title: 'Печь (ИОП)', note: 'Окна печи, этапы сброса и засыпки.' },
+  { id: 'juice', title: 'Стаканы сока', note: 'Круги на стаканах, «чистый» и «грязный».' },
+  { id: 'shafts', title: 'Валы', note: 'Палки по цвету, разность валов.' },
+  { id: 'gauge', title: 'Уровнемер', note: 'Столбик и стрелка, 0 и 100 %.' },
+  { id: 'glass', title: 'Стёкла уровня', note: 'Разметка мерных стёкол.' },
+  { id: 'belt', title: 'Лента', note: 'Лента по клеткам.' },
+  { id: 'micro', title: 'Микроскоп', note: 'Камера, цикл пробы, рассев, тренды, отчёт.' },
+];
+
+window.TRAINER_LESSONS = (() => {
+  const CAM = 'rtsp_train';
+  const cam = () => (typeof mvCam === 'function' ? mvCam(CAM) : null);
+  const zone = () => { const c = cam(); return c && c.zones[0] ? c.zones[0] : null; };
+  const key = () => (zone() ? CAM + '-' + zone().id : '');
+  const learn = () => (zone() ? MDL.z[key()] : null);
+  const live = () => {
+    const st = MV.states[CAM], r = st && st.result, z = zone();
+    return r && r.alive && z ? (r.zones || []).find((q) => q.id === z.id) || null : null;
+  };
+  const saved = () => !MV.dirty;
+
+  // эталон в пикселях кадра учебного ролика (960×580): камень в скипе и балка над ним, которую захватывать не надо
+  const REF = [[185, 295], [500, 232], [900, 175], [945, 260], [830, 440], [610, 525], [430, 530], [260, 420]];
+  const BEAM = [[0, 175], [960, 25], [960, 148], [0, 298]];
+  const inside = (p, x, y) => {
+    let hit = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) hit = !hit;
+    }
+    return hit;
+  };
+  // насколько зона годится: cover — доля камня внутри зоны, pure — доля зоны на камне, beam — доля зоны на балке
+  function zoneQuality(pts) {
+    let ref = 0, own = 0, both = 0, beam = 0;
+    for (let x = 5; x < 960; x += 10) {
+      for (let y = 5; y < 580; y += 10) {
+        const r = inside(REF, x, y), o = inside(pts, x, y);
+        if (r) ref += 1;
+        if (!o) continue;
+        own += 1;
+        if (r) both += 1;
+        if (inside(BEAM, x, y)) beam += 1;
+      }
+    }
+    const q = { cover: ref ? both / ref : 0, pure: own ? both / own : 0, beam: own ? beam / own : 0 };
+    q.problem = !own ? 'зона пустая'
+      : q.beam > 0.15 ? 'зона захватывает балку: на ней камня нет, а блики дают ложное движение'
+        : q.cover < 0.35 ? 'в зону попала малая часть камня — обведите шире'
+          : q.pure < 0.6 ? 'в зоне много лишнего вокруг камня — обведите точнее' : '';
+    return q;
+  }
+  // точки зоны в пикселях учебного кадра, какого бы размера ни был кадр разметки
+  const toRef = (pts, fs) => pts.map((p) => [p[0] * 960 / fs[0], p[1] * 580 / fs[1]]);
+  const zoneProblem = () => { const z = zone(), c = cam(); return z ? zoneQuality(toRef(z.points, c.frame_size || [960, 580])).problem : ''; };
+
+  const count = (ph) => { const L = learn(); return L && L[ph] ? L[ph].diff.length : 0; };
+  const recorded = (ph) => { const L = learn(); return !!(L && mdLearnDone(L, ph)); };
+  const recStatus = (ph) => {
+    const L = learn();
+    if (L && L.phase === ph) return 'идёт запись, значений: ' + count(ph);
+    if (L && L.phase) return 'нажата другая кнопка — остановите её повторным нажатием';
+    return recorded(ph) ? 'записано значений: ' + count(ph) : 'запись ещё не начата';
+  };
+  const result = () => {
+    const L = learn(), z = zone();
+    return L && L.still && L.move && !L.phase ? mdLearnCalc(L.still[z.metric], L.move[z.metric]) : null;
+  };
+  const lbtn = (ph) => () => document.getElementById('md-lb-' + ph + '-' + key());
+  const byId = (id) => document.getElementById(id);
+  const row = () => document.querySelector('[data-zt="' + key() + '"]');
+  const inResult = (f) => document.querySelector('[id="md-lr-' + key() + '"] [data-f="' + f + '"]');
+  // кнопка записи; пока идёт запись, мышка не мешает
+  const pointRec = (ph) => () => {
+    const L = learn(), b = lbtn(ph)();
+    if (!b) return row();
+    return (L && L.phase === ph) || recorded(ph) ? null : b;
+  };
+  const pointOutline = () => {
+    if (zone()) return null;
+    const m = MD.mark;
+    if (!m) return byId('mdMark');
+    if (!m.closed) return !m.pts.length ? { path: REF } : m.pts.length >= 4 ? byId('mmClose') : null;
+    return zoneQuality(toRef(m.pts, [m.fw || 960, m.fh || 580])).problem ? byId('mmCancel') : null;
+  };
+  const pointAdd = () => {
+    if (zone()) return null;
+    const m = MD.mark;
+    if (!m) return byId('mdMark');
+    if (!m.closed) return pointOutline();
+    return byId('mmName').value.trim() ? byId('mmOk') : byId('mmName');
+  };
+  const pointApply = () => {
+    const r = result(), z = zone();
+    if (!r) return row();
+    if (!r.ok || r.grade !== 'good') return inResult('lreset');
+    return z.on === r.on && z.off === r.off ? null : inResult('lapply');
+  };
+  const tile = () => document.querySelector('[data-tile-screen]');
+  const bitIs = (want, ctx) => { const z = live(); return ctx.sinceClip > 10 && !!z && z.bit === want; };
+  const bitStatus = (ctx) => {
+    const z = live();
+    if (!z) return 'жду кадры учебной камеры…';
+    return 'зона сейчас: ' + (z.bit ? 'ДВИЖЕТСЯ (1)' : 'СТОИТ (0)') + (ctx.sinceClip <= 10 ? ' · подождите ' + Math.ceil(10 - ctx.sinceClip) + ' с' : '');
+  };
+
+  // ---- что подсвечивать: подсветка переезжает вслед за действием ----
+  const lightOutline = () => {
+    if (zone()) return [[tile(), 'зона добавлена']];
+    const m = MD.mark;
+    if (!m) return [[byId('mdMark'), 'нажмите']];
+    if (!m.closed) {
+      const list = [[byId('mmStage'), m.pts.length ? 'ставьте точки по краям камня' : 'обведите камень']];
+      if (m.pts.length >= 4) list.push([byId('mmClose'), 'когда обвели — сюда']);
+      return list;
+    }
+    return zoneQuality(toRef(m.pts, [m.fw || 960, m.fh || 580])).problem ? [[byId('mmCancel'), 'разметить заново']] : [[byId('mmStage'), 'зона годится']];
+  };
+  const lightAdd = () => {
+    const m = MD.mark;
+    if (zone() || !m || !m.closed) return lightOutline();
+    return byId('mmName').value.trim() ? [[byId('mmOk'), 'теперь «Добавить зону»']]
+      : [[byId('mmName'), '1. впишите название'], [byId('mmOk'), '2. добавьте зону']];
+  };
+  const lightRec = (ph) => () => {
+    const L = learn(), b = lbtn(ph)();
+    if (!b) return [[row(), 'раскройте зону']];
+    const cam1 = [tile(), ph === 'still' ? 'смотрите: камень лежит' : 'смотрите: камень движется'];
+    if (L && L.phase === ph) return [[b, 'идёт запись'], cam1, [byId('md-lr-' + key()), '']];
+    return [[b, recorded(ph) ? 'записано' : 'нажмите'], cam1];
+  };
+  const lightApply = () => {
+    const r = result(), z = zone(), box = byId('md-lr-' + key());
+    if (!r) return [[row(), 'раскройте зону']];
+    if (!r.ok || r.grade !== 'good') return [[inResult('lreset'), ''], [box, 'запас мал: сбросьте и запишите заново']];
+    return z.on === r.on && z.off === r.off ? [[box, 'пороги стоят']] : [[inResult('lapply'), ''], [box, 'проверьте запас и нажмите «Применить»']];
+  };
+  const lightCheck = () => [[row(), 'и в строке зоны'], [tile(), 'смотрите на камеру']];
+
+  // ---- надпись у зоны: по цвету понимают не все ----
+  const watchBit = () => {
+    const z = live();
+    return z ? { move: !!z.bit, text: z.bit ? 'ЗОНА: ДВИЖЕТСЯ' : 'ЗОНА: СТОИТ' } : null;
+  };
+  const watchClip = (ph) => () => ({ move: ph === 'move', text: ph === 'move' ? 'КАМЕНЬ ДВИЖЕТСЯ' : 'КАМЕНЬ СТОИТ' });
+  // контур зоны в точках экрана — поверх картинки камеры в ячейке
+  const outline = () => {
+    const z = zone(), c = cam(), el = tile(), g = tileFrameGeom(0);
+    if (!z || !el || !g || MD.mark) return null;
+    const r = el.getBoundingClientRect();
+    return zonePointsOnTile(z, c, g).map(([x, y]) => [r.left + x, r.top + y]);
+  };
+
+  const zoneSteps = [
+    {
+      title: 'Что будем делать', clip: 'move',
+      text: 'Камера смотрит в скип с известняковым камнем. Научим программу отличать «камень движется» от «стоит». Нажмите «Далее»: потом урок будет переходить дальше сам.',
+      why: 'Это учебная камера: вместо живой картинки идёт запись с завода. Настоящие настройки и ПЛК тренажёр не трогает.',
+      target: () => [[tile(), 'учебная камера']],
+    },
+    {
+      title: 'Откройте панель КЗ', text: 'Нажмите кнопку КЗ в меню камеры.',
+      why: 'КЗ — компьютерное зрение. В этой панели зоны, пороги и графики.',
+      target: () => [[byId('multiMotionBtn'), 'кнопка КЗ']], point: () => byId('multiMotionBtn'), done: () => MV.dockOpen,
+      status: () => (MV.dockOpen ? 'панель открыта' : 'панель закрыта'),
+    },
+    {
+      title: 'Откройте разметку', text: 'В панели нажмите «Разметить». Нужна вкладка «Зона».',
+      why: 'Зона говорит программе, куда смотреть. Всё вне зоны на решение не влияет.',
+      target: () => [[byId('mdMark'), 'нажмите']], point: () => byId('mdMark'), done: () => !!(MD.mark && MD.mark.kind === 'zone') || !!zone(),
+    },
+    {
+      title: 'Обведите камень',
+      text: 'Кликайте по краям кучи камня в скипе, 4–8 точек — это углы зоны. Мышка показывает порядок. Потом «Замкнуть» или Enter. Балку над камнем не захватывайте.',
+      why: 'В зоне должно быть только то, что движется вместе с материалом. Балки, лампы и пар дают ложные срабатывания. Ошиблись — «Убрать точку» или «Отмена».',
+      target: lightOutline, example: REF, point: pointOutline,
+      done: () => {
+        if (zone()) return !zoneProblem();
+        const m = MD.mark;
+        return !!(m && m.closed && !zoneQuality(toRef(m.pts, [m.fw || 960, m.fh || 580])).problem);
+      },
+      status: () => {
+        if (zone()) return zoneProblem() || 'зона годится';
+        const m = MD.mark;
+        if (!m) return 'окно разметки закрыто — нажмите «Разметить»';
+        if (!m.closed) return 'точек: ' + m.pts.length;
+        const p = zoneQuality(toRef(m.pts, [m.fw || 960, m.fh || 580])).problem;
+        return p ? p + '. Нажмите «Отмена» и разметьте заново' : 'зона годится';
+      },
+    },
+    {
+      title: 'Назовите и добавьте зону',
+      text: 'Название — «Скип». Тип — motion, метрика — diff. Нажмите «Добавить зону».',
+      why: 'motion — следим, движется ли. diff — насколько соседние кадры отличаются. Название увидят в журнале и в сценариях ПЛК.',
+      target: lightAdd, point: pointAdd,
+      done: () => !!zone() && zone().type === 'motion' && !zoneProblem() && saved(),
+      status: () => {
+        const z = zone();
+        if (!z) return 'зона ещё не добавлена';
+        if (z.type !== 'motion') return 'тип должен быть motion — раскройте зону и смените';
+        return zoneProblem() ? zoneProblem() + '. Раскройте зону, «удалить окно» и разметьте заново' : saved() ? 'зона сохранена' : 'сохраняется…';
+      },
+    },
+    {
+      title: 'Раскройте зону', text: 'Нажмите на строку зоны в панели.',
+      why: 'Внутри — метрика, пороги и кнопки обучения.',
+      target: () => [[row(), 'нажмите на строку зоны']], point: row, done: () => !!(MD.openAll || MD.open[key()]),
+    },
+    {
+      title: 'Обучение: «стоит»', clip: 'still',
+      text: 'Камень на ролике сейчас лежит. Нажмите «стоит ▶» и дождитесь конца записи (30 с).',
+      why: 'Даже у неподвижной картинки значение не ноль: шум камеры и пар. Программа запоминает этот уровень покоя.',
+      target: lightRec('still'), watch: watchClip('still'), point: pointRec('still'), done: () => recorded('still'), status: () => recStatus('still'),
+    },
+    {
+      title: 'Обучение: «движется»', clip: 'move',
+      text: 'Теперь камень движется. Нажмите «движется ▶» и дождитесь конца записи.',
+      why: 'Второй уровень — сигнал движения. Порог встанет между покоем и движением.',
+      target: lightRec('move'), watch: watchClip('move'), point: pointRec('move'), done: () => recorded('move'), status: () => recStatus('move'),
+    },
+    {
+      title: 'Примените пороги', text: 'Посмотрите «запас» и нажмите «Применить».',
+      why: 'Запас — во сколько раз движение выше покоя. От 3 — годится. Меньше — зону надо двигать или менять метрику. Пока не нажато «Применить», пороги старые.',
+      target: lightApply, point: pointApply, pause: 2500,
+      done: () => { const r = result(), z = zone(); return !!(r && r.ok && r.grade === 'good' && z.on === r.on && z.off === r.off && saved()); },
+      status: () => {
+        const r = result(), z = zone();
+        if (!r) return 'нет двух записей — вернитесь на шаги назад';
+        if (!r.ok || r.grade !== 'good') return 'запас мал. «сбросить» и перезапишите оба состояния';
+        return z.on === r.on && z.off === r.off ? (saved() ? 'пороги стоят' : 'сохраняется…') : 'пороги ещё не применены';
+      },
+    },
+    {
+      title: 'Проверка: покой', clip: 'still', text: 'Камень лежит. Под зоной на камере и в строке зоны должно быть «стоит». Ничего нажимать не надо.',
+      why: 'Обученные пороги всегда проверяют на живой картинке: цифры могут быть хорошими, а решение — нет.',
+      target: lightCheck, watch: watchBit, done: (ctx) => bitIs(0, ctx), status: bitStatus, pause: 3000,
+    },
+    {
+      title: 'Проверка: движение', clip: 'move', text: 'Камень пошёл. Под зоной на камере и в строке зоны должно стать «движется».',
+      why: 'Бит зоны — то, что уходит в ПЛК: 1 — движется, 0 — стоит.',
+      target: lightCheck, watch: watchBit, done: (ctx) => bitIs(1, ctx), status: bitStatus, pause: 3000,
+    },
+    {
+      title: 'Готово', finish: true, target: lightCheck, watch: watchBit,
+      text: 'Вы разметили зону, обучили пороги и проверили их. На настоящей камере порядок тот же.',
+      why: 'Запомните: в зоне только материал; «стоит» пишем, когда точно стоит; запас от 3; после «Применить» проверить на живой картинке.',
+    },
+  ];
+
+  return { zone: { title: 'Зона движения', steps: zoneSteps, outline } };
+})();

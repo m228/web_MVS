@@ -39,6 +39,7 @@ import opcua_client
 import cv_client
 import video_client
 import motion_client
+import trainer_api
 import level_client
 import voice_client
 import data_pack
@@ -179,6 +180,9 @@ class _NoCacheStatic(StaticFiles):
 
 
 app.mount("/static", _NoCacheStatic(directory=str(PAGE_DIR / "static")), name="static")
+# тренажёр: заслон от записей со своей страницы и свои маршруты (_motion_url объявлен ниже — берём через lambda)
+app.add_middleware(trainer_api.TrainerGuard)
+app.include_router(trainer_api.router(PAGE_DIR, DATA_DIR / "data" / "training_pack", lambda: _motion_url(), read_version()))
 
 
 _STATIC_REF = re.compile(r'((?:src|href)="/static/[^"?]+\.(?:js|css))"')

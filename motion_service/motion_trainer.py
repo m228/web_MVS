@@ -1,0 +1,171 @@
+"""Тренажёр: второй, учебный движок КЗ рядом с рабочим.
+
+Своя папка данных (data\\training), вместо камеры ролик по кругу. Рабочий конфиг не читается и не пишется,
+в ПЛК писать нечем: связь выключена, выходов и сценариев нет, а клиент Modbus на любой вызов отвечает ошибкой.
+Из присланного интерфейсом конфига берутся только зоны движения — остальное собирается здесь заново.
+"""
+from __future__ import annotations
+
+import copy
+import logging
+import shutil
+import threading
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+log = logging.getLogger("motion")
+
+CAMERA_ID = "rtsp_train"          # под тем же id учебная камера стоит в ячейке страницы
+CLIENT_URL = "training://lesson"  # что видит интерфейс вместо пути к ролику
+IDLE_S = 900.0                    # страницу закрыли и забыли — учебный движок гаснет сам
+MAX_ZONES = 8
+ZONE_TYPES = ("motion", "presence")
+LESSONS = {"zone": {"still": "kiln_still.mp4", "move": "kiln_move.mp4"}}
+
+
+class TrainerOff(Exception):
+    """Учебный движок не запущен."""
+
+
+def no_plc(*_a, **_k):
+    raise RuntimeError("тренажёр: запись в ПЛК запрещена")
+
+
+def clean_zones(cfg) -> tuple:
+    """(зоны, frame_size) из конфига интерфейса: только зоны движения и без выходов в ПЛК."""
+    cams = (cfg or {}).get("cameras") or []
+    cam = next((c for c in cams if isinstance(c, dict) and c.get("id") == CAMERA_ID), None)
+    if cam is None:
+        return [], None
+    zones = []
+    for z in cam.get("zones") or []:
+        if not isinstance(z, dict) or z.get("type", "motion") not in ZONE_TYPES:
+            continue
+        z = copy.deepcopy(z)
+        z["out"] = None
+        z.pop("rpm_out", None)
+        zones.append(z)
+    return zones[:MAX_ZONES], cam.get("frame_size")
+
+
+class Trainer:
+    def __init__(self, root: Path, manager_factory: Callable, idle_s: float = IDLE_S):
+        self.root = Path(root)                  # сюда движок пишет свои тренды; стирается при каждом старте и стопе
+        self.factory = manager_factory          # (папка данных) -> Manager
+        self.idle_s = idle_s
+        self.mgr = None
+        self.clip = ""
+        self._clips: dict = {}
+        self._zones: list = []
+        self._frame_size = None
+        self._seen = 0.0
+        self._lock = threading.RLock()
+        self._timer: Optional[threading.Timer] = None
+
+    # --- жизнь ---
+    def start(self, clips_dir, lesson: str = "zone", clip: str = "move") -> dict:
+        names = LESSONS.get(lesson)
+        if not names:
+            raise ValueError("нет такого урока: %s" % lesson)
+        clips = {k: Path(clips_dir) / v for k, v in names.items()}
+        missing = [p.name for p in clips.values() if not p.is_file()]
+        if missing:
+            raise ValueError("нет учебных роликов: %s" % ", ".join(missing))
+        if clip not in clips:
+            raise ValueError("нет такого ролика: %s" % clip)
+        with self._lock:
+            self.stop()
+            mgr = self.factory(self.root)
+            mgr.start()
+            self.mgr, self._clips, self.clip = mgr, clips, clip
+            self._zones, self._frame_size = [], None
+            self._seen = time.monotonic()
+            try:
+                self._apply()
+            except Exception:
+                self.stop()
+                raise
+            self._arm()
+            log.info("Тренажёр запущен: урок %s", lesson)
+            return self.status()
+
+    def stop(self) -> dict:
+        with self._lock:
+            if self._timer:
+                self._timer.cancel()
+                self._timer = None
+            mgr, self.mgr = self.mgr, None
+            self.clip, self._zones, self._frame_size = "", [], None
+            if mgr is not None:
+                mgr.shutdown()
+                log.info("Тренажёр остановлен")
+            shutil.rmtree(self.root, ignore_errors=True)
+            return self.status()
+
+    def _arm(self):
+        self._timer = threading.Timer(min(30.0, max(0.05, self.idle_s / 4)), self._idle_check)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _idle_check(self):
+        with self._lock:
+            if self.mgr is None:
+                return
+            if time.monotonic() - self._seen > self.idle_s:
+                self.stop()
+            else:
+                self._arm()
+
+    # --- доступ ---
+    def manager(self):
+        """Учебный Manager; каждое обращение откладывает отключение по простою."""
+        mgr = self.mgr
+        if mgr is None:
+            raise TrainerOff()
+        self._seen = time.monotonic()
+        return mgr
+
+    def worker(self):
+        return self.manager().worker(CAMERA_ID)
+
+    def status(self) -> dict:
+        return {"active": self.mgr is not None, "clip": self.clip}
+
+    # --- конфиг и ролик ---
+    def _config(self, url: str) -> dict:
+        cam = {"id": CAMERA_ID, "name": "Учебная камера", "enabled": True, "url": url, "loop": True, "proc_fps": 3,
+               "hw_accel": "off", "freeze_eps": 0,          # спокойный ролик иначе объявляется «камера застыла»
+               "frame_size": self._frame_size, "zones": self._zones}
+        return {"version": 1, "modbus": {"enable": False}, "cameras": [cam], "scenarios": []}
+
+    def _apply(self):
+        self.mgr.apply(self._config(str(self._clips[self.clip])))
+
+    def config(self) -> dict:
+        cfg = copy.deepcopy(self.manager().cfg)
+        for c in cfg["cameras"]:
+            c["url"] = CLIENT_URL
+        return cfg
+
+    def put_config(self, raw: dict) -> dict:
+        with self._lock:
+            self.manager()
+            before = (self._zones, self._frame_size)
+            self._zones, self._frame_size = clean_zones(raw)
+            try:
+                self._apply()
+            except Exception:
+                self._zones, self._frame_size = before
+                raise
+            return self.config()
+
+    def set_clip(self, clip: str) -> dict:
+        with self._lock:
+            self.manager()
+            if clip not in self._clips:
+                raise ValueError("нет такого ролика: %s" % clip)
+            if clip != self.clip:
+                self.clip = clip
+                self._apply()
+            return self.status()

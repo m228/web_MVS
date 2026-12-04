@@ -313,6 +313,7 @@
     const st = await T.ready;
     if (!st.ok) S.dead = st.error;
     S.run = st.run;
+    if (lesson.start) lesson.start();
     go(0);
     requestAnimationFrame(animateMouse);
     setInterval(() => { paint(); S.polls += 1; if (S.polls % 25 === 0 && st.ok) watch(); }, 400);

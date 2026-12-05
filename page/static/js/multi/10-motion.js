@@ -355,7 +355,7 @@ function drawLevelOnTile(ctx, cam, g, st, problem, opts) {
 
 // прозрачность сока: круг на стакане, цвет по состоянию (прозрачный — зелёный, мутный — оранжевый, грязный — красный), подпись «название  число · слово»;
 // нет значения — серый и «—». Состояние считает сервис по порогам зоны (t_turb / t_dirty), здесь только показ.
-// Пустой стакан (нет движения, включено на вкладке «Сок»): уровень 3 — тёмно-серый пунктирный кружок и «пусто»; от серого «нет значения» (#9ca3af, сплошной) отличается
+// Пустой стакан (видно дно; включено на вкладке «Сок»): уровень 3 — тёмно-серый пунктирный кружок и «пусто»; от серого «нет значения» (#9ca3af, сплошной) отличается
 // цветом и пунктиром.
 const MV_CLARITY_COLORS = ['#22c55e', '#f59e0b', '#ef4444', '#64748b'];
 const MV_CLARITY_WORDS = ['прозрачный', 'мутный', 'грязный', 'пусто'];
@@ -516,7 +516,7 @@ function onMotionHover(event) {
   const lz = ((st && st.zones) || []).find((z) => z.id === hit.id);
   const problem = tileMotionStatusText(st);
   tip.textContent = hit.type === 'clarity'
-    ? hit.name + (problem ? ' — ' + problem : mvClarityEmpty(lz) ? ' · пусто (движение ' + Number(lz.move).toFixed(2) + ' ниже ' + Number(hit.mv_lo != null ? hit.mv_lo : 0.9).toFixed(2) + ') · мутность 0' : lz && lz.valid ? ' · ' + MV_CLARITY_WORDS[mvClarityLevel(lz)] + ' · мутность ' + Math.round(lz.turb) + ' из 100' :' · нет значения: ' + ((lz && lz.reason) || 'нет данных')) + ' · двойной клик — переименовать'
+    ? hit.name + (problem ? ' — ' + problem : mvClarityEmpty(lz) ? ' · пусто (видно дно, неоднородность ' + Number(lz.rough).toFixed(1) + ') · мутность 0' : lz && lz.valid ? ' · ' + MV_CLARITY_WORDS[mvClarityLevel(lz)] + ' · мутность ' + Math.round(lz.turb) + ' из 100' :' · нет значения: ' + ((lz && lz.reason) || 'нет данных')) + ' · двойной клик — переименовать'
     : ggIs(hit)
     ? ggTipText(hit, lz, problem)
     : hit.type === 'belt'

@@ -300,7 +300,26 @@ def _empty_cfg(v, where: str) -> Optional[dict]:
     if len(g) != motion_color.EMPTY_N ** 2:
         return None                         # снимок другого размера не годится — молча отбрасываем
     ring = v.get("ring")
-    return {"g": [int(_num(x, where + ".empty", 0, 255)) for x in g], "ring": None if ring is None else _num(ring, where + ".empty.ring", 0, 255)}
+    out = {"g": [int(_num(x, where + ".empty", 0, 255)) for x in g], "ring": None if ring is None else _num(ring, where + ".empty.ring", 0, 255)}
+    # приписка к снимку (у снятых раньше её нет): когда, в каком режиме камеры и как окно выглядело
+    if v.get("ts") is not None:
+        out["ts"] = _num(v["ts"], where + ".empty.ts", 0, 1e11)
+    if v.get("ir") is not None:
+        out["ir"] = bool(v["ir"])
+    thumb = v.get("thumb")
+    if isinstance(thumb, str) and 0 < len(thumb) <= 60000 and re.fullmatch(r"[A-Za-z0-9+/=]+", thumb):
+        out["thumb"] = thumb
+    return out
+
+
+def preview_args(req: dict) -> dict:
+    """Пробные настройки окна разметки для замера preview: образцы цвета с допуском и снимок пустого — проверенные так же, как в конфиге."""
+    out = {}
+    if req.get("color"):
+        out["color"] = _color_cfg({"color": req["color"]}, "preview")["color"]
+    if req.get("empty"):
+        out["empty"] = _empty_cfg(req["empty"], "preview")
+    return out
 
 
 def _shape_cfg(z: dict) -> dict:
@@ -1224,6 +1243,10 @@ class ZoneRT:
         self.tex = self.lum = self.rel = 0.0    # сглаженные зернистость, яркость и яркость относительно металла (считаются, пока признак вида окна включён)
         self.ring = self._build_ring(pts, W, H) if self.fill_metric in ("rel", "empty") else None
         self.rough = self.empty = 0.0
+        self.ring_now: Optional[float] = None   # яркость металла вокруг на последнем кадре
+        self.watch = motion_color.EmptyWatch() if self.fill_metric == "empty" and zcfg.get("empty") else None
+        self._ir: Optional[bool] = None
+        self._ir_t = -1e9
         c = zcfg.get("color")
         self.color = (motion_color.ColorRT(c, pts, (W, H), zcfg["smooth"],
                                            Hysteresis(c["on"], c["off"], False, zcfg["frames_to_on"], zcfg["frames_to_off"]))
@@ -1266,6 +1289,16 @@ class ZoneRT:
             return bit
         self.flow = self.diff = self.value = self.color.pct
         return cbit
+
+    def step_watch(self, frame: Optional[np.ndarray], now: float) -> None:
+        """Не устарел ли пустой вид: звать после step(). Режим камеры смотрим раз в 5 с."""
+        if not self.watch:
+            return
+        if now - self._ir_t >= 5.0:
+            x, y, w, h = self.bbox
+            self._ir, self._ir_t = motion_color.is_ir(None if frame is None else frame[y:y + h, x:x + w]), now
+        self.watch.step(now, self.cfg["empty"], self.empty, None if self.cfg.get("fill_invert") else self.fill, self.cfg.get("fill_off", 0),
+                        self.ring_now, self._ir)
 
     def step(self, prev: np.ndarray, cur: np.ndarray, dt: float) -> int:
         """Следующий кадр → бит зоны: «движется», а у зоны без движения — «есть» по виду окна (пороги не заданы — 0)."""
@@ -1311,6 +1344,7 @@ class ZoneRT:
             if self.ring is not None:
                 x0, y0, x1, y1, rm = self.ring
                 ring = float(np.median(frame[y0:y1, x0:x1][rm]))
+            self.ring_now = ring
             alt = motion_color.empty_diff(cur, m, self.cfg.get("empty"), ring)
         self.hist_fill.append((tex, lum, rel, alt))
         n = len(self.hist_fill)
@@ -2737,6 +2771,7 @@ class CameraEngine:
         bits = {z.id: z.step(prev, gray, dt) for z in self.zones}
         for z in self.zones:
             bits[z.id] = z.step_color(frame, bits[z.id])
+            z.step_watch(frame, now)
         t1 = time.perf_counter()
         for c in self.cycles.values():
             bits[c.id] = int(c.step(frame, now))
@@ -3061,6 +3096,7 @@ class CameraEngine:
         return {"fill_metric": zc["fill_metric"], "tex": round(z.tex, 3) if z else 0.0, "lum": round(z.lum, 2) if z else 0.0,
                 "rel": round(z.rel, 3) if z else 0.0,
                 **({alt: round(getattr(z, alt), 3) if z else 0.0} if alt else {}),
+                **({"empty_warn": z.watch.warn} if alive and z and z.watch and z.watch.warn else {}),
                 "fill": fill, "state": state}
 
     def compute_writes(self, state: dict) -> list:

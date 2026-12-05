@@ -29,7 +29,7 @@ const mkClone = (v) => JSON.parse(JSON.stringify(v));
 // ---------- кадр, точки ----------
 async function mdLoadMarkFrame() {
   const m = MD.mark;
-  if (!m || m.busy || (m.pts.length && m.fw && !m.pip && !m.force)) return;   // кадр замирает после первой точки; с пипеткой снова живой — замер идёт по нему
+  if (!m || m.busy || (m.pts.length && m.fw && (!m.closed || m.drag) && !m.pip && !m.force)) return;   // кадр стоит, пока ставят и тянут точки; готовая фигура и пипетка — снова живой
   m.force = false;
   m.busy = true;
   try {
@@ -45,6 +45,7 @@ async function mdLoadMarkFrame() {
     img.src = URL.createObjectURL(blob);
     if (old.startsWith('blob:')) URL.revokeObjectURL(old);
     if (first && m.pending) { const id = m.pending; m.pending = null; mkEdit(id); }
+    mkLive();
   } catch (e) { /* ждём следующий кадр */ } finally { m.busy = false; }
 }
 
@@ -111,7 +112,8 @@ function mdMarkSetKind(kind) {
   const m = MD.mark;
   const rods = kind === 'rods', glass = kind === 'glass', juice = kind === 'juice', gauge = kind === 'gauge', zone = kind === 'zone';
   Object.assign(m, { kind, pts: [], cursor: null, closed: false, rods, glass, juice, gauge, ruler: null, polys: [], edit: null, drag: null, pip: false,   // тот же объект: загрузка кадра держит на него ссылку
-    mm: new Set(['motion']), shape: 'poly', area: 'whole', sign: 'empty', empty: null, samples: [], tol: 12, radiusTouched: false, preset: null, note: '' });
+    mm: new Set(['motion']), shape: 'poly', area: 'whole', sign: 'empty', empty: null, samples: [], tol: 12, radiusTouched: false, preset: null, note: '',
+    live: null, liveAgain: false, moved: false, outs: {}, plcSig: null });
   if (gauge) ggMarkReset(m, m.opts);
   if (zone) { mdEl('mmName').value = ''; mdEl('mmType').value = 'motion'; mdEl('mmMetric').value = 'diff'; mdEl('mmBeltCols').value = 12; mdEl('mmBeltRows').value = 16; }
   m.rodPct = juice ? 2 : 17;                 // стакан — маленький кружок (2 % ширины кадра: ролик 19.11, 1920 px — стакан ≈ 40 px), вал — большая окружность
@@ -149,7 +151,7 @@ function mkHint(m) {
   if (m.glass) return m.polys.length ? 'Нижнее готово. Теперь обведите ВЕРХНЕЕ стекло (жёлтое) или нажмите «Готово», если стекло одно.'
     : 'Обведите НИЖНЕЕ (рабочее) стекло: клики по углам внутри стекла. ПКМ — убрать точку. Enter — замкнуть (минимум 3 точки). Потом обведите верхнее; если стекло одно — «Готово».';
   if (m.closed) return 'Фигура готова: точки можно подтянуть мышью. Проверьте настройки слева и нажмите «Добавить зону».';
-  return MK_SHAPE_HINT[m.shape] + ' ПКМ — убрать точку. Кадр замирает после первой точки.';
+  return MK_SHAPE_HINT[m.shape] + ' ПКМ — убрать точку. Пока ставятся точки, кадр стоит.';
 }
 
 // чего не хватает, чтобы сохранить зону (пустая строка — всё есть)
@@ -196,9 +198,11 @@ function mdMarkUi() {
     mdEl('mmSignRow').hidden = !whole;
     mdEl('mmSign').value = m.sign;
     mdEl('mmEmptyRow').hidden = !whole || m.sign !== 'empty';
-    const old = m.edit && cam && cam.zones.find((z) => z.id === m.edit);
+    const old = mkOld(m, cam), snap = mkCurEmpty(m, cam);
     mdEl('mmEmpty').disabled = !m.closed || !mkContour(m.shape, m.pts);
-    mdEl('mmEmptyState').textContent = m.empty ? '✓ снято' : old && old.empty && !m.moved ? 'снято раньше' : 'не снято';
+    mdEl('mmEmptyState').textContent = m.empty ? '✓ снято' : snap ? 'снято раньше' : 'не снято';
+    mdEl('mmEmptyShot').hidden = !whole || m.sign !== 'empty' || !snap;
+    mdEl('mmEmptyShot').innerHTML = snap ? mdEmptyShotHtml(snap, !m.empty && old ? mkLiveZone(cam, old.id).empty_warn : '') : '';
     mdEl('mmSignHelp').textContent = whole ? MK_SIGN_HELP[m.sign] : 'У клеток свой признак: зерно и белизна. «Лента сейчас пустая» — в карточке зоны.';
     mdEl('mmSetColor').hidden = !m.mm.has('color');
     mdEl('mmSwatches').innerHTML = m.samples.map((c, i) => `<button type="button" class="mk-swatch" data-mm-sample="${i}" style="background:lab(${c[0]}% ${c[1]} ${c[2]})" title="Образец ${i + 1}: щелчок — убрать">×</button>`).join('');
@@ -220,6 +224,8 @@ function mdMarkUi() {
       .map((t) => `<span class="mk-chip">${t}</span>`).join('');
   }
   mdEl('mmList').innerHTML = mkListHtml(cam, m);
+  mkPlcUi(m, cam);
+  mdEl('mmDel').hidden = !m.edit;
   // подвал
   const ok = mdEl('mmOk'), close = mdEl('mmClose'), undo = mdEl('mmUndo');
   mdEl('mmCopy').hidden = !m.edit || m.glass;
@@ -244,7 +250,151 @@ function mdMarkUi() {
   mdEl('mmNeed').textContent = m.note || (miss ? 'Осталось: ' + miss : '');
   if (!m.gauge || m.edit || m.pip) mdEl('mmHint').textContent = m.hint = mkHint(m);
   if (m.noFrame) mdEl('mmHint').textContent = 'Кадра ещё нет — камера не подключилась. Подождите или проверьте адрес потока.';
+  mkPaintLive();
   mdDrawMark();
+  mkLive();
+}
+
+// ---------- предпросмотр: что окно показывает прямо сейчас, до сохранения ----------
+const mkOld = (m, cam) => (m.edit && cam ? cam.zones.find((z) => z.id === m.edit) || null : null);
+const mkLiveZone = (cam, id) => ((((MV.states[cam.id] || {}).result || {}).zones || []).find((z) => z.id === id) || {});
+
+// снимок пустого окна, который будет действовать после «Сохранить»: только что снятый или прежний, пока окно не двигали
+function mkCurEmpty(m, cam) {
+  if (m.empty) return m.empty.empty;
+  const old = mkOld(m, cam);
+  return old && old.empty && old.fill_metric === 'empty' && !m.moved ? old.empty : null;
+}
+
+const mkLiveWanted = (m) => m.kind === 'zone' && m.closed && !m.drag && !!mkContour(m.shape, m.pts)
+  && ((m.mm.has('presence') && m.area === 'whole') || (m.mm.has('color') && m.samples.length > 0));
+
+function mkLiveBody(m, cam) {
+  const body = { camera: m.cam, what: 'preview', frame_size: mkFs(cam, m), points: mkContour(m.shape, m.pts).map((p) => mkToCfg(cam, m, p)) };
+  if (m.mm.has('color') && m.samples.length) body.color = { samples: m.samples, tol: m.tol };
+  if (m.mm.has('presence') && m.sign === 'empty') { const e = mkCurEmpty(m, cam); if (e) body.empty = { g: e.g, ring: e.ring }; }
+  return body;
+}
+
+async function mkLive() {
+  const m = MD.mark, cam = m && mvCam(m.cam);
+  if (!cam || !m.fw) return;
+  if (!mkLiveWanted(m)) { if (m.live) { m.live = null; mkPaintLive(); mdDrawMark(); } return; }
+  if (m.liveBusy) { m.liveAgain = true; return; }
+  m.liveBusy = true;
+  const body = mkLiveBody(m, cam), sig = JSON.stringify(body);
+  let r = null;
+  try { r = await mvJson('/api/motion/window_sample', body); } catch (e) { /* следующий кадр спросит снова */ }
+  m.liveBusy = false;
+  if (MD.mark !== m) return;
+  if (mkLiveWanted(m) && JSON.stringify(mkLiveBody(m, cam)) === sig) {
+    m.live = r && r.box ? r : { error: (r && (r.detail || r.error)) || 'нет ответа' };
+    if (m.live.mask) { m.live.img = new Image(); m.live.img.onload = mdDrawMark; m.live.img.src = 'data:image/png;base64,' + m.live.mask; }
+    mkPaintLive();
+    mdDrawMark();
+  } else m.liveAgain = true;                            // пока ждали ответ, окно или настройки поменяли
+  if (m.liveAgain) { m.liveAgain = false; mkLive(); }
+}
+
+function mkLiveRows(m, cam) {
+  const r = m.live, old = mkOld(m, cam), out = [];
+  if (m.kind !== 'zone' || !m.closed) return out;
+  if (r && r.error) return [['warn', 'Предпросмотр не отвечает: ' + escapeHtml(r.error)]];
+  if (m.mm.has('color')) {
+    if (!m.samples.length) out.push(['color', 'Цвет: возьмите образец пипеткой']);
+    else if (r && r.color_pct != null) {
+      const [on, off] = old && old.color ? [old.color.on, old.color.off] : MK_THR_COLOR;
+      const say = r.color_pct >= on ? 'тот цвет' : r.color_pct < off ? 'не тот' : 'между порогами';
+      out.push(['color', `Цвет: <b>${Math.round(r.color_pct)} %</b> окна · порог ▲${on} ▼${off} → <b>${say}</b> · розовым залито то, что засчитано`]);
+    }
+    if (r && r.ir) out.push(['warn', 'Камера сейчас в чёрно-белом режиме: цвета в кадре нет']);
+  }
+  if (m.mm.has('presence')) {
+    if (m.area === 'cells') out.push(['presence', 'Наличие по клеткам видно в карточке зоны после сохранения']);
+    else if (r) {
+      const s = m.sign, v = r[s], same = old && old.fill_metric === s && old.fill_on > 0;
+      if (s === 'empty' && v == null) out.push(['presence', 'Наличие: пустой вид не снят — нажмите «сейчас пусто»']);
+      else if (v != null) {
+        const on = same ? old.fill_on : s === 'empty' ? (m.empty ? m.empty.fill_on : 12) : 0;
+        const off = same ? old.fill_off : s === 'empty' ? (m.empty ? m.empty.fill_off : 9) : 0;
+        const inv = same ? old.fill_invert : s === 'tex';
+        const say = !on ? '' : (inv ? v <= off : v >= on) ? 'есть' : (inv ? v > on : v < off) ? 'нет' : 'между порогами';
+        out.push(['presence', `Наличие · ${MD_FILL_NAME[s]}: <b>${mdFillFmt(s, v)}</b>` + (on ? ` · порог ▲${on} ▼${off}${inv ? ' (инверсия)' : ''} → <b>${say}</b>` : ' · пороги задаст «обучить» в карточке')]);
+      }
+    }
+  }
+  if (m.mm.has('motion') && m.area === 'whole') {
+    const z = old && old.motion !== false ? mkLiveZone(cam, old.id) : {};
+    out.push(['motion', z.diff != null ? `Движение (сохранённая зона сейчас): diff <b>${mdNumFmt(z.diff)}</b> · flow <b>${mdNumFmt(z.flow)}</b>` : 'Движение по одному кадру не меряется — смотрите в карточке после сохранения']);
+  }
+  return out;
+}
+
+function mkPaintLive() {
+  const m = MD.mark, box = mdEl('mmLive');
+  if (!m || !box) return;
+  const html = mkLiveRows(m, mvCam(m.cam)).map(([k, t]) => `<div class="mk-live__row mk-live__row--${k}">${t}</div>`).join('');
+  if (box.innerHTML !== html) box.innerHTML = html;
+  box.hidden = !html;
+}
+
+// ---------- адреса ПЛК прямо в окне ----------
+const MK_KINDS_ALL = [['', 'нет'], ['holding', 'регистр'], ['coil', 'coil']];
+const MK_KINDS_REG = [['', 'нет'], ['holding', 'регистр']];
+
+function mkPlcSpec(m, cam) {
+  if (m.kind === 'zone') {
+    const out = [];
+    if (m.area === 'cells' && (m.mm.has('presence') || m.mm.has('motion'))) out.push({ key: 'out', label: 'лента', kinds: MK_KINDS_ALL, belt: true });
+    if (m.mm.has('color')) out.push({ key: 'color_out', label: 'цвет', kinds: MK_KINDS_ALL });
+    return out;
+  }
+  if (!m.edit) return [];                      // валы и стаканы добавляются пачкой — адреса задаются правкой каждого
+  if (m.rods) return [{ key: 'out', label: 'угол ×10', kinds: MK_KINDS_REG }, { key: 'rpm_out', label: 'об/мин ×100', kinds: MK_KINDS_REG }];
+  if (m.juice) return [{ key: 'out', label: 'мутность', kinds: MK_KINDS_REG }];
+  return [];
+}
+
+function mkPlcUi(m, cam) {
+  const spec = cam ? mkPlcSpec(m, cam) : [], old = mkOld(m, cam);
+  const via = m.kind === 'zone' && m.area === 'whole' && (m.mm.has('presence') || m.mm.has('motion'));
+  spec.forEach((s) => { if (!(s.key in m.outs)) m.outs[s.key] = old && old[s.key] ? mkClone(old[s.key]) : null; });
+  mdEl('mmPlcBox').hidden = !spec.length && !via;
+  const html = spec.map((s) => {
+    const o = m.outs[s.key];
+    return `<div class="mk-row"><span>${s.label}</span>${mdOutCell(o, `data-mmo="${s.key}"`, false, 'o', s.kinds)}` +
+      (s.belt && o ? `<select data-mmo="${s.key}" data-f="oval" title="${BL_VALUE_HELP}">${mdSel(BL_VALUES, o.value || 'bit')}</select>` : '') + '</div>';
+  }).join('') + (via ? `<p class="net-hint">${m.mm.has('presence') && m.mm.has('motion') ? 'Наличие и движение пишутся' : m.mm.has('presence') ? 'Наличие пишется' : 'Движение пишется'} в ПЛК через сценарий (вкладка «ПЛК · сценарии · группы»).${old && old.out ? ' Старый прямой вывод (' + old.out.kind + ' ' + old.out.address + ') сохранится.' : ''}</p>` : '');
+  const sig = JSON.stringify([spec.map((s) => s.key), m.outs, via, m.edit, [...m.mm]]);
+  if (m.plcSig !== sig) { m.plcSig = sig; mdEl('mmPlc').innerHTML = html; }
+}
+
+function mkOnPlc(t) {
+  const m = MD.mark, key = t.dataset.mmo, f = t.dataset.f;
+  if (!m || !key) return;
+  const cur = m.outs[key];
+  const spec = mkPlcSpec(m, mvCam(m.cam)).find((s) => s.key === key) || {};
+  if (f === 'okind') m.outs[key] = mdKeepPlc(cur, t.value ? Object.assign({ kind: t.value, address: (cur && cur.address) || 0 }, spec.belt ? { value: (cur && cur.value) || 'bit' } : {}) : null);
+  else if (!cur) return;
+  else if (f === 'oaddr') cur.address = parseInt(t.value, 10) || 0;
+  else cur.value = t.value;
+  const o = m.outs[key];
+  if (o && (o.value === 'state' || o.value === 'fill')) o.kind = 'holding';       // числу нужен регистр
+  if (f === 'oaddr') { m.plcSig = null; return; }                                  // поле не перерисовываем, пока в нём печатают
+  mdMarkUi();
+}
+
+// адреса из окна → в зону (только те, что окно показывало)
+function mkApplyOuts(m, z, keys) {
+  keys.forEach((k) => { if (k in m.outs) z[k] = m.outs[k] ? mkClone(m.outs[k]) : null; });
+}
+
+function mkDelete() {
+  const m = MD.mark, cam = m && mvCam(m.cam), z = cam && mkOld(m, cam);
+  if (!z) return;
+  if (z.type === 'level') { const g = lvGroup(cam); if (g) lvDelGlass(cam, g, g.zones.indexOf(z.id)); else mdDeleteZone(cam, cam.zones.indexOf(z)); }
+  else mdDeleteZone(cam, cam.zones.indexOf(z));
+  if (!(mvCam(cam.id) || { zones: [] }).zones.some((q) => q.id === z.id)) closeMarkModal();
 }
 
 // ---------- рисование ----------
@@ -326,8 +476,13 @@ function mdPaintMark(g, u) {
       blPaintCells(g, quad, cols, rows, null, 'rgba(255,255,255,.55)');
       g.restore();
     }
-    g.lineWidth = 2 * u; g.fillStyle = m.area === 'cells' ? 'rgba(0,0,0,0)' : main + '22';
+    const live = m.closed && m.live && m.live.img && m.live.img.complete && m.live.img.naturalWidth ? m.live : null;
+    g.lineWidth = 2 * u; g.fillStyle = m.area === 'cells' || live ? 'rgba(0,0,0,0)' : main + '22';
     mkPath(g, pts, true); g.fill();
+    if (live && cam) {                                  // розовым — точки, засчитанные как «тот цвет»
+      const [bx, by, bw, bh] = live.box, a = scr(mkFromCfg(cam, m, [bx, by])), b = scr(mkFromCfg(cam, m, [bx + bw, by + bh]));
+      g.drawImage(live.img, a[0], a[1], b[0] - a[0], b[1] - a[1]);
+    }
     list.forEach((k, i) => {                          // несколько галочек — контур в несколько цветов
       g.strokeStyle = colors[k]; g.setLineDash(i ? [8 * u, (8 + 8 * (i - 1)) * u] : []); g.lineDashOffset = 8 * (i - 1) * u;
       mkPath(g, pts, true); g.stroke();
@@ -608,6 +763,7 @@ function mkSaveZone(m, cam) {
   const next = mkBuild(m, cam);
   if (!cam.frame_size) cam.frame_size = mkFrame(m);
   const old = m.edit && cam.zones.find((z) => z.id === m.edit);
+  mkApplyOuts(m, next, [next.color ? 'color_out' : '', next.type === 'belt' ? 'out' : ''].filter(Boolean));
   if (!old) {
     mdEdit(() => {
       next.id = mkFreeId(cam, next.type === 'belt' ? 'belt' : 'z');
@@ -633,6 +789,7 @@ function mkSaveZone(m, cam) {
       if (wasBelt) { const g = blSecGroup(cam, old); if (g) cam.groups.splice(cam.groups.indexOf(g), 1); }
       if (keep.out && !['bit', 'state'].includes(keep.out.value || 'bit')) keep.out = null;
       const z = Object.assign(next, keep, { color_out: next.color ? old.color_out || null : undefined });
+      mkApplyOuts(m, z, [next.color ? 'color_out' : '', isBelt ? 'out' : ''].filter(Boolean));
       cam.zones.splice(cam.zones.indexOf(old), 1, z);
       if (isBelt) blAddSeconds(cam, z);
       return;
@@ -655,6 +812,7 @@ function mkSaveZone(m, cam) {
     }
     if (next.color) old.color = Object.assign({}, next.color, old.color ? { on: old.color.on, off: old.color.off } : {});
     else { delete old.color; delete old.color_out; }
+    mkApplyOuts(m, old, [next.color ? 'color_out' : '', isBelt ? 'out' : ''].filter(Boolean));
   }, true);
   log.success('КЗ: зона изменена', { serial: cam.id });
   closeMarkModal();
@@ -690,6 +848,7 @@ function mkSaveDevice(m, cam) {
     if (m.rods || m.juice) {
       z.center = toCfg(m.pts[0]);
       if (m.radiusTouched) z.radius = Math.max(m.rods ? 20 : 3, mdRodRadius(mkFs(cam, m), m.rodPct));
+      mkApplyOuts(m, z, m.rods ? ['out', 'rpm_out'] : ['out']);
     } else if (m.gauge) {
       const shape = ggShape(m.pts);
       z.points = (shape.length === 4 ? ggQuad(shape, z.type === 'tube' ? m.dir : 'up') : shape).map(toCfg);
@@ -752,9 +911,12 @@ function mkInit() {
     else if (b.id === 'mmPip') { m.pip = !m.pip; mdMarkUi(); mdLoadMarkFrame(); }
     else if (b.id === 'mmEmpty') mkTakeEmpty();
     else if (b.id === 'mmCopy') mkCopy();
+    else if (b.id === 'mmDel') mkDelete();
   });
+  mdEl('mmPlc').addEventListener('change', (e) => { if (e.target.dataset.f !== 'oaddr') mkOnPlc(e.target); });
+  mdEl('mmPlc').addEventListener('input', (e) => { if (e.target.dataset.f === 'oaddr') mkOnPlc(e.target); });
   mdEl('mmSign').addEventListener('change', (e) => { const m = MD.mark; if (!m) return; m.sign = e.target.value; m.empty = null; e.target.blur(); mdMarkUi(); });
-  mdEl('mmTol').addEventListener('input', (e) => { const m = MD.mark; if (!m) return; m.tol = Number(e.target.value) || 12; mdEl('mmTolV').textContent = m.tol; });
+  mdEl('mmTol').addEventListener('input', (e) => { const m = MD.mark; if (!m) return; m.tol = Number(e.target.value) || 12; mdEl('mmTolV').textContent = m.tol; mkLive(); });
   mdEl('mmRodR').addEventListener('input', (e) => {
     if (!MD.mark) return;
     MD.mark.rodPct = Number(e.target.value) || 17;

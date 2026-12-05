@@ -1608,6 +1608,12 @@ def motion_mirror_table(req: dict = Body(...)):
     return motion_client.mirror_table(_motion_url(), str(req.get("camera") or ""), str(req.get("group") or ""))
 
 
+@app.post("/api/motion/window_sample")
+def motion_window_sample(req: dict = Body(...)):
+    # замер по последнему кадру для окна разметки: цвет пипеткой или снимок пустого окна; сохраняет интерфейс
+    return motion_client.window_sample(_motion_url(), str(req.get("camera") or ""), req.get("points") or [], req.get("frame_size"), str(req.get("what") or ""))
+
+
 @app.post("/api/motion/belt_sample")
 def motion_belt_sample(req: dict = Body(...)):
     # клетки ленты за последние секунды: эталон «пустая лента»; сохраняет интерфейс

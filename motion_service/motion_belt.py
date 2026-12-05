@@ -20,6 +20,8 @@ from typing import Optional
 import cv2
 import numpy as np
 
+import motion_color
+
 RECT_SHORT, RECT_LONG = 600, 800      # выпрямленная лента, точек: на 600×800 подобраны пороги зерна
 WIDE_RATIO = 1.15                    # шире, чем высокая, во столько раз — лента лежит горизонтально
 CELL_MIN_PX = 12              # клетка мельче этого — медиана по ней шумит
@@ -99,7 +101,7 @@ class _Bits:
 class BeltRT:
     """Лента на конкретном разрешении кадра. Пороги читаются из cfg на каждом кадре (меняются на ходу), сетка и углы — при создании."""
 
-    def __init__(self, zcfg: dict, points, cur_wh):
+    def __init__(self, zcfg: dict, points, cur_wh, outline=None, color_hys=None):
         self.cfg = zcfg
         self.id, self.name = zcfg["id"], zcfg["name"]
         self.cols, self.rows = zcfg["cols"], zcfg["rows"]
@@ -113,7 +115,18 @@ class BeltRT:
         x, y, bw, bh = cv2.boundingRect(np.round(self.quad).astype(np.int32))
         x, y = max(0, x), max(0, y)
         self.bbox = (x, y, max(1, min(bw, W - x)), max(1, min(bh, H - y)))
-        self.enabled = np.ones(self.n, bool)
+        self.inside = np.ones(self.n, bool)         # клетки внутри контура (круг, ломаная); без контура — все
+        if outline:
+            m = np.zeros((H, W), np.uint8)
+            cv2.fillPoly(m, [np.round(np.asarray(outline, np.float32)).astype(np.int32)], 255)
+            r = cv2.warpPerspective(m, self.matrix, self.size, flags=cv2.INTER_NEAREST)
+            cover = r.reshape(self.rows, h // self.rows, self.cols, w // self.cols).transpose(0, 2, 1, 3).reshape(self.n, -1)
+            self.inside = (cover > 0).mean(axis=1) >= 0.5
+            if not self.inside.any():
+                self.inside[:] = True
+        self.enabled = self.inside.copy()
+        c = zcfg.get("color")
+        self.color = motion_color.ColorRT(c, outline or points, cur_wh, zcfg.get("smooth", 5), color_hys) if c and color_hys else None
         self.reset()
 
     def reset(self):
@@ -130,6 +143,8 @@ class BeltRT:
         self.stop = 0
         self.bit = 0
         self.ready = False
+        if self.color:
+            self.color.reset()
 
     def _look(self, gray: np.ndarray, frame: Optional[np.ndarray]) -> None:
         """Режим камеры и верить ли яркости — по прореженному кадру (дёшево)."""
@@ -179,7 +194,7 @@ class BeltRT:
         flow = cell_median(mag, self.cols, self.rows)
         self._look(cur, frame)
         self.raw.append((now, self.mode, lum, grain))
-        self.enabled = np.ones(self.n, bool)
+        self.enabled = self.inside.copy()
         self.enabled[[i for i in c.get("off_cells", []) if 0 <= i < self.n]] = False
         if self.hist.maxlen != c["smooth"]:
             self.hist = deque(self.hist, maxlen=c["smooth"])
@@ -206,6 +221,8 @@ class BeltRT:
         else:
             self.still_since = now if self.still_since is None else self.still_since
             self.stop = int(now - self.still_since >= c["stop_s"])
+        if self.color:
+            self.color.step(frame, int(self.present_bit))
         self.ready = True
         return self.bit
 

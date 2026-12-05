@@ -32,6 +32,7 @@ import cv2
 import numpy as np
 
 import motion_belt
+import motion_color
 from motion_belt import BeltRT
 from perf_stats import PERF
 from motion_kiln import DEFAULT_CODES as KILN_CODES, STAGES as KILN_STAGES, KilnRT
@@ -112,7 +113,8 @@ SCENARIO_RULES = ("or", "and", "sum", "value", "level", "each")   # value — у
 SCENARIO_ORDERED_RULES = ("level", "each")     # место источника в списке — это номер окна или адрес регистра: удалённое окно места не освобождает (gone)
 GROUP_BITS = {"mirror": 1, "level": 2, "kiln": 3}     # сколько битов у группы такого типа (вывод coils); у остальных — по числу зон
 ZONE_OUT_VALUES = ("bit", "state")     # что зона пишет в ПЛК: бит «движется» или состояние окна 0 пусто / 1 жом стоит / 2 движется
-FILL_METRICS = ("off", "tex", "lum", "rel")   # признак «вид окна» (есть ли жом): выкл / зернистость / яркость / яркость относительно металла вокруг окна
+FILL_METRICS = ("off", "tex", "lum", "rel", "rough", "empty")   # признак «вид окна» (есть ли жом): выкл / зернистость / яркость / яркость относительно металла вокруг окна / неоднородность / разница с пустым снимком
+SHAPES = ("", "circle", "rect", "quad", "poly")   # какой формой окно обведено — подсказка для правки в интерфейсе, считается всегда по точкам
 FILL_TEX_BLUR = 5                      # ядро размытия для зернистости: tex = средняя |кадр − размытый кадр| в зоне
 FILL_RING_MARGIN = 1.0                 # «металл вокруг окна» для rel: полоса шириной в высоту окна вокруг него, без самого окна и его рамки
 FILL_RING_GAP = 0.25                   # рамка окна (доля высоты), которая в металл не входит
@@ -166,6 +168,7 @@ def output_slots(cfg: dict):
         for z in c.get("zones") or []:
             yield z, "out", "окно «%s» камеры «%s»" % (z.get("name", z.get("id")), c.get("name", c.get("id")))
             yield z, "rpm_out", "обороты «%s» камеры «%s»" % (z.get("name", z.get("id")), c.get("name", c.get("id")))
+            yield z, "color_out", "цвет «%s» камеры «%s»" % (z.get("name", z.get("id")), c.get("name", c.get("id")))
         for g in c.get("groups") or []:
             yield g, "out", "вычисление «%s» камеры «%s»" % (g.get("name", g.get("id")), c.get("name", c.get("id")))
     for sc in cfg.get("scenarios") or []:
@@ -270,6 +273,41 @@ def _fill_cfg(z: dict, where: str) -> dict:
             "fill_frames": _num(z.get("fill_frames", 10), where + ".fill_frames", 1, 1000, True)}
 
 
+def _lab_samples(v, where: str) -> list:
+    out = [_lab3(c, where) for c in (v or [])][:motion_color.COLOR_MAX_SAMPLES]
+    return [c for c in out if c]
+
+
+def _color_cfg(z: dict, where: str) -> dict:
+    """Цвет окна: {} — не считается (ключей в конфиге нет, прежние конфиги не меняются)."""
+    c = z.get("color")
+    if not c:
+        return {}
+    where += ".color"
+    samples = _lab_samples(c.get("samples"), where)
+    on = _num(c.get("on", 20), where + ".on", 0, 100)
+    off = _num(c.get("off", min(16, on)), where + ".off", 0, 100)
+    if off > on:
+        raise ValueError("%s: порог выключения (off=%s) больше порога включения (on=%s)" % (where, off, on))
+    return {"color": {"samples": samples, "tol": _num(c.get("tol", motion_color.COLOR_TOL), where + ".tol", 1, 100), "on": on, "off": off},
+            "color_out": _out(z.get("color_out"), ZONE_OUT_KINDS, where + "_out")}
+
+
+def _empty_cfg(v, where: str) -> Optional[dict]:
+    if not v:
+        return None
+    g = v.get("g") or []
+    if len(g) != motion_color.EMPTY_N ** 2:
+        return None                         # снимок другого размера не годится — молча отбрасываем
+    ring = v.get("ring")
+    return {"g": [int(_num(x, where + ".empty", 0, 255)) for x in g], "ring": None if ring is None else _num(ring, where + ".empty.ring", 0, 255)}
+
+
+def _shape_cfg(z: dict) -> dict:
+    s = z.get("shape") or ""
+    return {"shape": s} if s and s in SHAPES else {}
+
+
 def motion_zones(cam: dict) -> dict:
     """Включённые окна камеры, по которым видно движение: {id: перевёрнут ли бит}. Не уровнемеры, не палки, не «яркость без движения».
     У окон «наличие» и с invert бит 1 значит «метрика НИЗКАЯ» (стоит), то есть движение — это бит 0."""
@@ -314,8 +352,10 @@ def _norm_zone(z: dict, cam_id: str) -> dict:
         raise ValueError("%s: порог выключения (off=%s) больше порога включения (on=%s)" % (where, off, on))
     motion = bool(z.get("motion", True))      # False — зона «по яркости»: движение не считается, бит — «есть / нет» по виду окна
     fill = _fill_cfg(z, where)
-    if not motion and fill["fill_metric"] == "off":
-        raise ValueError("%s: движение выключено — выберите признак яркости (fill_metric)" % where)
+    color = _color_cfg(z, where)
+    if not motion and fill["fill_metric"] == "off" and not color:
+        raise ValueError("%s: движение выключено — выберите признак яркости (fill_metric) или цвет" % where)
+    empty = _empty_cfg(z.get("empty"), where)
     return {
         "id": zid,
         "name": str(z.get("name") or zid),
@@ -335,6 +375,9 @@ def _norm_zone(z: dict, cam_id: str) -> dict:
         "flicker_comp": bool(z.get("flicker_comp", True)),
         "out": _out(z.get("out"), ZONE_OUT_KINDS, where + ".out", values=ZONE_OUT_VALUES),
         **fill,
+        **color,
+        **({"empty": empty} if empty else {}),
+        **_shape_cfg(z),
     }
 
 
@@ -1043,6 +1086,8 @@ def _plc_writers(cfg: dict) -> list:
                 add(c["modbus"], z["out"], "окно «%s» камеры «%s»" % (z["name"], c["name"]))
                 if z["type"] == "cycle":
                     add(c["modbus"], z.get("rpm_out"), "обороты «%s» камеры «%s»" % (z["name"], c["name"]))
+                if z.get("color"):
+                    add(c["modbus"], z.get("color_out"), "цвет «%s» камеры «%s»" % (z["name"], c["name"]))
         for g in c["groups"]:
             o = g["out"]
             if o:
@@ -1115,7 +1160,18 @@ def _norm_belt(z: dict, zid: str, where: str) -> dict:
     def num(key, default, lo, hi=None, integer=False):
         return _num(z.get(key, default), "%s.%s" % (where, key), lo, hi, integer)
 
+    outline = z.get("outline") or []
+    if outline:                 # круг или ломаная: points — габарит, outline — сам контур, клетки вне контура выключаются сами
+        if len(outline) < 3:
+            raise ValueError("%s: в контуре меньше трёх точек" % where)
+        try:
+            outline = [[float(p[0]), float(p[1])] for p in outline]
+        except Exception:
+            raise ValueError("%s: точки контура должны быть парами [x, y]" % where)
     return {
+        **({"outline": outline} if outline else {}),
+        **_color_cfg(z, where),
+        **_shape_cfg(z),
         "id": zid, "name": str(z.get("name") or zid), "enabled": bool(z.get("enabled", True)), "type": "belt",
         "metric": "flow", "points": pts, "invert": False,
         "cols": cols, "rows": rows, "off_cells": off, "base": base,
@@ -1166,7 +1222,12 @@ class ZoneRT:
         self.fill_hys = (Hysteresis(zcfg["fill_on"], zcfg["fill_off"], zcfg["fill_invert"], zcfg["fill_frames"], zcfg["fill_frames"])
                          if self.fill_metric != "off" and zcfg["fill_on"] > 0 else None)
         self.tex = self.lum = self.rel = 0.0    # сглаженные зернистость, яркость и яркость относительно металла (считаются, пока признак вида окна включён)
-        self.ring = self._build_ring(pts, W, H) if self.fill_metric == "rel" else None
+        self.ring = self._build_ring(pts, W, H) if self.fill_metric in ("rel", "empty") else None
+        self.rough = self.empty = 0.0
+        c = zcfg.get("color")
+        self.color = (motion_color.ColorRT(c, pts, (W, H), zcfg["smooth"],
+                                           Hysteresis(c["on"], c["off"], False, zcfg["frames_to_on"], zcfg["frames_to_off"]))
+                      if c else None)
         self.fill: Optional[int] = None     # 1 — жом есть, 0 — нет, None — решения нет (признак выключен или пороги не заданы)
 
     def _build_ring(self, pts, W, H):
@@ -1191,15 +1252,30 @@ class ZoneRT:
             self.fill_hys.reset()
         self.flow = self.diff = self.value = 0.0
         self.tex = self.lum = self.rel = 0.0
+        self.rough = self.empty = 0.0
         self.fill = None
+        if self.color:
+            self.color.reset()
+
+    def step_color(self, frame: Optional[np.ndarray], bit: int) -> int:
+        """Цвет окна по цветному кадру → бит зоны: у окна «только цвет» это бит цвета, у остальных бит не меняется. Звать после step()."""
+        if not self.color:
+            return bit
+        cbit = self.color.step(frame, self.fill if self.fill_metric != "off" else None)
+        if self.motion or self.fill_metric != "off":
+            return bit
+        self.flow = self.diff = self.value = self.color.pct
+        return cbit
 
     def step(self, prev: np.ndarray, cur: np.ndarray, dt: float) -> int:
         """Следующий кадр → бит зоны: «движется», а у зоны без движения — «есть» по виду окна (пороги не заданы — 0)."""
         x, y, w, h = self.bbox
         a, b = prev[y:y + h, x:x + w], cur[y:y + h, x:x + w]
         if not self.motion:
+            if self.fill_metric == "off":           # окно «только цвет»: решает step_color
+                return 0
             self._fill_step(b, cur)
-            self.value = {"tex": self.tex, "lum": self.lum, "rel": self.rel}[self.fill_metric]
+            self.value = getattr(self, self.fill_metric)
             return self.fill or 0
         raw_diff = diff_metric(a, b, self.mask, self.cfg["blur"], self.cfg["flicker_comp"])
         self.hist_diff.append(raw_diff)
@@ -1227,13 +1303,24 @@ class ZoneRT:
         if self.ring is not None:
             x0, y0, x1, y1, rm = self.ring
             rel = lum / max(1.0, float(np.median(frame[y0:y1, x0:x1][rm])))
-        self.hist_fill.append((tex, lum, rel))
+        alt = 0.0
+        if self.fill_metric == "rough":
+            alt = motion_color.roughness(cur, m)
+        elif self.fill_metric == "empty":
+            ring = None
+            if self.ring is not None:
+                x0, y0, x1, y1, rm = self.ring
+                ring = float(np.median(frame[y0:y1, x0:x1][rm]))
+            alt = motion_color.empty_diff(cur, m, self.cfg.get("empty"), ring)
+        self.hist_fill.append((tex, lum, rel, alt))
         n = len(self.hist_fill)
         self.tex = sum(v[0] for v in self.hist_fill) / n
         self.lum = sum(v[1] for v in self.hist_fill) / n
         self.rel = sum(v[2] for v in self.hist_fill) / n
-        if self.fill_hys:
-            self.fill = self.fill_hys.update({"tex": self.tex, "lum": self.lum, "rel": self.rel}[self.fill_metric])
+        if self.fill_metric in ("rough", "empty"):
+            setattr(self, self.fill_metric, sum(v[3] for v in self.hist_fill) / n)
+        if self.fill_hys and not (self.fill_metric == "empty" and not self.cfg.get("empty")):     # пустой вид ещё не снят — решения нет
+            self.fill = self.fill_hys.update(getattr(self, self.fill_metric))
 
 
 class ClarityRT:
@@ -2610,8 +2697,7 @@ class CameraEngine:
         h, w = gray.shape[:2]
         self.frame_wh = (w, h)
         self.zones = [ZoneRT(z, self.cfg["frame_size"], (w, h)) for z in self.cfg["zones"] if z["enabled"] and z["type"] not in ("cycle", "level", "clarity", "belt") + GAUGE_TYPES]
-        self.belts = {z["id"]: BeltRT(z, scale_points(z["points"], self.cfg["frame_size"], (w, h)), (w, h))
-                      for z in self.cfg["zones"] if z["enabled"] and z["type"] == "belt"}
+        self.belts = {z["id"]: self._belt_rt(z, (w, h)) for z in self.cfg["zones"] if z["enabled"] and z["type"] == "belt"}
         self.cycles = {z["id"]: CycleRT(z, self.cfg["frame_size"], (w, h)) for z in self.cfg["zones"] if z["enabled"] and z["type"] == "cycle"}
         old = self.gauges
         self.gauges = {z["id"]: (GateRT if z["type"] == "gate" else TubeRT)(z, self.cfg["frame_size"], (w, h))
@@ -2628,6 +2714,12 @@ class CameraEngine:
         for m in self.mirrors.values():
             m.reset()
 
+    def _belt_rt(self, z: dict, wh) -> BeltRT:
+        fs = self.cfg["frame_size"]
+        c = z.get("color")
+        return BeltRT(z, scale_points(z["points"], fs, wh), wh, scale_points(z["outline"], fs, wh) if z.get("outline") else None,
+                      Hysteresis(c["on"], c["off"], False, z["frames_to_on"], z["frames_to_off"]) if c else None)
+
     def process(self, gray: np.ndarray, now: float, frame: Optional[np.ndarray] = None, fresh: bool = True) -> Optional[dict]:
         """Следующий (уже отобранный по proc_fps) серый кадр → состояние. None, пока копится буфер для FRAME_GAP.
         frame — тот же кадр в цвете: нужен зонам-циклам (цвет палки); без него (серый поток) они «палку не видят».
@@ -2643,6 +2735,8 @@ class CameraEngine:
         cid, budget = self.cfg["id"], self.proc_interval * 1000.0
         t0 = time.perf_counter()
         bits = {z.id: z.step(prev, gray, dt) for z in self.zones}
+        for z in self.zones:
+            bits[z.id] = z.step_color(frame, bits[z.id])
         t1 = time.perf_counter()
         for c in self.cycles.values():
             bits[c.id] = int(c.step(frame, now))
@@ -2734,6 +2828,7 @@ class CameraEngine:
                           "flow": round(z.flow, 4) if z else 0.0, "diff": round(z.diff, 4) if z else 0.0,
                           "value": round(z.value, 4) if z else 0.0, "on": zc["on"], "off": zc["off"],
                           **({} if zc.get("motion", True) else {"motion": False}),      # ключ есть только у зон без движения
+                          **self._color_state(zc, z.color if z else None, alive),
                           **self._fill_state(zc, z, alive, bool(bits.get(zc["id"], 0)))})
         groups = []
         for g in self.cfg["groups"]:
@@ -2767,6 +2862,13 @@ class CameraEngine:
                            "bits": [int(gb[zid]) for zid in g["zones"]]})
         return {"ts": now, "alive": alive, "reason": reason, "frame_wh": list(self.frame_wh) if self.frame_wh else None,
                 "zones": zones, "groups": groups}
+
+    @staticmethod
+    def _color_state(zc: dict, c, alive: bool) -> dict:
+        if not zc.get("color"):
+            return {}
+        ok = bool(c and alive)
+        return {"color_pct": round(c.pct, 1) if ok else 0.0, "color_bit": c.bit if ok else 0}
 
     def _belt_load(self, zid: str) -> float:
         """Наполнение ленты идущим жомом, 0..1: доля занятых клеток; лента не движется (порог «идёт от») — 0."""
@@ -2855,6 +2957,7 @@ class CameraEngine:
                                         "rows": zc["rows"], "mode": "color", "white": False, "base": False, "cells": "", "quad": None}
         flow = round(c.flow, 4) if c and alive else 0.0
         return {"id": zc["id"], "name": zc["name"], "type": "belt", "metric": "flow", "enabled": zc["enabled"],
+                **self._color_state(zc, c.color if c else None, alive),
                 "bit": int(bits.get(zc["id"], 0)) if alive else 0, "flow": flow, "diff": info["fill_pct"], "value": info["move_pct"],
                 "on": zc["move_on_pct"], "off": zc["move_on_pct"] * motion_belt.OFF_RATIO, **info}
 
@@ -2954,8 +3057,10 @@ class CameraEngine:
         state = None if fill is None else (2 if moving and zc.get("motion", True) else fill)
         if not alive:
             state = 0
+        alt = zc["fill_metric"] if zc["fill_metric"] in ("rough", "empty") else None
         return {"fill_metric": zc["fill_metric"], "tex": round(z.tex, 3) if z else 0.0, "lum": round(z.lum, 2) if z else 0.0,
                 "rel": round(z.rel, 3) if z else 0.0,
+                **({alt: round(getattr(z, alt), 3) if z else 0.0} if alt else {}),
                 "fill": fill, "state": state}
 
     def compute_writes(self, state: dict) -> list:
@@ -2982,6 +3087,9 @@ class CameraEngine:
                     sv = zs.get(zc["id"]) if o.get("value") == "state" else None    # состояния нет (пороги не заданы) — пишем бит движения
                     val = int(zb.get(zc["id"], 0) if sv is None else sv)
                 out.append(Write(o["kind"], o["address"], val, o.get("plc")))
+            co = zc.get("color_out")
+            if co and zc["enabled"] and zc.get("color"):            # цвет окна отдельно: регистр — доля нужного цвета 0..100 %, coil — бит «цвет тот»
+                out.append(Write(co["kind"], co["address"], int(round(za[zc["id"]]["color_pct"])) if co["kind"] == "holding" else za[zc["id"]]["color_bit"], co.get("plc")))
             ro = zc.get("rpm_out")
             if ro and zc["enabled"] and zc["type"] == "cycle":      # обороты в 0,01 об/мин знаковым int16 (против часовой — дополнительный код)
                 out.append(Write("holding", ro["address"], int(round(za[zc["id"]]["rpm"] * 100)) & 0xFFFF, ro.get("plc")))

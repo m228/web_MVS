@@ -123,7 +123,7 @@ def _mb_conn(mb: Optional[dict]) -> Optional[dict]:
     return {k: v for k, v in mb.items() if k not in ("multi_write", "name")} if mb else mb
 
 
-OUT_KEYS = ("out", "rpm_out")      # выходы в ПЛК зоны (и вычисления): переносятся на ходу, поток камеры из-за них не рвётся
+OUT_KEYS = ("out", "rpm_out", "color_out")      # выходы в ПЛК зоны (и вычисления): переносятся на ходу, поток камеры из-за них не рвётся
 
 
 def _strip_hot(cam: dict) -> dict:
@@ -772,6 +772,23 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
         if not res:
             raise HTTPException(404, "у камеры нет включённых кругов прозрачности")
         return {"zones": res}
+
+    @app.post("/cameras/{cid}/window_sample")
+    def window_sample(cid: str, req: dict = Body(...)):
+        """Замер по последнему кадру для окна разметки: цвет пипеткой (what = color) или снимок пустого окна (what = empty)."""
+        if not any(c["id"] == cid for c in mgr.cfg["cameras"]):
+            raise HTTPException(404, "нет такой камеры")
+        pts = req.get("points") or []
+        what = str(req.get("what") or "")
+        try:
+            if len(pts) < 3 or what not in ("color", "empty"):
+                raise ValueError("нужны what = color | empty и не меньше трёх точек")
+            res = mgr.worker(cid).window_sample([[float(p[0]), float(p[1])] for p in pts], req.get("frame_size"), what)
+        except (ValueError, TypeError, IndexError) as e:
+            raise HTTPException(400, str(e))
+        if not res:
+            raise HTTPException(409, "кадра ещё нет (камера не подключилась)")
+        return res
 
     @app.post("/cameras/{cid}/belt_sample")
     def belt_sample(cid: str, req: dict = Body(...)):

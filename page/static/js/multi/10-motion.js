@@ -16,7 +16,7 @@ const MV = {
 const MV_COLORS = {
   on: ['#4ade80', 'rgba(74,222,128,.20)'],
   off: ['#f87171', 'rgba(248,113,113,.16)'],
-  stand: ['#fbbf24', 'rgba(251,191,36,.16)'],      // окно жома: жом есть и стоит
+  stand: ['#fbbf24', 'rgba(251,191,36,.16)'],      // жом есть и стоит
   dead: ['#9ca3af', 'rgba(156,163,175,.16)'],
 };
 
@@ -69,16 +69,17 @@ function mvZoneMode(st, zoneLive) {
   return zoneLive.bit === 1 ? 'on' : 'off';
 }
 
-// окно жома — обычное окно движения: не «только яркость», не перевёрнутое и не из этапов печи (у них подпись прежняя)
-const mvPulpZone = (cam, z) => (z.type || 'motion') === 'motion' && z.motion !== false && !z.invert
+// окно с плашкой — обычное окно движения: не «только яркость», не перевёрнутое и не из этапов печи (у них подпись прежняя)
+const mvBadgeZone = (cam, z) => (z.type || 'motion') === 'motion' && z.motion !== false && !z.invert
   && !(cam.groups || []).some((q) => q.type === 'kiln' && q.zones.includes(z.id));
 
-// что в окне жома → [цвет, слово]. «Пусто» и «жом стоит» различает только «вид окна» (state); без него или без порогов — просто «стоит»
-function mvPulpState(st, lz) {
+// что в окне → [цвет, слово]. Слово «жом» и «пусто» — только когда «вид окна» с порогами это определяет (state); иначе в окне может быть и сок: «идёт» / «стоит»
+function mvBadgeState(st, lz) {
   if (mvZoneMode(st, lz) === 'dead') return ['dead', 'нет данных'];
-  if (lz.state === 2 || (lz.state == null && lz.bit === 1)) return ['on', 'жом идёт'];
+  if (lz.state == null) return lz.bit === 1 ? ['on', 'идёт'] : ['off', 'стоит'];
+  if (lz.state === 2) return ['on', 'жом идёт'];
   if (lz.state === 1) return ['stand', 'жом стоит'];
-  return ['off', lz.state === 0 ? 'пусто' : 'стоит'];
+  return ['off', 'пусто'];
 }
 
 // цветная плашка под окном: само окно не загорожено. Не влезает снизу — встаёт над окном. На узкой ячейке — без названия окна
@@ -230,7 +231,7 @@ function drawMotionTile(index) {
   ((st && st.zones) || []).forEach((z) => { live[z.id] = z; });
   ctx.lineWidth = 2;
   ctx.font = 'bold 13px sans-serif';
-  const badges = [];                                // плашки окон жома — после всех окон, чтобы соседнее окно их не закрасило
+  const badges = [];                                // плашки окон — после всех окон, чтобы соседнее окно их не закрасило
   cam.zones.forEach((z) => {
     if (z.enabled === false) return;
     if (z.type === 'cycle') { drawCycleOnTile(ctx, z, cam, g, live[z.id], mvZoneMode(st, live[z.id])); return; }
@@ -240,14 +241,14 @@ function drawMotionTile(index) {
     if (z.type === 'belt') { drawBeltOnTile(ctx, z, cam, g, live[z.id], st, problem); return; }
     const pts = zonePointsOnTile(z, cam, g);
     const lz = live[z.id];
-    const pulp = mvPulpZone(cam, z) ? mvPulpState(st, lz) : null;
-    const [stroke, fill] = MV_COLORS[pulp ? pulp[0] : mvZoneMode(st, lz)];
+    const word = mvBadgeZone(cam, z) ? mvBadgeState(st, lz) : null;
+    const [stroke, fill] = MV_COLORS[word ? word[0] : mvZoneMode(st, lz)];
     ctx.strokeStyle = stroke;
     ctx.fillStyle = fill;
     ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
     ctx.closePath(); ctx.fill(); ctx.stroke();
-    if (pulp) { badges.push([pts, z.name, ...pulp]); return; }
+    if (word) { badges.push([pts, z.name, ...word]); return; }
     const label = z.name + (lz && !problem ? '  ' + (lz.motion === false ? mvPresence(lz) : Number(lz.value).toFixed(2)) : '');
     ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(label, pts[0][0] + 4, pts[0][1] + 15);
     ctx.fillStyle = '#fff'; ctx.fillText(label, pts[0][0] + 4, pts[0][1] + 15); ctx.lineWidth = 2;
@@ -523,7 +524,7 @@ function onMotionHover(event) {
     : hit.name + (problem ? ' — ' + problem : lz && hit.type === 'level'
     ? ' · заполнено ' + Number(lz.level).toFixed(1) + ' % · сырое ' + Number(lz.raw).toFixed(1) + ' %' : lz && lz.motion === false
     ? ' · ' + mvPresence(lz) + ' · ' + MD_FILL_NAME[lz.fill_metric] + ' ' + mdFillFmt(lz.fill_metric, lz[lz.fill_metric]) : lz
-    ?' · ' + (mvPulpZone(cam, hit) ? mvPulpState(st, lz)[1] : lz.bit ? 'крутится' : 'стоит') + ' · diff ' + Number(lz.diff).toFixed(2) + ' · flow ' + Number(lz.flow).toFixed(2) : '');
+    ?' · ' + (mvBadgeZone(cam, hit) ? mvBadgeState(st, lz)[1] : lz.bit ? 'крутится' : 'стоит') + ' · diff ' + Number(lz.diff).toFixed(2) + ' · flow ' + Number(lz.flow).toFixed(2) : '');
   tip.style.left = Math.min(event.clientX + 14, window.innerWidth - 260) + 'px';
   tip.style.top = event.clientY + 16 + 'px';
   tip.hidden = false;

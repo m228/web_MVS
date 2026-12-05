@@ -115,6 +115,11 @@ def mirror_table(service_url: str, cam: str, group: str) -> dict:
     return _call(service_url, "/cameras/%s/mirror_table" % urllib.parse.quote(cam, safe=""), {"group": str(group)}, timeout=10.0)
 
 
+def window_sample(service_url: str, cam: str, points: list, frame_size, what: str) -> dict:
+    """Замер по последнему кадру для окна разметки: цвет пипеткой или снимок пустого окна."""
+    return _call(service_url, "/cameras/%s/window_sample" % urllib.parse.quote(cam, safe=""), {"points": points, "frame_size": frame_size, "what": what}, timeout=10.0)
+
+
 def belt_sample(service_url: str, cam: str, zone: str, seconds: float = 20.0) -> dict:
     """Эталон «пустая лента» по клеткам зоны-ленты."""
     return _call(service_url, "/cameras/%s/belt_sample" % urllib.parse.quote(cam, safe=""), {"zone": zone, "seconds": float(seconds)}, timeout=10.0)

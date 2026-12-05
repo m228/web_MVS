@@ -30,7 +30,8 @@ import numpy as np
 import juice_base
 from perf_stats import PERF
 import motion_belt
-from motion_engine import GAUGE_TYPES, CameraEngine, TubeRT, plc_target, scale_points
+import motion_color
+from motion_engine import GAUGE_TYPES, CameraEngine, TubeRT, ZoneRT, plc_target, scale_points
 from motion_level import LevelInfer, nearest_trend_shot, post_infer, trend_shot_list
 from motion_webview import WebView
 from motion_store import store_for
@@ -530,6 +531,35 @@ class CameraWorker(threading.Thread):
         """Цвет кругов-прозрачности за последние seconds секунд (медиана) — для калибровки «чистый» / «грязный»; сохраняет интерфейс."""
         return self.engine.clarity_sample(list(zone_ids or []), max(2.0, min(float(seconds), 600.0)))
 
+    def window_sample(self, points: list, frame_size, what: str) -> Optional[dict]:
+        """Замер по последнему кадру для окна разметки: what = "color" — медиана цвета (Lab) внутри points; "empty" — снимок пустого окна
+        и пороги к нему. points — в пикселях кадра frame_size. None — кадра ещё нет. Конфиг не меняет."""
+        with self._lock:
+            f = self._frame
+        if f is None:
+            return None
+        h, w = f.shape[:2]
+        bbox, mask, pts = motion_color.crop_mask(scale_points(points, frame_size, (w, h)), (w, h))
+        x, y, bw, bh = bbox
+        sq = f[y:y + bh, x:x + bw]
+        if what == "color":
+            if f.ndim != 3:
+                raise ValueError("в кадре нет цвета")
+            lab = motion_color.lab_pixels(sq[mask])
+            bgr = np.median(sq[mask], axis=0)
+            return {"lab": [round(float(v), 2) for v in np.median(lab, axis=0)], "rgb": [int(bgr[2]), int(bgr[1]), int(bgr[0])]}
+        gray = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) if f.ndim == 3 else f
+        probe = ZoneRT({"id": "probe", "name": "probe", "points": pts.tolist(), "smooth": 1, "on": 1, "off": 0, "invert": False,
+                               "frames_to_on": 1, "frames_to_off": 1, "motion": False, "fill_metric": "empty", "fill_on": 0, "fill_off": 0,
+                               "fill_smooth": 1}, None, (w, h))
+        ring = None
+        if probe.ring is not None:
+            x0, y0, x1, y1, rm = probe.ring
+            ring = round(float(np.median(gray[y0:y1, x0:x1][rm])), 1)
+        patch = motion_color.small_patch(gray[y:y + bh, x:x + bw])
+        return {"empty": {"g": [int(v) for v in np.clip(np.round(patch), 0, 255).ravel()], "ring": ring},
+                "fill_on": motion_color.EMPTY_ON, "fill_off": motion_color.EMPTY_OFF}
+
     def belt_sample(self, zone_id: str, seconds: float) -> Optional[dict]:
         """Клетки ленты за последние seconds секунд — эталон «пустая лента»; сохраняет интерфейс."""
         return self.engine.belt_sample(zone_id, max(2.0, min(float(seconds), 180.0)))
@@ -689,7 +719,8 @@ class CameraWorker(threading.Thread):
             conn, err, dec = self._connected, self._error, self._decoder
         zones = {z["id"]: {"flow": round(z["flow"], 3), "diff": round(z["diff"], 3), "bit": int(z["bit"]),
                            **({"motion": False} if z.get("motion") is False else {}),
-                           **({"tex": z["tex"], "lum": z["lum"], "rel": z["rel"], "state": z["state"]} if "tex" in z else {})} for z in (st or {}).get("zones", [])}
+                           **({"tex": z["tex"], "lum": z["lum"], "rel": z["rel"], "state": z["state"]} if "tex" in z else {}),
+                           **{k: z[k] for k in ("rough", "empty", "color_pct", "color_bit") if k in z and z.get("type") != "clarity"}} for z in (st or {}).get("zones", [])}
         info = {"name": self.cfg["name"], "connected": bool(conn), "alive": bool(st and st.get("alive")),
                 "status": "ok" if (st and st.get("alive")) else ((st or {}).get("reason") or err or "нет данных"),
                 "fps": round(fps, 2), "decoder": dec, "zones": zones}
@@ -849,7 +880,7 @@ class CameraWorker(threading.Thread):
     @staticmethod
     def _fill_zones(zones: list) -> dict:
         """Зоны с включённым признаком «вид окна» (у остальных в состоянии нет tex): {зона: (tex, lum, rel, жом есть|None)}."""
-        return {z["id"]: (z["tex"], z["lum"], z["rel"], z.get("fill")) for z in zones if z.get("tex") is not None}
+        return {z["id"]: (z["tex"], z["lum"], z["rel"], z.get("fill"), z.get("rough", z.get("empty", 0.0))) for z in zones if z.get("tex") is not None}
 
     def _stats_add(self, ts: float, zones: dict):
         """Кадр в норме — в 10-секундную корзину статистики. Звать под self._lock."""
@@ -999,7 +1030,7 @@ class CameraWorker(threading.Thread):
     def _plc_targets(self) -> list:
         """Номера контроллеров, куда пишут выходы камеры (None — свой ПЛК камеры или первый)."""
         c = self.cfg
-        outs = [c["status_out"]] + [g["out"] for g in c["groups"]] + [z.get(k) for z in c["zones"] for k in ("out", "rpm_out")]
+        outs = [c["status_out"]] + [g["out"] for g in c["groups"]] + [z.get(k) for z in c["zones"] for k in ("out", "rpm_out", "color_out")]
         return sorted({o.get("plc") for o in outs if o} or {None}, key=lambda n: n or 0)
 
     def _plc_status(self, no, **st):

@@ -29,7 +29,8 @@ const mkClone = (v) => JSON.parse(JSON.stringify(v));
 // ---------- кадр, точки ----------
 async function mdLoadMarkFrame() {
   const m = MD.mark;
-  if (!m || m.busy || (m.pts.length && m.fw)) return;       // пока не поставлена первая точка, кадр живой; потом замирает
+  if (!m || m.busy || (m.pts.length && m.fw && !m.pip && !m.force)) return;   // кадр замирает после первой точки; с пипеткой снова живой — замер идёт по нему
+  m.force = false;
   m.busy = true;
   try {
     const r = await fetch('/api/motion/snapshot?camera=' + encodeURIComponent(m.cam) + '&w=1280&t=' + Date.now());
@@ -505,7 +506,10 @@ async function mkPick(p) {
 
 async function mkTakeEmpty() {
   const m = MD.mark, poly = mkContour(m.shape, m.pts);
-  if (!poly || !confirm('Сейчас в окне ПУСТО? Программа запомнит этот вид и всё заметно отличающееся будет считать наличием.')) return;
+  if (!poly) return;
+  m.force = true;
+  await mdLoadMarkFrame();                       // показать то, что сейчас будем запоминать
+  if (MD.mark !== m || !confirm('Сейчас в окне ПУСТО? Программа запомнит этот вид и всё заметно отличающееся будет считать наличием.')) return;
   m.note = '';
   const r = await mkSample(poly, 'empty');
   if (r && r.empty) { m.empty = r; mdMarkUi(); }
@@ -745,7 +749,7 @@ function mkInit() {
       else { if (!m.gauge) mdMarkSetKind('gauge'); Object.assign(m, { gk: d.ggk, pts: [], ruler: null, cursor: null, dirTouched: false, dir: 'up' }); mdMarkUi(); }
     } else if (d.mmEdit) mkEdit(d.mmEdit);
     else if (d.mmSample) { m.samples.splice(Number(d.mmSample), 1); mdMarkUi(); }
-    else if (b.id === 'mmPip') { m.pip = !m.pip; mdMarkUi(); }
+    else if (b.id === 'mmPip') { m.pip = !m.pip; mdMarkUi(); mdLoadMarkFrame(); }
     else if (b.id === 'mmEmpty') mkTakeEmpty();
     else if (b.id === 'mmCopy') mkCopy();
   });

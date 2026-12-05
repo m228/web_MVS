@@ -545,6 +545,7 @@
               <b>Наличие</b>
               <div class="mk-row" id="mmSignRow"><span>признак</span><select id="mmSign"></select></div>
               <div class="mk-row" id="mmEmptyRow"><button type="button" class="btn-secondary md-x" id="mmEmpty">сейчас пусто</button><span id="mmEmptyState"></span></div>
+              <div id="mmEmptyShot" hidden></div>
               <p class="net-hint" id="mmSignHelp"></p>
             </div>
             <div class="mk-set" id="mmSetColor" style="--k:#f472b6">
@@ -566,16 +567,20 @@
             <div class="mk-row" id="mmRodBox" hidden><span>радиус</span><input type="range" id="mmRodR" min="3" max="30" step="1" value="17" /><em id="mmRodRv">17 %</em></div>
           </div>
 
+          <div id="mmPlcBox" hidden><div class="mk-h">В ПЛК</div><div id="mmPlc"></div></div>
+
           <div class="mk-h">Размечено <em>щелчок — править</em></div>
           <div class="mk-list" id="mmList"></div>
         </div>
         <div class="mk-main">
           <div class="motion-mark__stage" id="mmStage"><img id="mmImg" alt="Кадр камеры" /><canvas id="mmCanvas"></canvas><canvas id="mmLoupe" class="motion-mark__loupe" hidden></canvas></div>
           <p class="net-hint" id="mmHint"></p>
+          <div class="mk-live" id="mmLive" hidden></div>
           <div class="mk-result"><span class="net-hint">В ПЛК и тренды:</span><span id="mmResult"></span></div>
         </div>
       </div>
       <div class="network-modal__footer">
+        <button type="button" class="btn-secondary" id="mmDel" hidden>Удалить</button>
         <span class="mk-need" id="mmNeed"></span>
         <button type="button" class="btn-secondary" id="mmCopy" hidden>Копировать зону</button>
         <button type="button" class="btn-secondary" id="mmUndo">Убрать точку</button>

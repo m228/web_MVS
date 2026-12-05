@@ -1614,8 +1614,9 @@ def motion_mirror_table(req: dict = Body(...)):
 
 @app.post("/api/motion/window_sample")
 def motion_window_sample(req: dict = Body(...)):
-    # замер по последнему кадру для окна разметки: цвет пипеткой или снимок пустого окна; сохраняет интерфейс
-    return motion_client.window_sample(_motion_url(), str(req.get("camera") or ""), req.get("points") or [], req.get("frame_size"), str(req.get("what") or ""))
+    # замер по последнему кадру для окна разметки: цвет пипеткой, снимок пустого окна или предпросмотр; сохраняет интерфейс
+    return motion_client.window_sample(_motion_url(), str(req.get("camera") or ""), req.get("points") or [], req.get("frame_size"), str(req.get("what") or ""),
+                                       req.get("color"), req.get("empty"))
 
 
 @app.post("/api/motion/belt_sample")

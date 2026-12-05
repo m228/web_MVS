@@ -131,6 +131,96 @@ def test_belt_outline_switches_off_outer_cells():
     assert "color_pct" in s
 
 
+def _worker(frame):
+    import threading
+    w = mc.CameraWorker.__new__(mc.CameraWorker)
+    w._lock, w._frame = threading.Lock(), frame
+    return w
+
+
+def test_preview_shows_share_mask_and_difference():
+    w = _worker(paint())
+    snap = w.window_sample(BOX, [W, H], "empty")["empty"]
+    assert snap["ts"] > 0 and snap["thumb"] and snap["ir"] is True          # серый кадр — как ч/б камера
+    w._frame = paint(RED, 0.5)
+    r = w.window_sample([[p[0] * 2, p[1] * 2] for p in BOX], [W * 2, H * 2], "preview", color={"samples": [lab_of(RED)], "tol": 12}, empty=snap)
+    assert r["color_pct"] == pytest.approx(50, abs=2) and r["mask"] and r["ir"] is False
+    assert r["empty"] > 3 and {"tex", "lum", "rel", "rough"} <= set(r)        # красное по серой яркости близко к фону: разница мала
+    assert r["box"] == pytest.approx([120, 120, 402, 242], abs=3)           # в точках кадра разметки
+    bare = w.window_sample(BOX, [W, H], "preview")
+    assert "color_pct" not in bare and "empty" not in bare
+
+
+def test_snapshot_notes_survive_config():
+    snap = _worker(paint()).window_sample(BOX, [W, H], "empty")["empty"]
+    z = cam(zone(motion=False, fill_metric="empty", empty=snap))["zones"][0]
+    assert z["empty"]["ts"] == snap["ts"] and z["empty"]["ir"] is True and z["empty"]["thumb"] == snap["thumb"]
+    old = {"g": snap["g"], "ring": snap["ring"]}                             # снимок прежней версии — без приписок
+    assert set(cam(zone(motion=False, fill_metric="empty", empty=old))["zones"][0]["empty"]) == {"g", "ring"}
+    bad = dict(snap, thumb="<img onerror=1>")
+    assert "thumb" not in cam(zone(motion=False, fill_metric="empty", empty=bad))["zones"][0]["empty"]
+    assert me.preview_args({"empty": snap, "color": color()})["color"]["tol"] == 12
+    with pytest.raises(ValueError):
+        me.preview_args({"color": color(tol=999)})
+
+
+def _watch(seconds, w=None, t0=0.0, empty=None, diff=1.0, fill=0, ring=100.0, ir=False):
+    w = w or motion_color.EmptyWatch()
+    e = empty or {"ring": 100.0, "ir": False}
+    for i in range(int(seconds) + 1):
+        w.step(t0 + i, e, diff, fill, 9.0, ring, ir)
+    return w
+
+
+def test_empty_watch_reasons():
+    assert _watch(3600).warn == ""
+    assert "налёт" in _watch(700, diff=8.0).warn                             # пустое окно уползло к порогу
+    assert _watch(300, diff=8.0).warn == ""                                  # мало наблюдали — молчим
+    assert _watch(3600, diff=40.0, fill=1).warn == ""                        # материал лежит час — это не старый снимок
+    assert "без перерыва" in _watch(motion_color.WATCH_STUCK_S + 10, diff=40.0, fill=1).warn
+    assert "режиме" in _watch(70, ir=True).warn and _watch(30, ir=True).warn == ""
+    assert "свет" in _watch(70, ring=30.0).warn
+    w = _watch(70, ir=True)
+    assert _watch(5, w=w, t0=100.0).warn == ""                               # камера вернулась в тот же режим
+
+
+def test_empty_warn_reaches_state(monkeypatch):
+    monkeypatch.setattr(motion_color, "WATCH_HOLD_S", 1.0)
+    snap = _worker(paint()).window_sample(BOX, [W, H], "empty")["empty"]     # снимок ч/б
+    cfg = cam(zone(motion=False, fill_metric="empty", fill_on=12, fill_off=9, fill_smooth=1, fill_frames=1, empty=snap))
+    coloured = paint((200, 60, 60), 1.0)
+    _, st = run(cfg, coloured, n=12)
+    assert "режиме" in st["zones"][0]["empty_warn"]
+
+
+def test_color_trend_and_record_columns(tmp_path):
+    import time
+    import motion_store as ms
+    cfg = cam(zone(motion=False, fill_metric="empty", color=color()))
+    _, st = run(cfg, paint(RED, 0.5))
+    zs = mc.CameraWorker._color_zones(st["zones"])
+    assert zs["z1"][0] == pytest.approx(0, abs=0.1) or zs["z1"][0] == pytest.approx(50, abs=2)
+    t = ft.FillTrend()
+    t.add(1000.0, {"z1": (42.0, 0.0, 0.0, 1)}, True)
+    assert t.stats(600, now=1000.0)["z1"]["tex"]["max"] == 42.0
+    s = ms.MotionStore(tmp_path / "motion.db")
+    try:
+        t0 = time.time() - 100.0
+        rid = s.rec_start("c1", ["z1", "z2"], {"z1"}, t0, {"z1": ["empty", "color"]})
+        s.rec_add("c1", t0 + 1, 1, "ok", {"z1": {"flow": 0, "diff": 0, "bit": 1, "tex": 1.0, "lum": 2.0, "rel": 0.0, "fill": 1, "alt": 33.5, "col": 42.0, "cbit": 1},
+                                          "z2": {"flow": 1, "diff": 2, "bit": 0}})
+        s.rec_add("c1", t0 + 2, None, "событие", {})
+        run_ = next(r for r in s.runs() if r["id"] == rid)
+        lines = s.export_run_csv(run_).decode("utf-8-sig").splitlines()
+        assert lines[0] == "time;z1_flow;z1_diff;z1_bit;z1_tex;z1_lum;z1_rel;z1_fill;z1_empty;z1_color;z1_color_bit;z2_flow;z2_diff;z2_bit;alive;status"
+        assert lines[1].split(";")[8:11] == ["33.5", "42.0", "1"]
+        assert len(lines[2].split(";")) == len(lines[0].split(";"))
+        s.purge_raw(t0 + 10_000)
+        assert s._c.execute("SELECT COUNT(*) FROM rec_x").fetchone()[0] == 0
+    finally:
+        s.close()
+
+
 def test_fill_trend_keeps_new_sign():
     t = ft.FillTrend()
     t.add(1000.0, {"z": (1.0, 2.0, 0.0, 1, 33.0)}, True)

@@ -4687,16 +4687,14 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .md-zr.is-open .md-zr__head .md-zone__chart { visibility: hidden; height: 0; overflow: hidden; }
 .md-zr__chev { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); transition: transform .15s; }
 .md-zr.is-open .md-zr__chev { transform: rotate(180deg); }
-/* раскрытая карточка: окна «Движение», «Яркость» (шире), «Звук» и справа их графики друг под другом; у выключенного блока окно узкое */
-.md-zr__det { --md-m: 360px; --md-f: 470px; --md-s: 250px; display: none; grid-template-columns: minmax(0, var(--md-m)) minmax(0, var(--md-f)) minmax(0, var(--md-s)) minmax(300px, 1fr); gap: 12px; padding: 2px 8px 12px 18px; }
-.md-zr__det.no-mot { --md-m: 260px; --md-f: 520px; }
-.md-zr__det.no-fill { --md-f: 220px; }
-.md-zr__det.no-snd { --md-s: 100px; }
-/* со звуком окна настроек чуть уже — графикам должно остаться место */
-.md-zr__det:not(.no-snd) { --md-f: 400px; --md-s: 230px; }
-.md-zr__det:not(.no-snd).no-mot { --md-m: 240px; --md-f: 450px; }
-.md-zr__det:not(.no-snd).no-fill { --md-f: 200px; }
-.md-zr__det--snd { grid-template-columns: minmax(0, var(--md-s)) minmax(300px, 1fr); }
+/* раскрытая карточка: колонки настроек (Движение | Наличие | Цвет | Звук) одной ширины, графики — под ними на всю ширину */
+.md-zr__det { display: none; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; padding: 2px 8px 12px 18px; }
+.md-zr__det > .md-zr__charts { grid-column: 1 / -1; }
+.md-zr__det.is-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }     /* с цветом колонок четыре: либо все в ряд, либо 2 × 2, но не «три и одна» */
+@media (max-width: 1439px) { .md-zr__det.is-four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.md-zr__det .md-zr__col .md-zone__row { flex-wrap: wrap; row-gap: 4px; }     /* в узкой колонке хвост строки переносится, а не вылезает за рамку */
+.md-zr__det--snd { grid-template-columns: minmax(0, 300px) minmax(300px, 1fr); }
+.md-zr__det--snd > .md-zr__charts { grid-column: auto; }
 .md-zr__col.md-sndcol .md-lbl:first-child { min-width: 0; }
 .md-sndcol .md-zone__row { flex-wrap: wrap; row-gap: 4px; }
 .md-zr.is-open .md-zr__det { display: grid; }
@@ -4836,22 +4834,10 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .md-sr__val > b.md-sr__val--list { font-size: 15px; letter-spacing: .02em; }
 .md-openall, .md-zr__col label.md-lbl { flex-direction: row; align-items: center; gap: 5px; }
 .md-openall input[type=checkbox], .md-zr__col input[type=checkbox] { width: 15px; height: 15px; margin: 0; flex: none; }
-/* со звуком четыре колонки помещаются только на широком экране: графики уходят под три колонки настроек; без звука — на экране поуже */
-@media (max-width: 1599px) {
-  .md-zr__det:not(.no-snd):not(.md-zr__det--snd) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, .8fr); }
-  .md-zr__det:not(.no-snd):not(.md-zr__det--snd) .md-zr__charts { grid-column: 1 / -1; }
-}
-@media (max-width: 1280px) {
-  .md-zr__det.no-snd { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
-  .md-zr__det.no-snd .md-zr__charts { grid-column: 1 / -1; }
-}
-@media (max-width: 1150px) {      /* третьей колонке уже тесно: «Звук» — отдельной строкой под «Движением» и «Яркостью» */
-  .md-zr__det.no-snd, .md-zr__det:not(.no-snd):not(.md-zr__det--snd) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .md-zr__det:not(.md-zr__det--snd) .md-sndcol { grid-column: 1 / -1; }
-}
 @media (max-width: 900px) {
   .md-zr__head { grid-template-columns: 4px 110px minmax(0, 1fr) 26px; } .md-zr__head .md-zone__chart { display: none; }
-  .md-zr__det.no-snd, .md-zr__det:not(.no-snd):not(.md-zr__det--snd), .md-zr__det.md-zr__det--snd { grid-template-columns: minmax(0, 1fr); }
+  .md-zr__det, .md-zr__det.is-four, .md-zr__det.md-zr__det--snd { grid-template-columns: minmax(0, 1fr); }
+  .md-zr__det--snd > .md-zr__charts { grid-column: 1 / -1; }
 }
 @media (max-width: 900px) { .md-zone { grid-template-columns: 1fr; } }
 
@@ -5438,8 +5424,6 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .pb-bar button, .pb-foot button, .pb-cfg button { width: auto !important; }
 
 /* карточка ленты: три колонки настроек в ряд (на узком окне переносятся), график занятости — во всю ширину */
-.md-zr .md-zr__det.md-zr__det--belt { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
-.md-zr__det--belt .md-zr__charts { grid-column: 1 / -1; }
 
 /* окно разметки: слева выбор и настройки, справа кадр */
 .mk-card { width: min(1320px, 97vw); max-width: 97vw; max-height: 96vh; display: flex; flex-direction: column; }
@@ -5492,3 +5476,23 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .mk-zone.is-on { border-color: var(--accent); background: var(--accent-soft); }
 .mk-need { margin-right: auto; align-self: center; font-size: 12.5px; color: var(--warning); }
 @media (max-width: 900px) { .mk-body { grid-template-columns: 1fr; overflow-y: auto; } .mk-side { max-height: none; } }
+
+/* пустой вид: миниатюра, дата и предупреждение «устарел» */
+.md-empty { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.md-empty img { max-width: 120px; max-height: 70px; border-radius: 6px; border: 1px solid var(--border); background: #000; }
+.md-warn { font-size: 12px; color: var(--warning); background: var(--warning-soft); border-radius: 8px; padding: 5px 8px; overflow-wrap: anywhere; }
+.md-zr__warn { font-size: 11px; color: var(--warning); background: var(--warning-soft); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.md-warn[hidden], .md-zr__warn[hidden], #mmEmptyShot[hidden], #mmPlcBox[hidden], .mk-live[hidden] { display: none; }
+/* окно разметки: предпросмотр под кадром, адреса ПЛК слева */
+.mk-live { display: flex; flex-direction: column; gap: 3px; font-size: 13px; margin: 0 0 4px; }
+.mk-live__row { border-left: 3px solid var(--border-strong); padding: 1px 0 1px 8px; }
+.mk-live__row--color { border-left-color: #f472b6; }
+.mk-live__row--presence { border-left-color: #4ade80; }
+.mk-live__row--motion { border-left-color: #38bdf8; }
+.mk-live__row--warn { border-left-color: var(--warning); color: var(--warning); }
+#mmEmptyShot { display: flex; flex-direction: column; gap: 4px; }
+#mmPlc { display: flex; flex-direction: column; gap: 6px; }
+#mmPlc .md-out { display: flex; gap: 6px; }
+#mmPlc .md-out input { width: 80px; }
+#mmDel { color: var(--danger); }
+#mmDel[hidden] { display: none; }

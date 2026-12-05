@@ -126,7 +126,7 @@ function blCardHtml(cam, z, i) {
         ${mdColorHtml(cam, z, a)}
         <div class="md-zr__del"><button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить зону">удалить ленту</button></div>
       </div>
-      <div class="md-zr__charts">${mdBigChartHtml('motion', 'md-mch-' + k, 'занято, %')}</div>
+      <div class="md-zr__charts">${mdBigChartHtml('motion', 'md-mch-' + k, 'занято, %')}${z.color ? mdBigChartHtml('fill', 'md-cch-' + k, 'цвет, %') : ''}</div>
     </div>
   </div>`;
 }

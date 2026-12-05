@@ -162,7 +162,7 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
 
     @r.post("/api/trainer/motion/window_sample")
     def window_sample(req: dict = Body(...)):
-        return call("window_sample", {k: req.get(k) for k in ("points", "frame_size", "what")})
+        return call("window_sample", {k: req.get(k) for k in ("points", "frame_size", "what", "color", "empty")})
 
     @r.get("/api/trainer/motion/history")
     def history(n: int = 300, window: float = 0, points: int = 600):

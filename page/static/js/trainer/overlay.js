@@ -28,10 +28,10 @@
   const card = el('section', 'tr-card');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', 'Тренажёр');
-  card.innerHTML = '<header><span class="tr-num"></span><b class="tr-title"></b><button type="button" data-tr="min" title="Свернуть карточку">▁</button>' +
-    '<button type="button" data-tr="exit" title="Закончить урок: учебные настройки сотрутся">Выйти</button></header>' +
-    '<div class="tr-body"><p class="tr-text"></p><p class="tr-why" hidden></p><p class="tr-clip"></p><p class="tr-status" aria-live="polite"></p>' +
-    '<footer><button type="button" data-tr="back">Назад</button><button type="button" data-tr="why">Почему так?</button>' +
+  card.innerHTML = '<header><span class="tr-num"></span><b class="tr-title"></b><span class="tr-ok" title="Шаг выполнен" hidden>✓</span><button type="button" class="tr-ico" data-tr="min" title="Свернуть карточку" aria-label="Свернуть">–</button>' +
+    '<button type="button" class="tr-ico" data-tr="exit" title="Закончить урок: учебные настройки сотрутся" aria-label="Закрыть">✕</button></header>' +
+    '<div class="tr-body"><p class="tr-text"></p><p class="tr-clip"></p><p class="tr-status" aria-live="polite"></p>' +
+    '<footer><button type="button" data-tr="back">Назад</button>' +
     '<button type="button" data-tr="example">Покажи пример</button><span class="tr-sp"></span>' +
     '<button type="button" data-tr="next" class="tr-next">Далее</button></footer></div>';
   const q = (s) => card.querySelector(s);
@@ -215,20 +215,17 @@
     let status = '';
     if (S.dead) status = 'Тренажёр не работает: ' + S.dead;
     else if (S.busy) status = 'переключаю ролик…';
-    else if (s.done) { try { status = (S.passed.has(S.i) ? '✓ выполнено' : '') || (s.status ? s.status(c) : 'сделайте действие — урок пойдёт дальше сам'); } catch (e) { status = 'жду страницу…'; } }
+    else if (s.done) { try { status = S.passed.has(S.i) ? '' : (s.status ? s.status(c) : ''); } catch (e) { status = 'жду страницу…'; } }
     set(q('.tr-num'), (S.i + 1) + ' / ' + lesson.steps.length);
     set(q('.tr-title'), s.title);
     set(q('.tr-text'), s.text);
-    set(q('.tr-why'), s.why || '');
-    q('.tr-why').hidden = !S.why;
     set(q('.tr-clip'), lesson.clips[S.clip] || '');
     q('.tr-clip').dataset.clip = S.clip;
     set(q('.tr-status'), status);
-    q('.tr-status').classList.toggle('is-ok', !!s.done && S.passed.has(S.i));
+    q('.tr-ok').hidden = !(s.done && S.passed.has(S.i));       // галочка вверху справа вместо надписи «выполнено»
     q('.tr-status').classList.toggle('is-bad', !!S.dead);
     q('.tr-body').hidden = S.min;
     btn('back').disabled = S.i === 0;
-    btn('why').hidden = !s.why;
     btn('example').hidden = !s.example;
     btn('next').hidden = !!s.done && !(ok && !selfGo(s));       // шаг с действием переключается сам — кнопка только когда нужна
     btn('next').disabled = !ok || S.busy;
@@ -317,7 +314,7 @@
   async function watch() {
     const st = await fetch('/api/trainer/status').then((x) => x.json()).catch(() => null);
     if (!st) return;
-    if (!st.active) S.dead = st.online ? 'учебный движок остановлен. Нажмите «Выйти» и начните урок заново' : st.error;
+    if (!st.active) S.dead = st.online ? 'учебный движок остановлен. Закройте урок крестиком и начните урок заново' : st.error;
     else if (st.run && S.run && st.run !== S.run) { S.dead = 'урок запустили в другом окне. Закройте лишнее и начните заново'; S.taken = true; }
   }
 

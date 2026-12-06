@@ -400,6 +400,7 @@ function mdColorHtml(cam, z, a) {
     row('образцы', sw) +
     row('допуск', mdNum(a + ' data-f="ctol"', c.tol, 'min="1" max="100" step="1"'), 'Насколько цвет точки может отличаться от образца') +
     row('цвет тот, %', `<span class="md-ar">▲</span>${mdNum(a + ' data-f="con"', c.on, 'min="0" max="100" step="1"')}<span class="md-ar">▼</span>${mdNum(a + ' data-f="coff"', c.off, 'min="0" max="100" step="1"')}`, 'Бит «цвет тот»: включается, когда такой цвет занимает не меньше верхнего порога окна') +
+    mdColorLearnHtml(cam, z, a) +
     row('цвет в ПЛК', mdOutCell(z.color_out, a, false, 'c'), 'Регистр — доля цвета 0–100 %, coil — бит «цвет тот»') +
     `<div class="md-zstat" id="md-cst-${escapeHtml(cam.id + '-' + z.id)}" title="Доля цвета: сейчас, среднее, минимум и максимум за выбранный период (только кадры в норме)"></div>`;
 }
@@ -785,7 +786,7 @@ function mdDeleteZone(cam, i) {
 function mdOnZone(t, cam) {
   const i = Number(t.dataset.i), f = t.dataset.f, z = cam.zones[i];
   if (!z) return;
-  if (mdOnLearn(t, cam, z) || mdOnBright(t, cam, z)) return;
+  if (mdOnLearn(t, cam, z) || mdOnBright(t, cam, z) || mdOnColorLearn(t, cam, z)) return;
   if (ggIs(z) && ggOnZone(t, cam, z)) return;
   if (z.type === 'belt' && blOnZone(t, cam, z)) return;
   if (t.dataset.f === 'takeempty') { mdTakeEmpty(cam, z); return; }
@@ -1888,6 +1889,7 @@ function paintMotionDockLive() {
     const res = st && st.result;
     mdLearnTick(c, res);
     mdBrightTick(c, res);
+    mdColorLearnTick(c, res);
     if (MD.tab === 'zones') mdSndPaint(c);
     ((res && res.zones) || []).forEach((z) => {
       const bit = mdEl('md-zb-' + c.id + '-' + z.id);

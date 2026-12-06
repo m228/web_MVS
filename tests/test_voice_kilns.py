@@ -19,6 +19,11 @@ IOP, IOP2 = "rtsp_2", "rtsp_4"
 DROP, LOAD, NEI, NOISE = "1_pervyj", "2_vtoroj", "3_sosed", "4_shum"
 
 
+def CFG():
+    """Завод с двумя печами: ИОП — печь 1, ИОП 2 — печь 2 и слышит печь 1 (в программе это выбирается в панели «КЗ»)."""
+    return kilns.Config(kilns.EXAMPLE_CAMERAS)
+
+
 def ev(cam, ts, cls=DROP, abs_db=50.0, dur=3.0):
     return {"camera": cam, "camera_name": cam, "ts": ts, "cls": cls, "conf": 0.9, "probs": {cls: 0.9}, "peak_db": 40.0, "dur_s": dur, "abs_db": abs_db,
             "model": "m"}
@@ -37,8 +42,16 @@ def classes(written, cam):
     return [(round(e["ts"]), e["cls"]) for e in sorted(written, key=lambda e: e["ts"]) if e["camera"] == cam]
 
 
-def test_default_config_maps_cameras_to_kilns():
+def test_nothing_is_mapped_until_chosen_in_panel():
     cfg = kilns.Config()
+    assert cfg.cameras == {} and kilns.load_config(None).cameras == {}
+    j = kilns.Joiner(cfg)
+    e = ev(IOP2, 100.0)
+    assert j.add(e, 101.0).write == [e], "печи не выбраны — камеры работают как раньше"
+
+
+def test_example_config_maps_cameras_to_kilns():
+    cfg = CFG()
     assert cfg.main_camera(1) == IOP and cfg.main_camera(2) == IOP2 and cfg.cameras[IOP2]["hears"] == 1 and cfg.cameras[IOP]["hears"] is None
     assert cfg.dead_s == 600.0 and cfg.window_s == 4.0
 
@@ -49,19 +62,19 @@ def test_config_file_overrides_and_broken_file_falls_back(tmp_path):
     cfg = kilns.load_config(f)
     assert cfg.main_camera(2) == "b" and cfg.dead_s == 300 and cfg.diff_db == 12 and IOP not in cfg.cameras
     f.write_text("{не json", encoding="utf-8")
-    assert kilns.load_config(f).main_camera(1) == IOP
-    assert kilns.load_config(tmp_path / "нет.json").main_camera(2) == IOP2
+    assert kilns.load_config(f).cameras == {}
+    assert kilns.load_config(tmp_path / "нет.json").cameras == {}
 
 
 def test_kiln1_event_written_at_once_without_confirmation():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     r = j.add(ev(IOP, 100.0), now=101.0)
     assert [e["cls"] for e in r.write] == [DROP] and not r.write[0]["info"].get("confirmed"), "ИОП 2 не услышал — это не беда"
 
 
 @pytest.mark.parametrize("neighbor_first", [True, False])
 def test_confirmation_from_second_mic_either_order(neighbor_first):
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     a, b = ev(IOP, 100.0), ev(IOP2, 101.5, NEI)
     if neighbor_first:
         j.add(b, 102.0)
@@ -75,7 +88,7 @@ def test_confirmation_from_second_mic_either_order(neighbor_first):
 
 
 def test_confirmation_needs_the_window():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     a = ev(IOP, 100.0)
     j.add(ev(IOP2, 105.0, NEI), 105.0)
     j.add(a, 106.0)
@@ -83,14 +96,14 @@ def test_confirmation_needs_the_window():
 
 
 def test_own_event_of_second_mic_waits_then_is_written_as_is():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     e = ev(IOP2, 100.0, abs_db=55.0)
     assert j.add(e, now=101.0).write == [], "ждёт ИОП"
     assert j.flush(105.0).write == [] and j.flush(106.1).write == [e] and e["cls"] == DROP and "was" not in e["info"]
 
 
 def test_neighbor_filter_renames_when_kiln1_is_louder_on_iop():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     own = ev(IOP, 100.0, DROP, abs_db=70.0)
     echo = ev(IOP2, 101.0, DROP, abs_db=55.0)                    # на ИОП громче на 15 дБ
     out = run(j, [(103.0, own), (104.0, echo)])
@@ -99,42 +112,42 @@ def test_neighbor_filter_renames_when_kiln1_is_louder_on_iop():
 
 
 def test_neighbor_filter_works_when_iop_event_comes_later_than_iop2():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     echo, own = ev(IOP2, 200.0, LOAD, abs_db=53.0), ev(IOP, 202.0, LOAD, abs_db=68.0)
     out = run(j, [(201.0, echo), (204.0, own)])                  # ИОП успел в пределах ожидания (HOLD_S = 5 с)
     assert classes(out, IOP2) == [(200, NEI)]
 
 
 def test_own_sound_of_kiln2_stays_when_iop_is_not_louder_by_enough():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     out = run(j, [(103.0, ev(IOP, 100.0, abs_db=60.0)), (104.0, ev(IOP2, 101.0, abs_db=55.0))])        # +5 дБ < 10: не уверены — оставляем печи 2
     assert classes(out, IOP2) == [(101, DROP)]
-    out = run(kilns.Joiner(), [(104.0, ev(IOP2, 101.0, abs_db=70.0)), (103.0, ev(IOP, 100.0, abs_db=60.0))])      # ИОП 2 громче — печь 2
+    out = run(kilns.Joiner(CFG()), [(104.0, ev(IOP2, 101.0, abs_db=70.0)), (103.0, ev(IOP, 100.0, abs_db=60.0))])      # ИОП 2 громче — печь 2
     assert classes(out, IOP2) == [(101, DROP)]
 
 
 def test_time_window_is_plus_minus_4_seconds():
     for gap, renamed in ((3.9, True), (-3.9, True), (4.5, False), (-4.5, False)):
-        out = run(kilns.Joiner(), [(110.0, ev(IOP, 100.0, abs_db=80.0)), (111.0, ev(IOP2, 100.0 + gap, abs_db=50.0))])
+        out = run(kilns.Joiner(CFG()), [(110.0, ev(IOP, 100.0, abs_db=80.0)), (111.0, ev(IOP2, 100.0 + gap, abs_db=50.0))])
         assert classes(out, IOP2)[0][1] == (NEI if renamed else DROP), gap
 
 
 def test_only_own_classes_of_iop_count_as_kiln1_sound():
-    out = run(kilns.Joiner(), [(103.0, ev(IOP, 100.0, NEI, abs_db=80.0)), (104.0, ev(IOP2, 101.0, abs_db=50.0))])
+    out = run(kilns.Joiner(CFG()), [(103.0, ev(IOP, 100.0, NEI, abs_db=80.0)), (104.0, ev(IOP2, 101.0, abs_db=50.0))])
     assert classes(out, IOP2) == [(101, DROP)], "«сосед» на ИОП — не печь 1"
-    out = run(kilns.Joiner(), [(103.0, ev(IOP, 100.0, "6_vtoroj_dovesok", abs_db=80.0)), (104.0, ev(IOP2, 101.0, "5_pervyj_dovesok", abs_db=50.0))])
+    out = run(kilns.Joiner(CFG()), [(103.0, ev(IOP, 100.0, "6_vtoroj_dovesok", abs_db=80.0)), (104.0, ev(IOP2, 101.0, "5_pervyj_dovesok", abs_db=50.0))])
     assert classes(out, IOP2) == [(101, NEI)]
 
 
 def test_iop2_neighbor_and_noise_pass_straight_through():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     for cls in (NEI, NOISE):
         assert [e["cls"] for e in j.add(ev(IOP2, 100.0, cls), 101.0).write] == [cls]
 
 
 def test_unknown_cameras_pass_through_unchanged():
     """Завод с одной камерой, которой нет в настройках печей: никаких задержек и переименований."""
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     e = ev("cam9", 100.0)
     assert j.add(e, 101.0).write == [e] and e["cls"] == DROP and j.status()["mic_fail"] == {}
     solo = kilns.Joiner(kilns.Config({"cam9": {"kiln": 1}}))
@@ -153,7 +166,7 @@ def states(ok_iop=True, ok_iop2=True, silent=0.0):
 
 
 def test_mic_failure_after_dead_time_and_recovery():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     j.tick(states(), 0.0)
     j.tick(states(ok_iop=False), 10.0)
     j.tick(states(ok_iop=False), 10.0 + 599)
@@ -166,14 +179,14 @@ def test_mic_failure_after_dead_time_and_recovery():
 
 
 def test_mic_failure_on_digital_silence():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     j.tick(states(), 0.0)
     j.tick(states(silent=601.0), 5.0)
     assert "тишина" in j.status()["kilns"]["1"]["mic_fail"]
 
 
 def test_mic_failure_when_partner_hears_kiln_but_iop_hears_nothing():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     j.tick(states(), 0.0)
     for t in (100.0, 340.0, 580.0):
         j.add(ev(IOP2, t, NEI), t)                              # печь 1 работает: ИОП 2 слышит её цикл
@@ -184,14 +197,14 @@ def test_mic_failure_when_partner_hears_kiln_but_iop_hears_nothing():
 
 
 def test_quiet_iop_while_kiln_stopped_is_not_a_failure():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     j.tick(states(), 0.0)
     j.tick(states(), 700.0)
     assert j.status()["mic_fail"] == {}, "печь стоит: и ИОП, и ИОП 2 молчат — не отказ"
 
 
 def test_dead_iop_gives_no_kiln1_events_from_iop2_and_iop2_events_not_held():
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     j.tick(states(), 0.0)
     j.tick(states(ok_iop=False), 5.0)
     j.tick(states(ok_iop=False), 700.0)
@@ -204,7 +217,7 @@ def test_dead_iop_gives_no_kiln1_events_from_iop2_and_iop2_events_not_held():
 
 def test_camera_never_seen_is_not_reported_as_failed():
     """На заводе только камера ИОП: ИОП 2 в списке слушателей нет и не было — отказа нет."""
-    j = kilns.Joiner()
+    j = kilns.Joiner(CFG())
     j.tick([{"id": IOP, "ok": True, "silent_s": 0.0}], 0.0)
     j.tick([{"id": IOP, "ok": True, "silent_s": 0.0}], 5000.0)
     assert j.status()["mic_fail"] == {}
@@ -238,7 +251,7 @@ def test_detector_gives_absolute_peak_and_reports_digital_silence():
     assert det2.silent_s < 1.0
 
 
-def _server(tmp_path):
+def _server(tmp_path, kiln_cfg=True):
     for lib in ("PIL", "matplotlib", "httpx"):
         pytest.importorskip(lib)
     spec = importlib.util.spec_from_file_location("voice_server_k", SVC / "server.py")
@@ -257,6 +270,9 @@ def _server(tmp_path):
         def predict(self, image):
             return {DROP: 0.9, NEI: 0.1}
 
+    (tmp_path / "data").mkdir(exist_ok=True)
+    if kiln_cfg:
+        CFG().save(tmp_path / "data" / "kilns.json")
     return server.create_app(model_dir=tmp_path / "model", data_dir=tmp_path / "data", model_factory=Fake, listen=False)
 
 
@@ -284,9 +300,20 @@ def test_service_two_microphones_end_to_end(tmp_path):
 
 def test_service_camera_without_kiln_settings_works_as_before(tmp_path):
     from fastapi.testclient import TestClient
-    app = _server(tmp_path)
+    app = _server(tmp_path, kiln_cfg=False)
     clip = np.zeros(int(audio.WINDOW_S * audio.SR), np.float32)
     with TestClient(app) as c:
         app.state.classify({"peak_db": 40.0, "dur_s": 3.0, "clip": clip, "camera": "solo", "camera_name": "Одна", "ts": 5.0})
         ev1 = c.get("/events?camera=solo").json()["events"]
         assert len(ev1) == 1 and ev1[0]["cls"] == DROP and ev1[0]["info"] == {}
+
+
+def test_kilns_chosen_in_panel_are_saved_and_applied(tmp_path):
+    from fastapi.testclient import TestClient
+    app = _server(tmp_path, kiln_cfg=False)
+    with TestClient(app) as c:
+        assert c.get("/kilns").json()["config"]["cameras"] == {}
+        r = c.post("/kilns/config", json={"cameras": {"a": {"kiln": 1, "hears": None}, "b": {"kiln": 2, "hears": 1}, "c": {"kiln": None, "hears": None}}})
+        assert r.status_code == 200 and set(r.json()["config"]["cameras"]) == {"a", "b"} and r.json()["kilns"]["1"]["camera"] == "a"
+        assert c.post("/kilns/config", json={"x": 1}).status_code == 400
+    assert kilns.load_config(tmp_path / "data" / "kilns.json").main_camera(2) == "b", "после перезапуска выбор помнится"

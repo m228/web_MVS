@@ -36,14 +36,15 @@ HOLD_S = 5.0         # своё событие ИОП 2 ждёт ИОП: тот 
 DEAD_S = 600.0       # 10 минут: цикл печи ≈ 4 мин, за это время хоть два звука должны быть; короче — ложные тревоги на остановках
 KEEP_S = 120.0       # столько ts-времени держим события для сопоставления
 
-# камера → {"kiln": печь, для которой микрофон главный; "hears": печь соседа, которую он слышит громко}
-DEFAULT_CAMERAS = {"rtsp_2": {"kiln": 1}, "rtsp_4": {"kiln": 2, "hears": 1}}
+# камера → {"kiln": печь, для которой микрофон главный; "hears": печь соседа, которую он слышит громко}. По умолчанию пусто: пока печи не выбраны
+# в панели «КЗ» (колонка «Звук»), камеры работают как раньше. Пример для завода с двумя печами (ИОП и ИОП 2):
+EXAMPLE_CAMERAS = {"rtsp_2": {"kiln": 1}, "rtsp_4": {"kiln": 2, "hears": 1}}
 
 
 class Config:
     def __init__(self, cameras: Optional[dict] = None, window_s: float = WINDOW_S, diff_db: float = DIFF_DB, hold_s: float = HOLD_S,
                  dead_s: float = DEAD_S):
-        src = DEFAULT_CAMERAS if cameras is None else cameras
+        src = cameras or {}
         self.cameras = {str(c): {"kiln": _int(v.get("kiln")), "hears": _int(v.get("hears"))} for c, v in src.items() if isinstance(v, dict)}
         self.window_s, self.diff_db, self.hold_s, self.dead_s = float(window_s), float(diff_db), float(hold_s), float(dead_s)
 
@@ -52,6 +53,10 @@ class Config:
 
     def kilns(self) -> list:
         return sorted({v["kiln"] for v in self.cameras.values() if v["kiln"] is not None} | {v["hears"] for v in self.cameras.values() if v["hears"] is not None})
+
+    def save(self, path: Path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps(self.as_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
 
     def as_dict(self) -> dict:
         return {"cameras": self.cameras, "window_s": self.window_s, "diff_db": self.diff_db, "hold_s": self.hold_s, "dead_s": self.dead_s}
@@ -66,7 +71,7 @@ def _int(v) -> Optional[int]:
 
 def load_config(path: Optional[Path]) -> Config:
     """data\\kilns.json: {"cameras": {"rtsp_2": {"kiln": 1}, "rtsp_4": {"kiln": 2, "hears": 1}}, "window_s": 4, "diff_db": 10, "hold_s": 5, "dead_s": 600}.
-    Нет файла или он битый — настройки по умолчанию (rtsp_2 → печь 1, rtsp_4 → печь 2, слышит печь 1)."""
+    Нет файла или он битый — печи не заданы, всё работает как раньше."""
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8")) if path and Path(path).is_file() else {}
     except (OSError, ValueError) as e:
@@ -112,6 +117,13 @@ class Joiner:
         self._down: dict = {}             # камера → с какого времени звука нет
         self._ever: set = set()           # камеры, которые вообще слушались: остальных не проверяем (на заводе их может не быть)
         self._fail: dict = {}             # камера → причина отказа
+
+    def set_config(self, cfg: "Config"):
+        """Печи выбраны заново (из панели): ждущие события решаются по старой привязке, дальше — по новой."""
+        out = self.flush(0, everything=True)
+        self.cfg = cfg
+        self._own, self._near, self._fail = {}, {}, {}
+        return out
 
     # --- события ---------------------------------------------------------------------------------------------------------------
 

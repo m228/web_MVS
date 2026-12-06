@@ -223,6 +223,8 @@ function voiceBody(cid) {
   if (s.error) out += line(s.error, 'md-snd-err');
   else if (cam && !cam.ok) out += line(cam.error || cam.state, 'md-snd-err');
   else if (cam && cam.state !== 'слушаю') out += line(cam.state, 'md-snd-cnt');
+  if (cam && cam.kiln) out += line('микрофон печи ' + cam.kiln + (cam.hears ? ' · слышит и печь ' + cam.hears : ''), 'md-snd-cnt');       // привязка камера → печь (data\kilns.json)
+  if (cam && cam.mic_fail) out += line('микрофон не слышит: ' + cam.mic_fail, 'md-snd-err');       // два микрофона печей (voice_service/kilns.py)
   const old = (VOICE.events[cid] || []).filter((e) => !VOICE_HIDDEN.includes(e.cls)).reverse(), kinds = voiceKinds(old);   // пары соседа — от старых к новым
   const list = old.map((e, i) => voiceTime(e.ts) + ' · ' + voiceName(kinds[i], cid) + ' · ' + Math.round(e.conf * 100) + ' %').reverse().slice(0, 5);
   return out + list.map((text, i) => line(text, i ? 'md-snd-cnt' : 'md-voice__last')).join('');

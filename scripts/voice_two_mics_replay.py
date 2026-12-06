@@ -36,7 +36,7 @@ def events_from(path: Path, shift: float = 0.0) -> list:
 
 def join(events: list, cfg: kilns.Config = None) -> list:
     """Прогон Joiner с приходом событий по их времени; возвращает записанное (с итоговыми классами)."""
-    j, written = kilns.Joiner(cfg), []
+    j, written = kilns.Joiner(cfg or kilns.Config(kilns.EXAMPLE_CAMERAS)), []
     for e in events:
         written += j.flush(e["arrive"]).write
         written += j.add(dict(e), e["arrive"]).write

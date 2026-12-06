@@ -62,7 +62,8 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
     mdir = Path(model_dir or (BASE_DIR / "model"))
     mdir.mkdir(parents=True, exist_ok=True)
     store = Store(Path(data_dir or (BASE_DIR / "data")) / "voice.db")
-    joiner = kilns.Joiner(kilns.load_config(Path(data_dir or (BASE_DIR / "data")) / "kilns.json"))
+    kilns_file = Path(data_dir or (BASE_DIR / "data")) / "kilns.json"
+    joiner = kilns.Joiner(kilns.load_config(kilns_file))
     join_lock = threading.RLock()                # события приходят из потока модели, отметки микрофонов — из потока присмотра
     last_file = mdir / "last_model.json"
     motion_url = os.environ.get("MOTION_URL", "").strip() or "http://127.0.0.1:8768"
@@ -183,6 +184,21 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
     def get_kilns():
         """Печи и их микрофоны: какая камера главная, кто подтверждает, не молчит ли микрофон (mic_fail — причина, пусто — слышит)."""
         return {**joiner.status(), "config": joiner.cfg.as_dict()}
+
+    @app.post("/kilns/config")
+    async def set_kilns(request: Request):
+        """Выбор печей в панели: {"cameras": {"<камера>": {"kiln": 1|2|null, "hears": 1|2|null}}}. Камера без печи — как раньше (насквозь)."""
+        body = (await request.json()) or {}
+        cams = body.get("cameras")
+        if not isinstance(cams, dict):
+            return JSONResponse({"error": "нужно поле cameras"}, status_code=400)
+        old = joiner.cfg
+        cfg = kilns.Config({c: v for c, v in cams.items() if isinstance(v, dict) and (v.get("kiln") or v.get("hears"))},
+                           old.window_s, old.diff_db, old.hold_s, old.dead_s)
+        cfg.save(kilns_file)
+        with join_lock:
+            apply(joiner.set_config(cfg))
+        return {"status": "ok", **joiner.status(), "config": cfg.as_dict()}
 
     @app.get("/state")
     def get_state():

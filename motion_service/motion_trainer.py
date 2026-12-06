@@ -27,6 +27,7 @@ LESSONS = {
     "gauge": {"clips": {"main": "gauge.mp4"}, "start": "main", "zones": ("gate", "tube"), "camera": ()},
     "kiln": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "yes", "zones": ("motion", "presence"), "camera": ()},
     "shapes": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "no", "zones": ("motion", "presence"), "camera": ()},
+    "forms": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "yes", "zones": ("motion", "presence"), "camera": ()},
     "shafts": {"clips": {"main": "shafts.mp4"}, "start": "main", "zones": ("cycle",), "camera": (), "groups": ("mirror",)},
 }
 

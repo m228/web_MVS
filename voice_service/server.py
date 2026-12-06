@@ -190,6 +190,7 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
         for c in cams:
             c["last"] = next(iter(store.last(1, c["id"])), None)
             c["kiln"] = (joiner.cfg.cameras.get(c["id"]) or {}).get("kiln")
+            c["hears"] = (joiner.cfg.cameras.get(c["id"]) or {}).get("hears")
             c["mic_fail"] = joiner.status()["mic_fail"].get(c["id"], "")
         return {"model": info(), "load_error": state["error"], "error": hub.error, "cameras": cams, **joiner.status()}
 

@@ -255,10 +255,15 @@
       S.pointed = p;
       if (r.top < 0 || r.bottom > window.innerHeight) { p.scrollIntoView({ block: 'nearest' }); r = p.getBoundingClientRect(); }
     }
-    const x = r.left + Math.min(r.width / 2, 120), y = r.top + r.height / 2;
-    // подводим снизу справа; у самого края экрана — с другой стороны
-    return [{ x: x + (x > window.innerWidth - 200 ? -140 : 140), y: y + (y > window.innerHeight - 160 ? -110 : 110) }, { x, y, click: true }];
+    return [{ x: r.left + Math.min(r.width / 2, 120), y: r.top + r.height / 2, click: true }];
   }
+
+  // настоящая мышка: учебная стрелка выезжает из того места, где она сейчас, а не из случайной точки рядом с целью
+  let pointer = null;
+  ['mousemove', 'pointerdown'].forEach((ev) => document.addEventListener(ev, (e) => { pointer = { x: e.clientX, y: e.clientY }; }, true));
+  const M = { key: '', t0: 0, cycle: -1, start: null, prevEnd: null, end: null };
+  // нет данных о мышке (ещё не двигали, сенсорный экран) — подводим снизу справа, у края экрана с другой стороны
+  const fallbackStart = (p) => ({ x: p.x + (p.x > window.innerWidth - 200 ? -140 : 140), y: p.y + (p.y > window.innerHeight - 160 ? -110 : 110) });
 
   const mouse = el('div', 'tr-mouse');
   mouse.setAttribute('aria-hidden', 'true');
@@ -267,11 +272,18 @@
   const MOVE = 750, HOLD = 450, REST = 600;       // ход к точке, щелчок, пауза перед повтором, мс
 
   function animateMouse(now) {
-    const plan = mousePlan();
-    mouse.hidden = !plan.length;
-    if (plan.length) {
-      const leg = MOVE + HOLD;
-      const t = calm ? (plan.length - 1) * leg - HOLD : now % ((plan.length - 1) * leg + REST);
+    const aim = mousePlan();
+    mouse.hidden = !aim.length;
+    if (aim.length) {
+      const leg = MOVE + HOLD, moves = aim.length, period = moves * leg + REST;
+      // новая цель (следующий шаг) — показ начинается сначала, откуда мышка стоит сейчас
+      const key = S.i + '|' + aim.map((p) => Math.round(p.x / 30) + ',' + Math.round(p.y / 30)).join(';');
+      if (key !== M.key) { M.prevEnd = M.end; M.key = key; M.t0 = now; M.cycle = -1; }
+      M.end = aim[aim.length - 1];
+      const local = calm ? moves * leg - HOLD : now - M.t0, cycle = Math.floor(local / period);
+      if (cycle !== M.cycle) { M.cycle = cycle; M.start = pointer ? { x: pointer.x, y: pointer.y } : cycle === 0 && M.prevEnd ? { x: M.prevEnd.x, y: M.prevEnd.y } : fallbackStart(aim[0]); }
+      const plan = [M.start].concat(aim);
+      const t = calm ? local : local % period;
       const k = Math.min(plan.length - 2, Math.floor(t / leg));
       const a = plan[Math.max(0, k)], b = plan[Math.max(0, k) + 1] || a;
       const into = Math.min(leg, t - Math.max(0, k) * leg);

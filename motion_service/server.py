@@ -632,14 +632,7 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
             raise HTTPException(500, r["error"])
         return r
 
-    @app.get("/cameras/{cid}/rod_mask")
-    def rod_mask(cid: str, zone: str, red: str = "", blue: str = "", w: int = 640, raw: int = 0, red_more: Optional[str] = None, blue_more: Optional[str] = None,
-                 red_not: Optional[str] = None, blue_not: Optional[str] = None, tip: Optional[str] = None,
-                 fill: Optional[str] = None, empty: Optional[str] = None, tol: Optional[float] = None):
-        """Что видит детектор палки или уровнемера: кадр вокруг зоны с масками. red/blue — пробные пороги «H1,H2,S,V» (пусто — настроенные);
-        red_not / blue_not — пробные исключённые цвета «H1,H2,S1,S2,V1,V2;…» (пусто — без них, нет параметра — как в настройках);
-        tip — пробные цвета светоотражателей в том же виде (жёлтым на маске; пусто — без них, нет параметра — как в настройках);
-        fill / empty — пробные образцы цвета уровнемера-столбика «L,a,b;…», tol — допуск цвета (нет параметра — как в настройках)."""
+    def _rod_mask(m, cid, zone, red, blue, w, raw, red_more, blue_more, red_not, blue_not, tip, fill, empty, tol):
         def hsv(txt, default, name, pair_ok):
             return None if not txt.strip() else engine._hsv4([float(x) for x in txt.split(",")], default, name, pair_ok)
         try:
@@ -649,7 +642,7 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
             colors = lambda txt, name: None if txt is None else engine._colors([[float(x) for x in item.split(",")] for item in txt.split(";") if item.strip()], name)   # noqa: E731
             if tol is not None and not (math.isfinite(tol) and 1 <= tol <= 60):
                 raise ValueError("tol: от 1 до 60")
-            data = mgr.worker(cid).rod_mask_jpeg(zone, r, b, max(120, min(int(w), 1600)), bool(raw), more(red_more, "red_more"), more(blue_more, "blue_more"),
+            data = m.worker(cid).rod_mask_jpeg(zone, r, b, max(120, min(int(w), 1600)), bool(raw), more(red_more, "red_more"), more(blue_more, "blue_more"),
                                                  nots(red_not, "red_not"), nots(blue_not, "blue_not"), nots(tip, "tip"),
                                                  colors(fill, "fill"), colors(empty, "empty"), tol)
         except ValueError as e:
@@ -657,6 +650,16 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
         if data is None:
             raise HTTPException(404, "кадра ещё нет (камера не подключилась)")
         return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/cameras/{cid}/rod_mask")
+    def rod_mask(cid: str, zone: str, red: str = "", blue: str = "", w: int = 640, raw: int = 0, red_more: Optional[str] = None, blue_more: Optional[str] = None,
+                 red_not: Optional[str] = None, blue_not: Optional[str] = None, tip: Optional[str] = None,
+                 fill: Optional[str] = None, empty: Optional[str] = None, tol: Optional[float] = None):
+        """Что видит детектор палки или уровнемера: кадр вокруг зоны с масками. red/blue — пробные пороги «H1,H2,S,V» (пусто — настроенные);
+        red_not / blue_not — пробные исключённые цвета «H1,H2,S1,S2,V1,V2;…» (пусто — без них, нет параметра — как в настройках);
+        tip — пробные цвета светоотражателей в том же виде (жёлтым на маске; пусто — без них, нет параметра — как в настройках);
+        fill / empty — пробные образцы цвета уровнемера-столбика «L,a,b;…», tol — допуск цвета (нет параметра — как в настройках)."""
+        return _rod_mask(mgr, cid, zone, red, blue, w, raw, red_more, blue_more, red_not, blue_not, tip, fill, empty, tol)
 
     @app.post("/cameras/{cid}/autocal")
     def autocal_start(cid: str, req: dict = Body(default={})):
@@ -934,29 +937,84 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
         return _train(f)
 
     @app.get("/trainer/camera_state")
-    def trainer_camera_state():
-        return _train(lambda: trainer.worker().state())
+    def trainer_camera_state(camera: str = ""):
+        return _train(lambda: trainer.worker(camera).state())
 
     @app.get("/trainer/snapshot")
-    def trainer_snapshot(w: int = 0):
-        r = _train(lambda: trainer.worker().snapshot_jpeg(max(0, min(int(w), 4096))))
+    def trainer_snapshot(w: int = 0, camera: str = ""):
+        r = _train(lambda: trainer.worker(camera).snapshot_jpeg(max(0, min(int(w), 4096))))
         if r is None:
             raise HTTPException(404, "кадра ещё нет")
         data, (fw, fh) = r
         return Response(content=data, media_type="image/jpeg", headers={"X-Frame-W": str(fw), "X-Frame-H": str(fh), "Cache-Control": "no-store"})
 
     @app.get("/trainer/history")
-    def trainer_history(n: int = 300, window: float = 0, points: int = 600):
+    def trainer_history(n: int = 300, window: float = 0, points: int = 600, camera: str = ""):
         window, points = max(0.0, min(float(window), 7200.0)), max(10, min(int(points), 2000))
-        return _train(lambda: trainer.worker().history(max(1, min(int(n), 900)), window, points))
+        return _train(lambda: trainer.worker(camera).history(max(1, min(int(n), 900)), window, points))
 
     @app.get("/trainer/stats")
-    def trainer_stats(window: float = 10800.0):
-        return _train(lambda: trainer.worker().stats(window))
+    def trainer_stats(window: float = 10800.0, camera: str = ""):
+        return _train(lambda: trainer.worker(camera).stats(window))
 
     @app.get("/trainer/visibility")
-    def trainer_visibility(window: float = 86400.0):
-        return _train(lambda: trainer.worker().visibility(window))
+    def trainer_visibility(window: float = 86400.0, camera: str = ""):
+        return _train(lambda: trainer.worker(camera).visibility(window))
+
+    # --- валы в тренажёре: те же расчёты, что в рабочем сервисе, но на учебном движке ---
+    @app.get("/trainer/shafts/live")
+    def trainer_shafts_live():
+        return _train(lambda: trainer.manager().shafts.live())
+
+    @app.get("/trainer/shafts/history")
+    def trainer_shafts_history(pair: str, window: float = 3600.0, points: int = 600):
+        if pair not in PAIRS:
+            raise HTTPException(404, "нет такой пары валов: %s" % pair)
+        return _train(lambda: trainer.manager().shafts.history(pair, max(0.0, min(float(window), 20000.0)), max(10, min(int(points), 2000))))
+
+    @app.get("/trainer/shafts/stats")
+    def trainer_shafts_stats(pair: str, window: float = 3600.0):
+        if pair not in PAIRS:
+            raise HTTPException(404, "нет такой пары валов: %s" % pair)
+        return _train(lambda: trainer.manager().shafts.stats(pair, float(window) if math.isfinite(window) else 3600.0))
+
+    @app.post("/trainer/shafts/calibrate")
+    def trainer_shafts_calibrate(req: dict = Body(...)):
+        win = req.get("window")
+        return _train(lambda: trainer.shafts_calibrate(str(req.get("pair") or ""), None if win is None else float(win)))
+
+    @app.get("/trainer/rod_mask")
+    def trainer_rod_mask(camera: str, zone: str, red: str = "", blue: str = "", w: int = 640, raw: int = 0, red_more: Optional[str] = None, blue_more: Optional[str] = None,
+                         red_not: Optional[str] = None, blue_not: Optional[str] = None, tip: Optional[str] = None,
+                         fill: Optional[str] = None, empty: Optional[str] = None, tol: Optional[float] = None):
+        _train(lambda: trainer.worker(camera))
+        return _rod_mask(trainer.manager(), camera, zone, red, blue, w, raw, red_more, blue_more, red_not, blue_not, tip, fill, empty, tol)
+
+    @app.get("/trainer/rod_pick")
+    def trainer_rod_pick(camera: str, zone: str, u: float, v: float):
+        try:
+            r = _train(lambda: trainer.worker(camera)).rod_pick(zone, u, v)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if r is None:
+            raise HTTPException(404, "кадра ещё нет")
+        return r
+
+    @app.get("/trainer/autocal")
+    def trainer_autocal_status(camera: str):
+        return _train(lambda: trainer.autocal_status(camera))
+
+    @app.post("/trainer/autocal")
+    def trainer_autocal_start(req: dict = Body(...)):
+        return _train(lambda: trainer.autocal_start(str(req.get("camera") or ""), float(req.get("seconds") or 150)))
+
+    @app.post("/trainer/autocal/cancel")
+    def trainer_autocal_cancel(req: dict = Body(...)):
+        return _train(lambda: trainer.autocal_cancel(str(req.get("camera") or "")))
+
+    @app.post("/trainer/autocal/apply")
+    def trainer_autocal_apply(req: dict = Body(...)):
+        return _train(lambda: trainer.autocal_apply(str(req.get("camera") or "")))
 
     return app
 

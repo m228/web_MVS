@@ -14,9 +14,13 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+import motion_engine  # noqa: E402
+import motion_shafts  # noqa: E402
+
 log = logging.getLogger("motion")
 
 CAMERA_ID = "rtsp_train"          # под тем же id учебная камера стоит в ячейке страницы
+CAMERA_UP = "rtsp_train_up"       # урок «Валы»: вторая камера, верхний ряд валов
 CLIENT_URL = "training://lesson"  # что видит интерфейс вместо пути к ролику
 IDLE_S = 900.0                    # страницу закрыли и забыли — учебный движок гаснет сам
 MAX_ZONES = 12
@@ -28,7 +32,9 @@ LESSONS = {
     "kiln": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "yes", "zones": ("motion", "presence"), "camera": ()},
     "shapes": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "no", "zones": ("motion", "presence"), "camera": ()},
     "forms": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "yes", "zones": ("motion", "presence"), "camera": ()},
-    "shafts": {"clips": {"main": "shafts.mp4"}, "start": "main", "zones": ("cycle",), "camera": (), "groups": ("mirror",)},
+    # две камеры одной машины: нижняя (rtsp_train) и верхняя (rtsp_train_up), у каждой свой ролик; ряд камеры ставит движок, а не интерфейс
+    "shafts": {"clips": {"main": "shafts_down.mp4"}, "start": "main", "zones": ("cycle",), "camera": ("autocal_watch",), "groups": ("mirror",),
+               "row": "lower", "up": ("shafts_up.mp4", "upper"), "shafts": True},
     # лента по клеткам; «секунды в минуте» — группа worktimer, которую заводит сама разметка ленты
     "belt": {"clips": {"empty": "belt_empty.mp4", "still": "belt_still.mp4", "move": "belt_move.mp4"}, "start": "move", "zones": ("belt",), "camera": (),
              "groups": ("worktimer",)},
@@ -43,11 +49,22 @@ def no_plc(*_a, **_k):
     raise RuntimeError("тренажёр: запись в ПЛК запрещена")
 
 
-def clean_zones(cfg, lesson: str) -> tuple:
+def clean_shafts(cfg) -> Optional[dict]:
+    """Блок «валы» из конфига интерфейса: эталон, допуски, коррекция, усреднение; адреса ПЛК не берём."""
+    raw = (cfg or {}).get("shafts")
+    if not isinstance(raw, dict):
+        return None
+    out = {k: raw[k] for k in ("align", "avg_s", "stop_s") if k in raw}
+    out["pairs"] = {pid: {k: p[k] for k in ("ref", "tol_angle", "tol_rpm", "learn", "learn_min") if k in p}
+                    for pid, p in (raw.get("pairs") or {}).items() if isinstance(p, dict)}
+    return out
+
+
+def clean_zones(cfg, lesson: str, cam_id: str = CAMERA_ID) -> tuple:
     """(зоны, настройки камеры урока вместе с frame_size) из конфига интерфейса: только зоны урока и без выходов в ПЛК."""
     spec = LESSONS[lesson]
     cams = (cfg or {}).get("cameras") or []
-    cam = next((c for c in cams if isinstance(c, dict) and c.get("id") == CAMERA_ID), None)
+    cam = next((c for c in cams if isinstance(c, dict) and c.get("id") == cam_id), None)
     if cam is None:
         return [], {}
     zones = []
@@ -78,8 +95,9 @@ class Trainer:
         self.lesson = ""
         self.run = 0                            # номер запуска: страница урока видит, что движок забрали в другом окне
         self._clips: dict = {}
-        self._zones: list = []
-        self._extra: dict = {}
+        self._up: Optional[Path] = None         # ролик второй камеры (только урок «Валы»)
+        self._cams: dict = {}                   # id камеры → (зоны, настройки камеры) из интерфейса
+        self._shafts: Optional[dict] = None     # блок «валы» (эталон, допуски) из интерфейса
         self._seen = 0.0
         self._lock = threading.RLock()
         self._timer: Optional[threading.Timer] = None
@@ -91,7 +109,8 @@ class Trainer:
             raise ValueError("нет такого урока: %s" % lesson)
         clip = spec["start"]
         clips = {k: Path(clips_dir) / v for k, v in spec["clips"].items()}
-        missing = [p.name for p in clips.values() if not p.is_file()]
+        up = Path(clips_dir) / spec["up"][0] if spec.get("up") else None
+        missing = [p.name for p in list(clips.values()) + ([up] if up else []) if not p.is_file()]
         if missing:
             raise ValueError("нет учебных роликов: %s" % ", ".join(missing))
         with self._lock:
@@ -99,7 +118,8 @@ class Trainer:
             mgr = self.factory(self.root)
             mgr.start()
             self.mgr, self._clips, self.clip, self.lesson = mgr, clips, clip, lesson
-            self._zones, self._extra = [], {}
+            self._up = up
+            self._cams, self._shafts = {}, None
             self.run += 1
             self._seen = time.monotonic()
             try:
@@ -117,7 +137,7 @@ class Trainer:
                 self._timer.cancel()
                 self._timer = None
             mgr, self.mgr = self.mgr, None
-            self.clip, self.lesson, self._zones, self._extra = "", "", [], {}
+            self.clip, self.lesson, self._cams, self._shafts = "", "", {}, None
             if mgr is not None:
                 mgr.shutdown()
                 log.info("Тренажёр остановлен")
@@ -147,18 +167,39 @@ class Trainer:
         self._seen = time.monotonic()
         return mgr
 
-    def worker(self):
-        return self.manager().worker(CAMERA_ID)
+    def cam_ids(self) -> list:
+        """Камеры текущего урока: у «Валов» две (нижняя и верхняя), у остальных одна."""
+        spec = LESSONS.get(self.lesson) or {}
+        return [CAMERA_ID] + ([CAMERA_UP] if spec.get("up") else [])
+
+    def worker(self, cam: str = ""):
+        cam = cam or CAMERA_ID
+        if cam not in self.cam_ids():
+            raise ValueError("нет такой учебной камеры: %s" % cam)
+        return self.manager().worker(cam)
 
     def status(self) -> dict:
         return {"active": self.mgr is not None, "clip": self.clip, "lesson": self.lesson, "run": self.run}
 
     # --- конфиг и ролик ---
-    def _config(self, url: str) -> dict:
-        cam = {"id": CAMERA_ID, "name": "Учебная камера", "enabled": True, "url": url, "loop": True, "proc_fps": 3,
+    def _cam_cfg(self, cid: str, name: str, url: str, row: str) -> dict:
+        zones, extra = self._cams.get(cid, ([], {}))
+        cam = {"id": cid, "name": name, "enabled": True, "url": url, "loop": True, "proc_fps": 3,
                "hw_accel": "off", "freeze_eps": 0,          # спокойный ролик иначе объявляется «камера застыла»
-               "zones": self._zones, **self._extra}
-        return {"version": 1, "modbus": {"enable": False}, "cameras": [cam], "scenarios": []}
+               "zones": zones, **extra}
+        if row:
+            cam["row"] = row
+        return cam
+
+    def _config(self, url: str) -> dict:
+        spec = LESSONS[self.lesson]
+        cams = [self._cam_cfg(CAMERA_ID, "Нижняя камера" if spec.get("up") else "Учебная камера", url, spec.get("row", ""))]
+        if spec.get("up"):
+            cams.append(self._cam_cfg(CAMERA_UP, "Верхняя камера", str(self._up), spec["up"][1]))
+        cfg = {"version": 1, "modbus": {"enable": False}, "cameras": cams, "scenarios": []}
+        if self._shafts is not None:
+            cfg["shafts"] = self._shafts
+        return cfg
 
     def _apply(self):
         self.mgr.apply(self._config(str(self._clips[self.clip])))
@@ -172,14 +213,78 @@ class Trainer:
     def put_config(self, raw: dict) -> dict:
         with self._lock:
             self.manager()
-            before = (self._zones, self._extra)
-            self._zones, self._extra = clean_zones(raw, self.lesson)
+            before = (self._cams, self._shafts)
+            self._cams = {cid: clean_zones(raw, self.lesson, cid) for cid in self.cam_ids()}
+            self._shafts = clean_shafts(raw) if LESSONS[self.lesson].get("shafts") else None
             try:
                 self._apply()
             except Exception:
-                self._zones, self._extra = before
+                self._cams, self._shafts = before
                 raise
             return self.config()
+
+    def _take_from_mgr(self):
+        """Подгонка и эталон меняют настройки внутри движка: забираем их, иначе следующее сохранение страницы их затрёт."""
+        cfg = self.mgr.cfg
+        self._cams = {cid: clean_zones(cfg, self.lesson, cid) for cid in self.cam_ids()}
+        if LESSONS[self.lesson].get("shafts"):
+            self._shafts = clean_shafts(cfg)
+
+    def autocal_start(self, cam: str, seconds: float) -> dict:
+        """Подгонка валов на учебной камере; применить результат — отдельно."""
+        with self._lock:
+            self.worker(cam)
+            try:
+                return self.manager().autocal_start(cam, [], seconds)
+            except KeyError:
+                raise ValueError("нет такой учебной камеры: %s" % cam)
+            except RuntimeError as e:
+                raise ValueError(str(e))
+
+    def autocal_status(self, cam: str) -> dict:
+        self.worker(cam)
+        j = self.manager().autocal.get(cam)
+        return j.status() if j else {"state": "idle", "camera": cam, "progress": 0.0, "text": "", "results": {}, "applied": []}
+
+    def autocal_cancel(self, cam: str) -> dict:
+        self.worker(cam)
+        j = self.manager().autocal.get(cam)
+        if j and j.running:
+            j.cancel()
+        return {"ok": True}
+
+    def autocal_apply(self, cam: str) -> dict:
+        with self._lock:
+            self.worker(cam)
+            try:
+                res = self.manager().autocal_apply(cam, [])
+            except KeyError:
+                raise ValueError("готового результата подгонки нет")
+            self._take_from_mgr()
+            return res
+
+    def shafts_calibrate(self, pair: str, window) -> dict:
+        """Эталон разности углов пары: «сейчас» или среднее за window секунд. Как в рабочем сервисе, но результат запоминает тренажёр."""
+        with self._lock:
+            m = self.manager()
+            if pair not in motion_shafts.PAIRS:
+                raise ValueError("нет такой пары валов: %s" % pair)
+            cfg = copy.deepcopy(m.cfg)
+            if window is not None:
+                st = m.shafts.stats(pair, float(window))
+                if st["n"] < motion_shafts.AUTO_REF_MIN_POINTS or st["ref_suggest"] is None:
+                    raise ValueError("мало данных: за окно набралось %d с с видимыми палками без удержания, нужно хотя бы %d" % (st["n"], motion_shafts.AUTO_REF_MIN_POINTS))
+                cfg["shafts"]["pairs"][pair]["ref"] = st["ref_suggest"]
+                new = m.apply(cfg)
+                self._take_from_mgr()
+                return {"pair": pair, "ref": new["shafts"]["pairs"][pair]["ref"], "before": st["ref"], "n": st["n"], "span_s": st["span_s"]}
+            snap = m.shafts.snapshot()["pairs"].get(pair)
+            if not snap or not snap.get("valid") or snap.get("raw") is None:
+                raise ValueError("нет данных: у обоих валов пары палка должна быть найдена (ряд камеры задан, КЗ включено)")
+            cfg["shafts"]["pairs"][pair]["ref"] = round(motion_engine.ang_diff(snap["raw"], 0.0), 2)
+            new = m.apply(cfg)
+            self._take_from_mgr()
+            return {"pair": pair, "ref": new["shafts"]["pairs"][pair]["ref"]}
 
     def clarity_sample(self, zones: list, seconds: float) -> dict:
         """Цвет кругов сока за последние секунды — для кнопок «чистый» / «грязный»."""

@@ -106,8 +106,13 @@ function updateMotionButton(source) {
   const rtsp = !!source && source.kind === 'rtsp';
   const overview = !source && state.cameras.some((c) => c.kind === 'rtsp');
   const on = rtsp ? mvEnabled(source.serial) : (overview && ((MV.cfg && MV.cfg.cameras) || []).some((c) => c.enabled));
-  btn.hidden = !(rtsp || overview);
-  btn.disabled = !(rtsp || overview);
+  // без RTSP-камеры кнопка серая и объясняет, откуда она возьмётся (раньше её просто не было видно)
+  const idle = !(rtsp || overview);
+  btn.hidden = false;
+  btn.disabled = idle;
+  btn.classList.toggle('is-idle', idle);
+  if (btn.dataset.title0 == null) btn.dataset.title0 = btn.title;
+  btn.title = idle ? (source ? 'КЗ работает только с RTSP-камерами. Эта камера не RTSP.' : 'КЗ появится, когда добавите RTSP-камеру: слева «+ RTSP».') : btn.dataset.title0;
   btn.classList.toggle('is-on', !!on);
   const ind = document.getElementById('multiMotionIndicator');
   if (ind) ind.classList.toggle('hidden', !on);

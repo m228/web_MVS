@@ -27,7 +27,15 @@ FAR_TARGET = 30         # цель ПК, которая «далеко» от с
 GLASS_HOLD_TICKS = 30   # «у стекла при далёкой цели» должно держаться столько тактов подряд (≈3 с)
 EXPECT_QUIET_SEC = 60.0  # после команды «Поиск 0/Ноль/Дом» скачок расчётной — штатный, не событие
 
-_HEADER = "t\tcalc1274\tenc1285\tsens1271\tpc1253\tboard1253\tmaxtravel1231\tlocks1535\tcalc_steps1280"
+_HEADER = ("t\tcalc1274\tenc1285\tsens1271\tpc1253\tboard1253\tmaxtravel1231\tlocks1535\tcalc_steps1280"
+           "\tuptime1523\tuptime_laps1524")
+WRITES_KEEP = 30        # сколько последних записей ПК в плату помним (команды 1248, шаги, enable, 1253, ребут 1570)
+
+# имена регистров и операций — только для читаемости журнала; значения всегда пишем и сырыми
+_REG_NAMES = {1248: "cmd М1", 1249: "cmd М2", 1253: "цель М1 1253", 1242: "шаги М1", 1246: "сдвиг М1",
+              1240: "dir М1", 1219: "enable М1", 1220: "enable М2", 1570: "КОМАНДА ПЛАТЕ 1570"}
+_OPS = {0x0: "find_zero", 0x1: "steps", 0x3: "home_start", 0x4: "home_end", 0x5: "shift", 0x6: "goto",
+        0x7: "stop", 0x8: "set_zero"}
 
 
 def _s16(v):
@@ -48,6 +56,27 @@ class M1BlackBox:
         self._glass_ticks = 0           # сколько тактов подряд голова у стекла при далёкой цели
         self._jump_quiet_until = 0.0    # до этого момента скачок расчётной не считаем событием
         self._board_zero_armed = True   # событие «плата потеряла цель» — раз на потерю
+        self._writes = collections.deque(maxlen=WRITES_KEEP)   # (время, адрес, значение): что ПК писал в плату
+
+    def note_write(self, addr, value, ok=True):
+        """ПК записал в плату addr=value (одиночная запись или смена слова 1253 в OUT-блоке); ok=False — запись не
+        прошла (команда потеряна). Копим в кольце; пока идёт дозапись после события — сразу строкой в журнал."""
+        try:
+            w = (time.time(), int(addr), int(value), bool(ok))
+            self._writes.append(w)
+            if self._post_left > 0:
+                self._append(self._fmt_write(w) + "\n")
+        except Exception:
+            pass
+
+    @staticmethod
+    def _fmt_write(w):
+        t, addr, val, ok = w
+        name = _REG_NAMES.get(addr, "reg %d" % addr)
+        if addr in (1248, 1249) and (val >> 12) in (1, 2):
+            name += " " + _OPS.get(val & 0xF, "op?")
+        return "# запись ПК\t%s\t%s\t%d\t0x%04X" % (
+            datetime.fromtimestamp(t).strftime("%H:%M:%S.%f")[:-3], name + ("" if ok else " НЕ ПРОШЛА"), addr, val)
 
     def feed(self, raw, ext, pc_target):
         """raw — сырой блок IN (1270..1285), ext — снимок ext-регистров (по именам ext_map),
@@ -82,6 +111,8 @@ class M1BlackBox:
             ext.get("m1_maxtravel"),            # 1231
             ext.get("locks"),                   # 1535
             ext.get("m1_steps"),                # 1280
+            ext.get("uptime_s"),                # 1523 — стал меньше прежнего = плата перезагрузилась
+            ext.get("uptime_laps"),             # 1524
         )
         self._ring.append(row)
         if self._post_left > 0:
@@ -133,6 +164,7 @@ class M1BlackBox:
     def _write_event(self, reason, alert=True):
         stamp = datetime.now().isoformat(timespec="seconds")
         lines = ["== %s\t%s" % (stamp, reason), _HEADER]
+        lines.extend(self._fmt_write(w) for w in self._writes)     # что ПК писал в плату до события
         lines.extend(self._fmt(r) for r in self._ring)
         self._append("\n".join(lines) + "\n")
         if alert and self._on_event is not None:

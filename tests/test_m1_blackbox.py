@@ -54,3 +54,20 @@ def test_board_zero_is_log_only(tmp_path):
     assert "только журнал" in log                           # но в m1_blackbox.log запись есть
     _run(box, 0, 200, bb.GLASS_HOLD_TICKS + 2)              # а вот реальный уход к стеклу — тревога
     assert len(ev) == 1 and "у стекла" in ev[0]
+
+
+def test_event_dumps_pc_writes_and_uptime(tmp_path):
+    """В журнале события: что ПК писал в плату (goto расшифрован, сбой помечен) и аптайм платы."""
+    box, ev = _box(tmp_path)
+    box.note_write(1248, 0x1006)
+    box.note_write(1570, 0xAAAA, ok=False)
+    for _ in range(5):
+        box.feed(_raw(200), {"uptime_s": 1234, "uptime_laps": 2}, 200)
+    _run(box, 0, 200, bb.GLASS_HOLD_TICKS + 2)
+    assert len(ev) == 1
+    box.note_write(1248, 0x1000)                    # уже после события: идёт дозапись -> строка сразу
+    log = (tmp_path / "m1.log").read_text(encoding="utf-8")
+    assert "cmd М1 goto\t1248\t0x1006" in log
+    assert "КОМАНДА ПЛАТЕ 1570 НЕ ПРОШЛА" in log
+    assert "cmd М1 find_zero" in log
+    assert "uptime1523" in log

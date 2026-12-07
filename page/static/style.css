@@ -5442,3 +5442,21 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 /* карточка ленты: три колонки настроек в ряд (на узком окне переносятся), график занятости — во всю ширину */
 .md-zr .md-zr__det.md-zr__det--belt { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .md-zr__det--belt .md-zr__charts { grid-column: 1 / -1; }
+
+/* Подсказка тренда: компактная — заголовок, плитки значений, чипы фракций */
+.micro-cv-trendwrap .micro-cv-tip { white-space: normal; width: 330px; padding: 7px 9px 8px; font-size: 11.5px; line-height: 1.3; }
+.micro-cv-tip .tip-hd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding-bottom: 5px; margin-bottom: 5px; border-bottom: 1px solid rgba(131,170,227,0.2); }
+.micro-cv-tip .tip-hd > span { color: #b6c6e0; }
+.micro-cv-tip .tip-sub { margin-left: auto; color: #8fa3c4; font-size: 10.5px; }
+.micro-cv-tip .tip-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
+.micro-cv-tip .tip-t { background: rgba(131,170,227,0.08); border-radius: 5px; padding: 2px 5px 3px; min-width: 0; }
+.micro-cv-tip .tip-t i { display: block; font-style: normal; font-size: 9.5px; color: #8fa3c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.micro-cv-tip .tip-t b { display: block; color: #e7eefb; font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+.micro-cv-tip .tip-t u { text-decoration: none; color: #8fa3c4; font-weight: 400; font-size: 9.5px; margin-left: 2px; }
+.micro-cv-tip .tip-chips { display: flex; flex-wrap: wrap; gap: 1px 9px; margin-top: 5px; color: #cfe0ff; }
+.micro-cv-tip .tip-chips--sv { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+.micro-cv-tip .tip-chips--mode { padding-top: 4px; border-top: 1px solid rgba(131,170,227,0.2); color: #b6c6e0; }
+.micro-cv-tip .tip-ev { flex-basis: 100%; font-size: 10.5px; color: #8fa3c4; }
+.micro-cv-tip .tip-msg { margin-top: 5px; font-style: italic; color: #ffcf8a; }
+.micro-tstyle .micro-tipf { display: flex; align-items: center; gap: 6px; font-size: .9em; cursor: pointer; }
+.micro-tstyle .micro-tipf input { width: 15px; height: 15px; margin: 0; }

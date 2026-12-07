@@ -196,3 +196,76 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
   ];
   return { micro: { title: 'Микроскоп', noEngine: true, clips: {}, start: () => M.start('a'), steps } };
 })());
+
+// Экзамен по микроскопу: варка C, без подсказок, назад и выхода нет. Четыре оценённых ответа, одна ошибка допустима.
+// Верные ответы считаются по данным самой варки (тренд и отчёт из учебного набора), а не записаны руками.
+window.TRAINER_LESSONS.exam = (() => {
+  const M = window.TRAINER_MICRO, byId = (id) => document.getElementById(id);
+  const winCv = () => typeof cvWinOn !== 'undefined' && cvWinOn;
+  const viewTs = () => (typeof cvView !== 'undefined' && cvView ? cvView.ts : null);
+  const viewSv = () => (typeof cvView !== 'undefined' && cvView ? Number(cvView.sv) : NaN);
+  const pinned = () => typeof cvViewPinned !== 'undefined' && cvViewPinned;
+  const atEnd = () => M.S.n > 0 && M.S.k >= M.S.n - 1;
+  const reportDone = () => { const o = byId('repOut'); return !!o && /Мука на финише/.test(o.textContent); };
+  const pct = (v) => Number(v).toFixed(1).replace('.', ',') + ' %';
+
+  const E = { ans: {}, truth: null, q1: [] };      // ans: что ответили (true — верно); truth: верные ответы из данных
+  const answered = (k) => k in E.ans;
+  const errors = () => Object.values(E.ans).filter((v) => !v).length;
+  const passed = () => Object.keys(E.ans).length === 4 && errors() <= 1;
+
+  async function loadTruth() {
+    const last = M.S.n - 1, q = '&pack=c&k=' + last;
+    const tr = await fetch('/api/trainer/cv/trend?series=het_avg' + q).then((r) => r.json());
+    const h = tr.series.het_avg;
+    let w = 0;
+    h.forEach((v, i) => { if (v != null && (h[w] == null || v > h[w])) w = i; });
+    const rep = await fetch('/api/trainer/cv/report?x=1' + q).then((r) => r.json());
+    const fines = rep.totals.fines_avg.median, size = rep.totals.fin_um.median;
+    const opts = [{ t: pct(fines), ok: true }, { t: pct(fines * 5) }, { t: pct(fines * 10) }];
+    opts.sort(() => Math.random() - 0.5);
+    E.q1 = opts;
+    E.truth = { worst: tr.ts[w], outlier: M.S.meta.probes[M.S.meta.outlier], size: size >= 200 && size <= 300 };
+  }
+
+  // проба, оставшаяся выбранной с прошлого задания, не считается ответом: нужен новый выбор уже на этом шаге
+  const base = {}, picked = {};
+  const fresh = (key) => {
+    const ts = pinned() && viewTs();
+    if (!(key in base)) base[key] = ts;
+    if (ts && ts !== base[key]) picked[key] = true;
+    return picked[key] && ts ? ts : null;
+  };
+  const probeAsk = (key, right) => ({
+    extra: () => {
+      if (answered(key)) return '';
+      const ts = fresh(key);
+      return '<span class="tr-pick">' + (ts ? 'выбрана проба ' + ts.slice(11).replace(/_/g, ':') : 'проба не выбрана') + '</span><button type="button" data-ex="go"' + (ts ? '' : ' disabled') + '>Это мой ответ</button>';
+    },
+    onExtra: () => { const ts = fresh(key); if (ts && !answered(key) && E.truth) E.ans[key] = ts === right(); },
+    done: () => answered(key),
+  });
+  const choiceAsk = (key, opts) => ({
+    extra: () => (answered(key) ? '' : opts().map((o, i) => '<button type="button" data-ex="' + i + '">' + o.t + '</button>').join('')),
+    onExtra: (i) => { const o = opts()[Number(i)]; if (o && !answered(key)) E.ans[key] = !!o.ok; },
+    done: () => answered(key),
+  });
+
+  const steps = [
+    {
+      title: 'Экзамен', text: 'Это варка, которой вы не видели. Подсказок не будет, назад и выхода нет. Из четырёх ответов можно ошибиться один раз. Готовы? Нажмите «Далее».',
+    },
+    { title: 'Задание 1 из 5', text: 'Доведите варку до последней пробы.', done: atEnd },
+    { title: 'Задание 2 из 5', text: 'Откройте окно «Комп. зрение» и выберите в ленте проб любую пробу с СВ не ниже 86.', done: () => winCv() && pinned() && viewSv() >= 86 },
+    { title: 'Задание 3 из 5', text: 'Найдите самую неоднородную пробу варки: выберите её на тренде и нажмите «Это мой ответ».', ...probeAsk('worst', () => E.truth.worst) },
+    { title: 'Задание 4 из 5', text: 'Найдите пробу, которая резко выбивается по среднему размеру: выберите её на тренде и нажмите «Это мой ответ».', ...probeAsk('outlier', () => E.truth.outlier) },
+    { title: 'Задание 5 из 5', text: 'Сформируйте отчёт по варке.', done: reportDone },
+    { title: 'Вопрос 1 из 2', text: 'Чему равна «Мука на финише» в отчёте?', ...choiceAsk('fines', () => E.q1) },
+    { title: 'Вопрос 2 из 2', text: 'Размер на финише попал в цель 200–300 мкм?', ...choiceAsk('size', () => (E.truth ? [{ t: 'Да', ok: E.truth.size }, { t: 'Нет', ok: !E.truth.size }] : [])) },
+    {
+      finish: true, passed, title: () => (passed() ? 'Экзамен сдан' : 'Экзамен не сдан'),
+      text: () => 'Ошибок: ' + errors() + ' из 4 оценённых ответов (допустима одна). ' + (passed() ? 'Отметка «пройден» поставлена.' : 'Начните экзамен заново из списка уроков.'),
+    },
+  ];
+  return { title: 'Экзамен', noEngine: true, exam: true, clips: {}, steps, start: async () => { if (await M.start('c')) await loadTruth(); } };
+})();

@@ -127,3 +127,14 @@ def test_micro_lesson_targets_exist_on_the_page():
     sections = (ROOT / "page" / "static" / "js" / "trainer" / "lessons.js").read_text(encoding="utf-8")
     assert "id: 'micro'" in sections and "page: 'microscope'" in sections
     assert "micro" in trainer_api.PACK and trainer_api.PACK["micro"] == ("micro_a.zip",)
+
+
+def test_exam_is_registered_and_hides_hints():
+    base = ROOT / "page" / "static"
+    sections = (base / "js" / "trainer" / "lessons.js").read_text(encoding="utf-8")
+    assert "id: 'exam'" in sections
+    assert trainer_api.PACK["exam"] == ("micro_c.zip",)
+    css = (base / "trainer.css").read_text(encoding="utf-8")
+    assert ".tr-exam" in css and "#hintsBtn" in css
+    js = (base / "js" / "trainer" / "lesson-micro.js").read_text(encoding="utf-8")
+    assert "TRAINER_LESSONS.exam" in js and "exam: true" in js

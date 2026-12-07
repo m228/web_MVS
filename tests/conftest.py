@@ -56,3 +56,30 @@ def data_dir(tmp_path, monkeypatch):
     yield tmp_path
     db.close()
     db.set_path(old_db_path)
+
+
+# ───────────────────────── маркер slow ─────────────────────────
+# Дорогие тесты (≥ ~6 с: реальные видео/звук, настоящие процессы, таймауты) перечислены в slow_tests.txt.
+#   быстрый прогон (каждый коммит):  tests\run.bat fast   (pytest -m "not slow" -n 4)
+#   полный прогон (перед релизом):   tests\run.bat full   (pytest -n 4)
+def _load_slow():
+    f = Path(__file__).with_name("slow_tests.txt")
+    if not f.exists():
+        return set()
+    return {ln.strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
+
+
+def pytest_collection_modifyitems(config, items):
+    slow = _load_slow()
+    seen = set()
+    for item in items:
+        key = "%s::%s" % (Path(str(item.fspath)).name, item.originalname or item.name)
+        if key in slow:
+            item.add_marker(pytest.mark.slow)
+            seen.add(key)
+    # переименованный тест не должен молча стать «быстрым»: предупреждение, но только когда собрана вся папка
+    if len({Path(str(i.fspath)).name for i in items}) > 20:
+        stale = sorted(slow - seen)
+        if stale:
+            import warnings
+            warnings.warn("slow_tests.txt: нет таких тестов: %s" % ", ".join(stale))

@@ -1,0 +1,74 @@
+/* Режим подсказок («?»): большая кнопка в шапке, затемнение, кружки и карточки.
+   Тексты — в page/static/hints/<страница>.json, движок — js/hints.js.
+   Класс .hint-btn общий: тем же стилем выделяется кнопка «Тренажёр» (.hint-btn--trainer). */
+
+.hint-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 7px 16px 7px 8px; border: 0; border-radius: 999px; cursor: pointer;
+  font: inherit; font-weight: 700; letter-spacing: .01em; text-decoration: none;
+  color: var(--accent-contrast);
+  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  box-shadow: 0 4px 14px var(--accent-soft), 0 0 0 1px rgba(255, 255, 255, .12) inset;
+  transition: transform .15s, box-shadow .15s, filter .15s;
+}
+.hint-btn:hover { transform: translateY(-1px); filter: brightness(1.08); box-shadow: 0 6px 18px var(--accent-soft); }
+.hint-btn__ico {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  background: rgba(255, 255, 255, .22); font-size: 15px; font-weight: 800; line-height: 1;
+}
+.hint-btn.is-on { filter: none; outline: 2px solid var(--accent-contrast); outline-offset: -4px; }
+.hint-btn.is-on .hint-btn__ico { background: var(--accent-contrast); color: var(--accent); }
+
+.hint-layer { position: fixed; inset: 0; z-index: 9990; pointer-events: none; }
+.hint-dim { position: absolute; inset: 0; background: rgba(8, 19, 33, .38); transition: opacity .15s; }
+.hint-layer.has-spot .hint-dim { opacity: 0; }
+.hint-spot {
+  position: absolute; border-radius: 12px; opacity: 0; transition: opacity .15s;
+  box-shadow: 0 0 0 100vmax rgba(8, 19, 33, .55), 0 0 0 2px var(--accent), 0 0 0 7px var(--accent-soft);
+}
+.hint-layer.has-spot .hint-spot { opacity: 1; }
+
+.hint-bar {
+  position: absolute; left: 50%; top: 12px; transform: translateX(-50%); pointer-events: auto;
+  display: flex; gap: 10px; align-items: center; padding: 7px 8px 7px 16px; border-radius: 999px;
+  background: var(--surface-strong); color: var(--text); border: 1px solid var(--accent);
+  box-shadow: var(--shadow-soft); font-size: 13px; white-space: nowrap;
+}
+.hint-bar span { color: var(--muted); }
+.hint-bar button {
+  border: 0; border-radius: 999px; padding: 4px 12px; cursor: pointer; font: inherit; font-weight: 600;
+  background: var(--accent); color: var(--accent-contrast);
+}
+
+.hint-dot {
+  position: absolute; width: 24px; height: 24px; border-radius: 50%; pointer-events: auto; cursor: pointer;
+  display: grid; place-items: center; font: 700 12px/1 system-ui, sans-serif;
+  background: var(--accent); color: var(--accent-contrast); border: 2px solid var(--surface-strong);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35); animation: hint-pulse 2s infinite;
+}
+.hint-dot.is-cur { animation: none; transform: scale(1.15); }
+@keyframes hint-pulse {
+  0% { box-shadow: 0 0 0 0 var(--accent-soft), 0 2px 8px rgba(0, 0, 0, .35); }
+  70% { box-shadow: 0 0 0 10px transparent, 0 2px 8px rgba(0, 0, 0, .35); }
+  100% { box-shadow: 0 0 0 0 transparent, 0 2px 8px rgba(0, 0, 0, .35); }
+}
+
+.hint-card {
+  position: absolute; width: 340px; max-width: calc(100vw - 24px); pointer-events: none;
+  background: var(--surface-strong); color: var(--text); border: 1px solid var(--accent); border-radius: 12px;
+  padding: 12px 14px; box-shadow: var(--shadow); opacity: 0; transform: translateY(4px);
+  transition: opacity .12s, transform .12s; font-size: 13px; line-height: 1.45;
+}
+.hint-card.show { opacity: 1; transform: none; pointer-events: auto; }
+.hint-card h4 { margin: 0 0 4px; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+.hint-card h4 i {
+  font-style: normal; flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); color: var(--accent-contrast); font-size: 11px;
+}
+.hint-card p { margin: 0; }
+.hint-more { display: none; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.hint-more.open { display: block; }
+.hint-more ul, .hint-more ol { margin: 0; padding-left: 18px; }
+.hint-more li + li { margin-top: 3px; }
+.hint-link { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: 600 12px system-ui, sans-serif; cursor: pointer; }
+.hint-note { margin-top: 8px; padding: 5px 8px; border-radius: 7px; font-size: 12px; background: var(--warning-soft); color: var(--warning); }

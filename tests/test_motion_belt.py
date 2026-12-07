@@ -241,6 +241,39 @@ def test_seconds_in_minute():
     assert st["groups"][0]["value"] <= 3
 
 
+def test_fill_timer_weighs_seconds_by_load():
+    t = me.WorkTimer(60, "fill")
+    for i in range(61 * 10 + 1):                               # 61 с по 10 кадров, лента занята наполовину
+        v = t.update(100 + i / 10, 0.5)
+    assert v == pytest.approx(30)
+    for i in range(1, 60 * 10 + 11):                           # минута пустой — всё уходит из окна
+        v = t.update(161 + i / 10, 0.0)
+    assert v == pytest.approx(0)
+
+
+def test_fill_timer_alternating_gaps():
+    t = me.WorkTimer(60, "fill")
+    for i in range(70 * 10):                                   # в каждой секунде 3 кадра из 10 с жомом
+        v = t.update(100 + i / 10, 1.0 if i % 10 < 3 else 0.0)
+    assert v == pytest.approx(18)
+
+
+def test_seconds_by_fill():
+    group = {"id": "g1", "type": "worktimer", "zones": ["b"], "window_s": 60, "scale": 60, "agg": "fill"}
+    eng = me.CameraEngine(cam(groups=[group]))
+    st, t = feed(eng, 4, 6, n=240)                             # 80 с идёт, жом на половине ленты
+    half = st["zones"][0]["fill_pct"]
+    assert st["groups"][0]["value"] == pytest.approx(60 * half / 100, abs=3)
+    st, _ = feed(eng, 4, 0, n=210, t0=t + 1 / 3)               # встала: жом на ленте есть, но секунды не копятся
+    assert st["zones"][0]["fill_pct"] > 0 and st["groups"][0]["value"] <= 2
+
+
+def test_fill_only_for_belt_zones():
+    zones = [{"id": "m", "type": "motion", "points": [[0, 0], [10, 0], [10, 10]]}]
+    with pytest.raises(ValueError, match="лентам"):
+        me.normalize_camera({"id": "c", "zones": zones, "groups": [{"id": "g", "type": "worktimer", "zones": ["m"], "agg": "fill"}]})
+
+
 def test_scenario_signals():
     eng = me.CameraEngine(cam())
     st, _ = feed(eng, 4, 0)

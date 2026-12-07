@@ -27,5 +27,5 @@ def refine(event: dict, whole_cls: str, predict_clip: Callable[[object], dict]) 
         probs = predict_clip(p["clip"])
         cls = max(probs, key=probs.get)
         if cls not in IGNORE and probs[cls] >= MIN_CONF:
-            out.append({"ts": p["ts"], "cls": cls, "conf": probs[cls], "probs": probs, "peak_db": p["peak_db"], "dur_s": p["dur_s"]})
+            out.append({"ts": p["ts"], "cls": cls, "conf": probs[cls], "probs": probs, "peak_db": p["peak_db"], "dur_s": p["dur_s"], "abs_db": p.get("abs_db")})
     return out

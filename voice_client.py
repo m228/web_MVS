@@ -93,5 +93,10 @@ def model_upload(service_url: str, data: bytes, name: str = "model.pt", timeout:
     return _call(service_url, "/model/upload?name=" + urllib.parse.quote(name), raw=data, timeout=timeout)
 
 
+def kilns_set(service_url: str, cameras: dict, timeout: float = 5.0) -> dict:
+    """Привязка камер к печам: {камера: {"kiln": 1|2|None, "hears": 1|2|None}}."""
+    return _call(service_url, "/kilns/config", body={"cameras": cameras}, timeout=timeout)
+
+
 def model_load(service_url: str, path: str, timeout: float = 120.0) -> dict:
     return _call(service_url, "/model/load", body={"path": path}, timeout=timeout)

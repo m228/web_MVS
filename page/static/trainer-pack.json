@@ -17,10 +17,6 @@
    "size": 7517185,
    "sha256": "693cc2cdf3a61c1e1831cf5116c386ab85113b5f413b6635c35c1c2e15043dfe"
   },
-  "shafts.mp4": {
-   "size": 20133836,
-   "sha256": "1b9c4dd1add20300e275f299c477ec3ad1ae191fe93f77e229c3ea48e7d4e99b"
-  },
   "kiln_empty.mp4": {
    "size": 1176245,
    "sha256": "aa2f68efe5ac35f5e16408211d28a1a86bd9609da02996e2bbbf0a461c6bf14c"
@@ -44,6 +40,14 @@
   "micro_c.zip": {
    "size": 15237527,
    "sha256": "9d6d652a449c50c618f94039946c79becedaf3fc7f1711429562017e86ea57b3"
+  },
+  "shafts_down.mp4": {
+   "size": 38890178,
+   "sha256": "54af81ecd66dfe07a64e4101ca499adc4bdaf7c0195c559e1f7e2747dfdada82"
+  },
+  "shafts_up.mp4": {
+   "size": 43154849,
+   "sha256": "7de66f729b04001ee0fb318aaa09f9927da8073f2fd8a48d80ae265c91d58c9b"
   }
  }
 }

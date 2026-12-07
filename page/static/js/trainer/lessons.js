@@ -29,8 +29,12 @@ window.TRAINER_UI = {
       target: () => (!MD.mark ? [[this.byId('mdMark'), 'нажмите']] : [[tab(), 'вкладка «' + name + '»']]),
       point: () => (!MD.mark ? this.byId('mdMark') : tab()), done: () => !!(MD.mark && MD.mark.kind === kind) || already() };
   },
+  // плитка камеры: у уроков про одну камеру она первая, у «Валов» две (нижняя и верхняя)
+  tileIndex: (camId) => Math.max(0, (typeof state !== 'undefined' ? state.tiles : []).findIndex((t) => t && t.serial === camId)),
+  tileOf(camId) { return document.querySelectorAll('[data-tile-screen]')[this.tileIndex(camId)] || null; },
   onScreen(points, cam) {
-    const el = document.querySelector('[data-tile-screen]'), g = typeof tileFrameGeom === 'function' ? tileFrameGeom(0) : null;
+    const idx = cam ? this.tileIndex(cam.id) : 0;
+    const el = document.querySelectorAll('[data-tile-screen]')[idx], g = typeof tileFrameGeom === 'function' ? tileFrameGeom(idx) : null;
     if (!el || !g || !cam || MD.mark) return null;
     const r = el.getBoundingClientRect();
     return zonePointsOnTile({ points }, cam, g).map(([x, y]) => [r.left + x, r.top + y]);

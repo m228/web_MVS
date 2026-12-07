@@ -28,10 +28,15 @@
     .catch((e) => ({ ok: false, error: String(e) }));
 
   const json = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
-  const MOTION = ['health', 'config', 'state', 'camera_state', 'snapshot', 'history', 'stats', 'visibility', 'clarity_sample', 'window_sample'];
+  // валы: расчёты пар, автоподгонка и превью цвета палки идут на учебный движок так же, как обычные запросы КЗ
+  const MOTION = ['health', 'config', 'state', 'camera_state', 'snapshot', 'history', 'stats', 'visibility', 'clarity_sample', 'window_sample',
+    'shafts_live', 'shafts_history', 'shafts_stats', 'shafts_calibrate', 'autocal', 'autocal/cancel', 'autocal/apply', 'rod_mask', 'rod_pick'];
+  const SHAFTS = lesson === 'shafts';            // у урока про валы две учебные камеры: нижняя и верхняя
+  const CAMS = SHAFTS ? [['rtsp_train', 'Нижняя камера'], ['rtsp_train_up', 'Верхняя камера']] : [['rtsp_train', 'Учебная камера']];
   const FAKE = {
-    '/api/rtsp/saved': () => ({ items: [{ url: 'training://lesson', label: 'Учебная камера', serial: 'rtsp_train', autostart: true }] }),
-    '/api/multi/config': () => ({ autostart: true, layout: { layout: 1, tiles: ['rtsp_train'] } }),
+    // у каждой камеры свой адрес: страница считает камеры с одним адресом одной и той же
+    '/api/rtsp/saved': () => ({ items: CAMS.map(([serial, label], i) => ({ url: 'training://lesson' + (i ? '/' + serial : ''), label, serial, autostart: true })) }),
+    '/api/multi/config': () => ({ autostart: true, layout: { layout: CAMS.length, tiles: CAMS.map((c) => c[0]) } }),
     '/api/cams/detailed': () => ({}),
     // без растущего счётчика кадров страница считает поток зависшим и переоткрывает его
     '/api/rtsp/metrics': () => ({ image_number: Math.floor((Date.now() - openedAt) / 200), fps: 4 }),
@@ -49,7 +54,8 @@
         const st = await ready;
         if (!st.ok) return json({ error: st.error }, 409);
         const send = p === '/api/motion/vision' ? { method: 'GET' } : opts;     // «включить КЗ» в тренажёре уже сделано
-        return realFetch('/api/trainer/motion/' + m + url.search, send);
+        const search = p === '/api/rtsp/preview' ? url.search.replace('serial_number=', 'camera=') : url.search;     // кадр плитки: какая камера — по серийнику
+        return realFetch('/api/trainer/motion/' + m + search, send);
       }
       if (FAKE[p]) return json(FAKE[p]());
     } else if (url.protocol === 'blob:' || url.protocol === 'data:') {
@@ -58,6 +64,14 @@
     return method === 'GET' ? json({}) : json({ error: 'тренажёр: это действие выключено' }, 403);
   }
   window.fetch = route;
+  // картинка-превью цвета палки грузится тегом img, мимо fetch: адрес переводим на учебную ветку (обычный /api/ страница тренажёра не пускает)
+  const imgSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  if (imgSrc && imgSrc.set) {
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+      configurable: true, enumerable: imgSrc.enumerable, get: imgSrc.get,
+      set(v) { imgSrc.set.call(this, typeof v === 'string' && v.startsWith('/api/motion/rod_mask?') ? v.replace('/api/motion/', '/api/trainer/motion/') : v); },
+    });
+  }
 
   const xhrOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function open(method, url, ...rest) {

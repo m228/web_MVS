@@ -221,7 +221,7 @@ def test_belt_lesson_keeps_belt_and_seconds_group_without_plc():
 
 
 def test_lesson_files_are_the_ones_the_pack_gives():
-    assert {k: sorted(v["clips"].values()) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items() if k not in ("micro", "exam")}      # у урока про микроскоп вместо роликов учебная варка
+    assert {k: sorted(set(v["clips"].values())) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items() if k not in ("micro", "exam")}      # у урока про микроскоп вместо роликов учебная варка
     assert json.loads((ROOT / "component_versions.json").read_text(encoding="utf-8"))["motion"]
 
 

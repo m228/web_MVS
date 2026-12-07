@@ -127,6 +127,15 @@ def _defaults() -> dict:
     return cv
 
 
+def _nofrac(obj):
+    """В уроке разломы выключены: размеры и рассев остаются, красных контуров и пометок «разлом» нет."""
+    if isinstance(obj, dict):
+        return {k: ({} if k == "fracture" else _nofrac(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_nofrac(v) for v in obj]
+    return obj
+
+
 def answer(pack_dir: Path, name: str, q: dict):
     """name — путь после /api/trainer/ (cv/result, micro/telemetry, ...). q — параметры запроса."""
     b = boil(pack_dir, q.get("pack") or "a")
@@ -137,7 +146,7 @@ def answer(pack_dir: Path, name: str, q: dict):
     last = k == len(b.probes) - 1
 
     def res(ts_):
-        return b.json("probes/%s/result.json" % ts_)
+        return _nofrac(b.json("probes/%s/result.json" % ts_))
 
     if name == "micro/meta":
         return meta(b)
@@ -150,7 +159,7 @@ def answer(pack_dir: Path, name: str, q: dict):
     if name == "cv/prev":
         return res(b.probes[k - 1]) if k > 0 else {"empty": True}
     if name == "cv/samples":
-        return {"samples": [s for s in b.json("archive.json")["samples"] if s["ts"] in b.probes[:k + 1]]}
+        return {"samples": _nofrac([s for s in b.json("archive.json")["samples"] if s["ts"] in b.probes[:k + 1]])}
     if name == "cv/result":
         return res(ts) if b.has(ts, k) else {"empty": True}
     if name == "cv/probe_sieve":
@@ -189,7 +198,7 @@ def answer(pack_dir: Path, name: str, q: dict):
     if name == "cv/settings":
         return _defaults()
     if name == "cv/fracture/settings":
-        return _defaults().get("fracture") or {}
+        return dict(_defaults().get("fracture") or {}, enabled=False)
     if name == "cv/recompute_state":
         return {"running": False, "n": None, "error": None}
     if name == "cv/model":

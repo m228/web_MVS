@@ -33,6 +33,11 @@ def reports():
     return []
 
 
+def alerts(reports):
+    """Только то, что уходит в Telegram (подбор пароля)."""
+    return [r for r in reports if r[0] == "alert"]
+
+
 @pytest.fixture
 def au(tmp_path, clock, reports):
     return A.Auth(settings_path=tmp_path / "auth_settings.json", clock=clock,
@@ -53,15 +58,15 @@ def test_login_ok_and_wrong(au):
 def test_pause_and_alert_after_five_fails(au, clock, reports):
     for _ in range(4):
         assert au.login("t", "x", "10.0.0.7")[:2] == (False, "wrong")
-    assert reports == []
+    assert alerts(reports) == []
     ok, err, left = au.login("t", "x", "10.0.0.7")        # пятый
     assert (ok, err, left) == (False, "locked", 60)
-    assert len(reports) == 1
-    kind, level, text, data = reports[0]
+    assert len(alerts(reports)) == 1
+    kind, level, text, data = alerts(reports)[0]
     assert kind == "alert" and level == "high" and "10.0.0.7" in text and data["fails"] == 5
     # в паузу даже верный пароль не принимается, и новых сообщений нет
     assert au.login("t", TEST_PASSWORD, "10.0.0.7")[:2] == (False, "locked")
-    assert len(reports) == 1
+    assert len(alerts(reports)) == 1
     # чужой адрес не заблокирован
     assert au.login("t2", TEST_PASSWORD, "10.0.0.8")[0] is True
     clock.t += 61
@@ -74,7 +79,7 @@ def test_second_alert_after_next_five(au, clock, reports):
     clock.t += 61
     for _ in range(5):
         au.login("t", "x", "ip")
-    assert len(reports) == 2
+    assert len(alerts(reports)) == 2
 
 
 def test_success_resets_fail_counter(au, reports):
@@ -83,7 +88,46 @@ def test_success_resets_fail_counter(au, reports):
     au.login("t", TEST_PASSWORD, "ip")
     for _ in range(4):
         au.login("t", "x", "ip")
-    assert reports == []
+    assert alerts(reports) == []
+
+
+def test_login_logout_timeout_go_to_monitor_as_medium(au, clock, reports):
+    """Вход, выход и автовыход КИП идут на сервер мониторинга событием auth/medium: панель и журнал, без Telegram."""
+    au.login("t", TEST_PASSWORD, "10.0.0.5")
+    au.logout("t")
+    au.logout("t")                                  # повторный выход события не даёт
+    au.login("t2", TEST_PASSWORD, "10.0.0.6")
+    clock.t += 6 * 60
+    au.role("t2")                                   # автовыход
+    au.role("t2")                                   # повторный опрос события не даёт
+    ev = [(r[0], r[1], r[2]) for r in reports]
+    assert [e[0] for e in ev] == ["auth"] * 4 and {e[1] for e in ev} == {"medium"}
+    assert "Вход КИП с 10.0.0.5" in ev[0][2] and ev[1][2] == "Выход КИП"
+    assert "Вход КИП с 10.0.0.6" in ev[2][2] and "Автовыход КИП" in ev[3][2]
+    assert alerts(reports) == []                    # уровня и вида для Telegram здесь нет
+
+
+def test_denied_journal_survives_restart(tmp_path, clock):
+    path = tmp_path / "s.json"
+    a = A.Auth(settings_path=path, clock=clock, log_fn=lambda *x: None)
+    a.note_denied("GET", "/api/micro/move")
+    a.note_denied("GET", "/api/micro/move")
+    a.note_denied("PUT", "/api/cv/changes/17")
+    b = A.Auth(settings_path=path, clock=clock, log_fn=lambda *x: None)
+    calls = {d["call"]: d["count"] for d in b.denied()}
+    assert calls["PUT /api/cv/changes/{n}"] == 1 and calls["GET /api/micro/move"] >= 1     # счётчики пишутся не чаще раза в 30 с
+
+
+def test_denied_journal_capped(tmp_path, clock):
+    a = A.Auth(settings_path=tmp_path / "s.json", clock=clock, log_fn=lambda *x: None)
+    for i in range(A._DENIED_MAX + 50):
+        a.note_denied("GET", "/api/x%d" % i)
+    assert len(a.denied()) == A._DENIED_MAX
+
+
+def test_broken_denied_file_is_ignored(tmp_path, clock):
+    (tmp_path / "auth_denied.json").write_text("мусор", encoding="utf-8")
+    assert A.Auth(settings_path=tmp_path / "s.json", clock=clock, log_fn=lambda *x: None).denied() == []
 
 
 def test_report_failure_does_not_break_login(tmp_path, clock):

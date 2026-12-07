@@ -24,6 +24,8 @@ from paths import DATA_DIR
 PASSWORD_SHA256 = "a1a5936d3b0f8a69fd62c91ed9990d3bd414c5e78c603e2837c65c9f46a93eb8"
 COOKIE = "mvs_auth"
 SETTINGS_PATH = DATA_DIR / "auth_settings.json"
+_DENIED_MAX = 500
+_DENIED_SAVE_S = 30                              # новые адреса пишем сразу, счётчики — не чаще раза в 30 с
 
 DEFAULTS = {
     "timeout_min": 5,       # через сколько минут без действий КИП возвращается в «Опер»
@@ -90,8 +92,9 @@ def _hash(password: str) -> str:
 
 
 class Auth:
-    def __init__(self, settings_path=SETTINGS_PATH, report_fn=None, clock=time.monotonic, log_fn=None):
+    def __init__(self, settings_path=SETTINGS_PATH, report_fn=None, clock=time.monotonic, log_fn=None, denied_path=None):
         self._path = settings_path
+        self._denied_path = denied_path or settings_path.with_name("auth_denied.json")      # журнал закрытого лежит рядом и переживает перезапуск
         self._report = report_fn
         self._clock = clock
         self._log = log_fn
@@ -99,8 +102,10 @@ class Auth:
         self._kips: dict = {}            # токен -> время последнего действия (монотонное)
         self._fails: dict = {}           # адрес -> [неверных подряд, до какого времени пауза]
         self._denied: dict = {}          # "GET /api/x" -> [сколько раз, время последнего (unix)]
+        self._denied_saved = 0.0         # когда журнал закрытого последний раз писали на диск
         self._cfg = dict(DEFAULTS)
         self._load()
+        self._load_denied()
 
     # ---------- настройки ----------
     def _load(self) -> None:
@@ -149,19 +154,33 @@ class Auth:
             except Exception:
                 pass
 
+    def _event(self, text: str, data: dict) -> None:
+        """Вход/выход КИП: в журнал приложения и на сервер мониторинга событием уровня medium (только панель и журнал, без Telegram)."""
+        self._say(text)
+        if self._report:
+            try:
+                self._report("auth", "medium", text, data)
+            except Exception:                            # мониторинг не обязателен
+                pass
+
     # ---------- роль ----------
     def role(self, token) -> str:
         """kip, если токен вошёл и не просрочен; иначе oper."""
         if not token:
             return "oper"
+        expired = False
         with self._lock:
             last = self._kips.get(token)
             if last is None:
                 return "oper"
             if not self._cfg["never"] and self._clock() - last > self._cfg["timeout_min"] * 60:
                 self._kips.pop(token, None)
-                return "oper"
-            return "kip"
+                expired = True
+            else:
+                return "kip"
+        if expired:
+            self._event("Автовыход КИП (%d мин без действий)" % self._cfg["timeout_min"], {"why": "timeout"})
+        return "oper"
 
     def view(self, token) -> str:
         """Что показывать в интерфейсе: при выключенном режиме (off) всё, как раньше."""
@@ -184,7 +203,9 @@ class Auth:
 
     def logout(self, token) -> None:
         with self._lock:
-            self._kips.pop(token, None)
+            was = self._kips.pop(token, None) is not None
+        if was:
+            self._event("Выход КИП", {"why": "logout"})
 
     # ---------- вход ----------
     def lock_left(self, ip: str) -> int:
@@ -203,7 +224,7 @@ class Auth:
                 if len(self._kips) >= _MAX_SESSIONS:
                     self._kips.pop(min(self._kips, key=self._kips.get), None)
                 self._kips[token] = self._clock()
-            self._say("Вход КИП с %s" % ip)
+            self._event("Вход КИП с %s" % ip, {"ip": ip, "why": "login"})
             return True, None, 0
         alert = None
         with self._lock:
@@ -234,12 +255,36 @@ class Auth:
     def note_denied(self, method: str, path: str) -> None:
         key = "%s %s" % (method, _NORM_ID.sub("/{n}", path))
         with self._lock:
+            if key not in self._denied and len(self._denied) >= _DENIED_MAX:        # сканер с тысячей адресов не раздует файл
+                return
             rec = self._denied.setdefault(key, [0, 0.0])
             first = rec[0] == 0
             rec[0] += 1
             rec[1] = time.time()
+            save = first or time.time() - self._denied_saved > _DENIED_SAVE_S
         if first:
             self._say("Оператору закрыто: %s" % key, "info")
+        if save:
+            self._save_denied()
+
+    def _load_denied(self) -> None:
+        try:
+            data = json.loads(self._denied_path.read_text(encoding="utf-8"))
+            for k, v in list(data.items())[:_DENIED_MAX]:
+                self._denied[str(k)] = [int(v[0]), float(v[1])]
+        except Exception:
+            self._denied = {}
+
+    def _save_denied(self) -> None:
+        with self._lock:
+            snap = {k: list(v) for k, v in self._denied.items()}
+            self._denied_saved = time.time()
+        try:
+            tmp = self._denied_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self._denied_path)
+        except OSError as e:
+            self._say("Журнал закрытого не записался: %s" % e, "warn")
 
     def denied(self) -> list:
         with self._lock:

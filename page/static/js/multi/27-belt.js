@@ -3,11 +3,13 @@
 
 const BL_VALUES = [['bit', 'жом идёт 0/1'], ['state', 'состояние 0/1/2'], ['fill', 'занято, %'], ['present', 'жом есть 0/1'], ['stop', 'лента не движется 0/1']];
 const BL_VALUE_HELP = 'Что писать в регистр:\n• жом идёт — 1, когда жом есть и движется\n• состояние — 0 пусто, 1 жом стоит, 2 идёт\n• занято — доля клеток с жомом, 0–100\n• жом есть — 1, когда занято не меньше порога\n• лента не движется — 1, когда камера жива, а движения жома нет дольше заданного времени. Пустая лента тоже считается: по картинке пустую идущую и пустую стоящую не различить';
+const BL_AGG = [['fill', 'по наполнению'], ['majority', 'пока жом идёт']];
+const BL_AGG_HELP = '• по наполнению — секунда весит долю занятых клеток: пол ленты свободно всю минуту — 30 с. Лента не движется — 0\n• пока жом идёт — секунда целиком, если горит «жом идёт», сколько бы клеток ни было занято';
 const BL_WHITE = [['auto', 'в темноте и в ч/б'], ['always', 'всегда'], ['never', 'никогда']];
 const BL_CELL = { 1: 'rgba(250,204,21,.38)', 2: 'rgba(74,222,128,.40)', x: 'rgba(0,0,0,.45)' };
 const BL_STATE = [['e', 'пусто'], ['p', 'жом стоит'], ['m', 'жом идёт']];
 // значения по умолчанию для полей, которых у только что размеченной зоны ещё нет (их проставит сервис)
-const BL_DEF = { cols: 12, rows: 16, fill_on_pct: 10, move_on_pct: 5, stop_s: 10, cell_flow: 0.3, grain_thr: 4.5, white_mode: 'auto', white: 140, white_ir: 112, dark_level: 80 };
+const BL_DEF = { cols: 12, rows: 16, fill_on_pct: 10, move_on_pct: 5, stop_s: 10, cell_flow: 0.3, smooth: 5, frames_to_on: 3, frames_to_off: 4, grain_thr: 4.5, white_mode: 'auto', white: 140, white_ir: 112, dark_level: 80 };
 const blVal = (z, f) => (z[f] == null ? BL_DEF[f] : z[f]);
 
 // четыре угла в порядке: верх-лево, верх-право, низ-право, низ-лево (как motion_belt.order_corners)
@@ -76,7 +78,7 @@ function blAddSeconds(cam, z) {
   cam.groups = cam.groups || [];
   let n = 1;
   while (cam.groups.some((g) => g.id === 'sec' + n) || cam.zones.some((q) => q.id === 'sec' + n)) n += 1;
-  cam.groups.push({ id: 'sec' + n, name: z.name + ' · секунд в минуте', type: 'worktimer', zones: [z.id], window_s: 60, scale: 60, min_active: 1, agg: 'majority', out: null });
+  cam.groups.push({ id: 'sec' + n, name: z.name + ' · секунд в минуте', type: 'worktimer', zones: [z.id], window_s: 60, scale: 60, min_active: 1, agg: 'fill', out: null });
 }
 
 function blCardHtml(cam, z, i) {
@@ -103,7 +105,8 @@ function blCardHtml(cam, z, i) {
         ${row('идёт от, %', num('move_on_pct', 'min="0.1" max="100" step="1"'), 'Клеток с движущимся жомом не меньше этой доли — «жом идёт»')}
         ${row('стоит через, с', num('stop_s', 'min="0" max="3600" step="1"'), 'Через столько секунд без движения жома выставляется «лента не движется»')}
         ${row('в ПЛК', out)}
-        ${row('секунд в минуте', sec ? mdOutCell(sec.out, a, false, 'g', [['', 'не писать'], ['holding', 'регистр']]) : `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:addsec">считать</button>`, 'Сколько секунд из последней минуты жом шёл')}
+        ${row('секунд в минуте', sec ? mdOutCell(sec.out, a, false, 'g', [['', 'не писать'], ['holding', 'регистр']]) : `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:addsec">считать</button>`, 'Секунды жома за последнюю минуту')}
+        ${sec ? row('секунды считать', `<select ${a} data-f="bl:agg" title="${BL_AGG_HELP}">${mdSel(BL_AGG, sec.agg === 'fill' ? 'fill' : 'majority')}</select>`, BL_AGG_HELP) : ''}
       </div>
       <div class="md-zr__col">
         <canvas class="bl-grid" id="bl-grid-${k}" data-cam="${escapeHtml(cam.id)}" data-i="${i}" width="240" height="${Math.round(240 * Math.min(1.5, Math.max(0.5, blVal(z, 'rows') / blVal(z, 'cols'))))}" title="Клетки ленты: жёлтые — жом стоит, зелёные — идёт. Щелчок выключает клетку (блик, ролик, борт) и включает обратно"></canvas>
@@ -113,6 +116,8 @@ function blCardHtml(cam, z, i) {
       <div class="md-zr__col">
         ${row('сетка',num('cols', 'min="2" max="40" step="1"') + num('rows', 'min="2" max="40" step="1"'), 'Клеток поперёк и вдоль ленты. Смена сетки перезапускает камеру и стирает эталон и выключенные клетки')}
         ${row('движение клетки от', num('cell_flow', 'min="0.01" step="0.05"'), 'Оптический поток в клетке, с которого она считается движущейся')}
+        ${row('сглаживание, кадров', num('smooth', 'min="1" max="100" step="1"'), 'Клетка усредняется по стольким последним кадрам. Меньше — быстрее реагирует, но сильнее мигает')}
+        ${row('вкл / выкл, кадров', num('frames_to_on', 'min="1" max="1000" step="1"') + num('frames_to_off', 'min="1" max="1000" step="1"'), 'Сколько кадров подряд нужно, чтобы клетка включилась / погасла')}
         ${row('зерно жома от', num('grain_thr', 'min="0.1" step="0.1"'), 'Перепады яркости вдоль ленты: выше — клетка зернистая, это жом')}
         ${row('яркости верить', `<select ${a} data-f="bl:white_mode">${mdSel(BL_WHITE, blVal(z, 'white_mode'))}</select>`, 'Белая клетка на тёмной ленте — жом. Днём пустая лента бликует, поэтому по умолчанию только в темноте и в ч/б')}
         ${row('белое от: цвет / ч/б', num('white', 'min="0" max="255" step="1"') + num('white_ir', 'min="0" max="255" step="1"'))}
@@ -149,6 +154,7 @@ function blOnZone(t, cam, z) {
   if (!f.startsWith('bl:')) return false;
   const key = f.slice(3);
   if (key === 'addsec') { mdEdit(() => blAddSeconds(cam, z), true); return true; }
+  if (key === 'agg') { const g = blSecGroup(cam, z); if (g) mdEdit(() => { g.agg = t.value; }, false); return true; }
   if (key === 'base') { blTakeBase(cam, z); return true; }
   if (key === 'nobase') { if (confirm('Забыть эталон пустой ленты?')) mdEdit(() => { z.base = {}; }, true); return true; }
   if (key === 'white_mode') { mdEdit(() => { z.white_mode = t.value; }, false); return true; }
@@ -161,7 +167,8 @@ function blOnZone(t, cam, z) {
     return true;
   }
   const lo = Number(t.min || 0), hi = t.max ? Number(t.max) : Infinity;
-  mdEdit(() => { z[key] = Math.max(lo, Math.min(hi, v)); }, false);
+  const whole = ['smooth', 'frames_to_on', 'frames_to_off'].includes(key);
+  mdEdit(() => { z[key] = Math.max(lo, Math.min(hi, whole ? Math.round(v) : v)); }, false);
   return true;
 }
 

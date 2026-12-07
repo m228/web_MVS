@@ -1584,7 +1584,7 @@ function mdGroupEditorHtml() {
     <label class="md-gt" data-for="worktimer"><span>Окно, с</span><input type="number" id="geWin" min="1" value="${g.window_s || 60}" /></label>
     <label class="md-gt" data-for="worktimer" title="Минимум активных зон"><span>Мин. зон</span><input type="number" id="geMin" min="1" value="${g.min_active || 1}" /></label>
     <label class="md-gt" data-for="worktimer" title="100 = проценты; 1000 или 4095 — для аналогового выхода"><span>Шкала</span><input type="number" id="geScale" min="1" value="${g.scale || 100}" /></label>
-    <label class="md-gt" data-for="worktimer"><span>Рабочая, если</span><select id="geAgg">${mdSel([['any', 'хоть один кадр активен'], ['majority', 'не меньше половины кадров'], ['all', 'все кадры активны']], g.agg || 'any')}</select></label>
+    <label class="md-gt" data-for="worktimer"><span>Рабочая, если</span><select id="geAgg">${mdSel([['any', 'хоть один кадр активен'], ['majority', 'не меньше половины кадров'], ['all', 'все кадры активны'], ['fill', 'по наполнению ленты']], g.agg || 'any')}</select></label>
     <div class="md-ge__zones" id="geZonesRow"><span>Зоны</span><span class="md-ge__chk" id="geZones">${mdGeZonesHtml(cam, g)}</span></div>
     <div class="md-gt md-ge__full" data-for="monotonic"><div class="md-zr__t">Порядок: первое — низ, последнее — верх</div><div class="md-ord" id="geOrder">${mdGeOrderHtml(cam, e.order)}</div></div>
     <div class="md-ge__btns"><button type="button" class="btn-primary" data-md="g" data-f="ok">Готово</button><button type="button" class="btn-secondary" data-md="g" data-f="cancel">Отмена</button></div></div>`;
@@ -1690,6 +1690,7 @@ function mdOnGroup(t) {
       if (!old && !mdEl('geName').value.trim()) ng.name = 'Этапы по звуку';
     }
     if (type === 'worktimer') {
+      if (mdEl('geAgg').value === 'fill' && cam.zones.some((z) => ids.includes(z.id) && z.type !== 'belt')) { alert('«По наполнению ленты» считается только по зонам-лентам'); return; }
       Object.assign(ng,{ window_s: parseInt(mdEl('geWin').value, 10) || 60, min_active: Math.min(ids.length, parseInt(mdEl('geMin').value, 10) || 1),
         agg: mdEl('geAgg').value, scale: parseInt(mdEl('geScale').value, 10) || 100 });
     }

@@ -236,8 +236,24 @@
     paintScreen();
   }
 
-  // куда сейчас вести мышку: список точек экрана
+  // настоящая мышка пользователя: от неё рисуется маршрут к цели
+  let cur = null;
+  document.addEventListener('mousemove', (e) => { cur = { x: e.clientX, y: e.clientY }; }, true);
+  const FAR = 70;                                 // ближе этого маршрут не рисуем: мышка уже у цели
+  const farFrom = (p) => cur && Math.hypot(p.x - cur.x, p.y - cur.y) > FAR;
+
+  // куда сейчас вести мышку: список точек экрана (первая — место, где сейчас настоящая мышка)
   function mousePlan() {
+    const plan = mousePlanRaw();
+    if (!plan.length || !cur) return plan;
+    const aim = plan.length > 1 ? plan[plan.length - 1] : plan[0];
+    const first = plan.find((q) => q.click) || aim;
+    if (!farFrom(first)) return plan;
+    const from = { x: cur.x, y: cur.y, route: true };
+    return plan[0].click === undefined && plan.length === 2 ? [from, plan[1]] : [from].concat(plan);
+  }
+
+  function mousePlanRaw() {
     const s = step();
     if (!s || S.min || S.busy || S.dead) return [];
     let p = null;
@@ -266,9 +282,21 @@
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const MOVE = 750, HOLD = 450, REST = 600;       // ход к точке, щелчок, пауза перед повтором, мс
 
+  // маршрут: пунктирная линия со стрелкой от настоящей мышки к цели
+  const route = svg('tr-route');
+  route.innerHTML = '<defs><marker id="trArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#38bdf8"/></marker></defs><line marker-end="url(#trArrow)"/>';
+  const routeLine = route.querySelector('line');
+
   function animateMouse(now) {
     const plan = mousePlan();
     mouse.hidden = !plan.length;
+    const r = plan.length > 1 && plan[0].route;
+    route.style.display = r ? 'block' : 'none';
+    if (r) {
+      const a = plan[0], b = plan[1], d = Math.hypot(b.x - a.x, b.y - a.y) || 1, cut = 22;          // стрелка не доходит до цели
+      routeLine.setAttribute('x1', a.x + (b.x - a.x) * 14 / d); routeLine.setAttribute('y1', a.y + (b.y - a.y) * 14 / d);
+      routeLine.setAttribute('x2', b.x - (b.x - a.x) * cut / d); routeLine.setAttribute('y2', b.y - (b.y - a.y) * cut / d);
+    }
     if (plan.length) {
       const leg = MOVE + HOLD;
       const t = calm ? (plan.length - 1) * leg - HOLD : now % ((plan.length - 1) * leg + REST);

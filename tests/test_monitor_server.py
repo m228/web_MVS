@@ -225,14 +225,16 @@ def test_purge_old_events(store):
 class Srv:
     def __init__(self, store, **kw):
         import uvicorn
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        self.port = s.getsockname()[1]
-        s.close()
+        # порт не отпускаем: сокет остаётся занятым и отдаётся uvicorn готовым (раньше «взять порт, закрыть, занять заново» —
+        # при параллельном прогоне (xdist, Chromium) кто-то другой успевал забрать порт между этими шагами)
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(128)
+        self.port = self.sock.getsockname()[1]
         self.base = "http://127.0.0.1:%d" % self.port
         self.app = monitor_app.create_app(store, PASSWORD, "9.9.9", PANEL, watchdog=False, assets=ASSETS, **kw)
         self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread = threading.Thread(target=lambda: self.server.run(sockets=[self.sock]), daemon=True)
         self.thread.start()
         for _ in range(100):
             if self.server.started:
@@ -264,6 +266,10 @@ class Srv:
     def close(self):
         self.server.should_exit = True
         self.thread.join(timeout=5)
+        try:
+            self.sock.close()
+        except OSError:
+            pass
 
 
 @pytest.fixture

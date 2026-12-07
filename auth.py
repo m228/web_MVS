@@ -57,6 +57,9 @@ _R = [
             r"|compare|compare/around|compare/boil|others/report|anomaly/live|recompute_state|boil-zips|boil-zips/file|changes|probe_sieve|export_frame)", False),
     ("GET", r"/api/motion/(health|config|state|snapshot|history|stats|visibility|loss_map|camera_state|shafts_live|shafts_history|shafts_stats"
             r"|level_shot|level_shots|rod_mask|logs)", False),
+    ("GET", r"/api/trainer/.+", False),             # тренажёр: учебный движок и наборы, настоящие камеры и ПЛК он не трогает
+    ("POST", r"/api/trainer/.+", False),
+    ("PUT", r"/api/trainer/motion/config", False),
     ("GET", r"/api/level/health", False),
     ("GET", r"/api/voice/(health|state|events|history|report|report\.csv|events\.csv)", False),
     ("GET", r"/api/video/(health|boils|job|files|file)", False),

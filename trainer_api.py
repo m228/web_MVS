@@ -82,15 +82,20 @@ def unpack(data: bytes, pack_dir: Path) -> list:
 LESSON_SCRIPTS = ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-kiln", "lesson-pulp", "lesson-belt", "lesson-shapes", "lesson-forms", "lesson-micro", "overlay")
 
 
-def inject(html: str, version: str) -> str:
-    """Настоящая страница (/multi, /microscope) в режиме тренажёра: заслон — самым первым скриптом, оверлей — последним."""
+def inject(html: str, version: str, oper: bool = False) -> str:
+    """Настоящая страница (/multi, /microscope) в режиме тренажёра: заслон — самым первым скриптом, оверлей — последним.
+    oper: показать страницу как оператору (без блоков data-kip), как это делает app._page."""
     q = "?v=" + version
     head = ('<head>\n  <script src="/static/js/trainer/sandbox.js%s"></script>\n'
             '  <link rel="stylesheet" href="/static/trainer.css%s" />' % (q, q))
     tail = "".join('  <script src="/static/js/trainer/%s.js%s"></script>\n' % (n, q) for n in LESSON_SCRIPTS) + "</body>"
     if "<head>" not in html or "</body>" not in html:
         raise ValueError("multi.html: не нашёл <head> или </body>")
-    return html.replace("<head>", head, 1).replace("</body>", tail, 1)
+    html = html.replace("<head>", head, 1).replace("</body>", tail, 1)
+    if oper:
+        html = html.replace("</head>", '<style>html:not([data-role="kip"]) [data-kip]{display:none!important}</style></head>', 1)
+        html = html.replace("<html", '<html data-role="oper"', 1)
+    return html
 
 
 def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], version: str) -> APIRouter:
@@ -122,7 +127,7 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
 
     @r.get("/trainer/microscope")
     def micro_page():
-        return HTMLResponse(inject((page_dir / "microscope.html").read_text(encoding="utf-8"), version), headers=no_store)
+        return HTMLResponse(inject((page_dir / "microscope.html").read_text(encoding="utf-8"), version, oper=True), headers=no_store)
 
     @r.get("/api/trainer/cv/{rest:path}")
     def micro_cv(rest: str, request: Request):

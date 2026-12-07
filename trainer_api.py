@@ -19,13 +19,15 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 import motion_client
+import trainer_micro
 import trainer_pack
 
 CAMERA_ID = "rtsp_train"
 # какие ролики нужны уроку (те же имена, что в motion_service/motion_trainer.py)
 PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",), "gauge": ("gauge.mp4",), "shafts": ("shafts.mp4",),
         "kiln": ("kiln_still.mp4", "kiln_empty.mp4"), "belt": ("belt_empty.mp4", "belt_still.mp4", "belt_move.mp4"),
-        "shapes": ("kiln_still.mp4", "kiln_empty.mp4"), "forms": ("kiln_still.mp4", "kiln_empty.mp4")}
+        "shapes": ("kiln_still.mp4", "kiln_empty.mp4"), "forms": ("kiln_still.mp4", "kiln_empty.mp4"),
+        "micro": ("micro_a.zip",), "exam": ("micro_c.zip",)}
 PACK_FILES = tuple(dict.fromkeys(n for names in PACK.values() for n in names))     # из архива берутся только эти имена, остальное не распаковывается
 PACK_MAX = 300 * 1024 * 1024
 
@@ -41,6 +43,13 @@ class TrainerGuard:
             path = scope.get("path", "")
             if path.startswith("/api/") and not path.startswith("/api/trainer/"):
                 ref = next((v for k, v in scope.get("headers", []) if k == b"referer"), b"").decode("latin-1")
+                if urlsplit(ref).path == "/trainer/microscope":       # урок «Микроскоп»: часть адресов страницы отвечает учебная варка
+                    cookie = next((v for k, v in scope.get("headers", []) if k == b"cookie"), b"").decode("latin-1")
+                    new = trainer_micro.remap(path, scope.get("query_string", b"").decode("latin-1"), cookie) if scope.get("method") == "GET" else None
+                    if new:
+                        scope = dict(scope, path=new[0], raw_path=new[0].encode(), query_string=new[1].encode("latin-1"))
+                        await self.app(scope, receive, send)
+                        return
                 if urlsplit(ref).path.startswith("/trainer"):
                     await JSONResponse({"error": "тренажёр: это действие выключено"}, status_code=403)(scope, receive, send)
                     return
@@ -70,12 +79,15 @@ def unpack(data: bytes, pack_dir: Path) -> list:
     return sorted(found)
 
 
+LESSON_SCRIPTS = ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-kiln", "lesson-belt", "lesson-shapes", "lesson-forms", "lesson-micro", "overlay")
+
+
 def inject(html: str, version: str) -> str:
-    """Настоящая страница /multi в режиме тренажёра: заслон — самым первым скриптом, оверлей — последним."""
+    """Настоящая страница (/multi, /microscope) в режиме тренажёра: заслон — самым первым скриптом, оверлей — последним."""
     q = "?v=" + version
     head = ('<head>\n  <script src="/static/js/trainer/sandbox.js%s"></script>\n'
             '  <link rel="stylesheet" href="/static/trainer.css%s" />' % (q, q))
-    tail = "".join('  <script src="/static/js/trainer/%s.js%s"></script>\n' % (n, q) for n in ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-kiln", "lesson-belt", "lesson-shapes", "lesson-forms", "overlay")) + "</body>"
+    tail = "".join('  <script src="/static/js/trainer/%s.js%s"></script>\n' % (n, q) for n in LESSON_SCRIPTS) + "</body>"
     if "<head>" not in html or "</body>" not in html:
         raise ValueError("multi.html: не нашёл <head> или </body>")
     return html.replace("<head>", head, 1).replace("</body>", tail, 1)
@@ -107,6 +119,18 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
     @r.get("/trainer/multi")
     def lesson_page():
         return HTMLResponse(inject((page_dir / "multi.html").read_text(encoding="utf-8"), version), headers=no_store)
+
+    @r.get("/trainer/microscope")
+    def micro_page():
+        return HTMLResponse(inject((page_dir / "microscope.html").read_text(encoding="utf-8"), version), headers=no_store)
+
+    @r.get("/api/trainer/cv/{rest:path}")
+    def micro_cv(rest: str, request: Request):
+        return trainer_micro.answer(pack_dir, "cv/" + rest, dict(request.query_params))
+
+    @r.get("/api/trainer/micro/{rest:path}")
+    def micro_any(rest: str, request: Request):
+        return trainer_micro.answer(pack_dir, "micro/" + rest, dict(request.query_params))
 
     @r.get("/api/trainer/status")
     def status():

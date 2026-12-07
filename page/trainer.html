@@ -86,7 +86,7 @@
         const b = e.target.closest('button[data-id]');
         if (!b) return;
         if (b.dataset.act === 'get') download(b.dataset.id);
-        else location.href = '/trainer/multi?lesson=' + b.dataset.id;
+        else location.href = '/trainer/' + ((window.TRAINER_SECTIONS.find((s) => s.id === b.dataset.id) || {}).page || 'multi') + '?lesson=' + b.dataset.id;
       });
       $('packFile').addEventListener('change', async (e) => {
         const f = e.target.files[0];

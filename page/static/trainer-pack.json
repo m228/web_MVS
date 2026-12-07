@@ -36,6 +36,14 @@
   "belt_move.mp4": {
    "size": 2585753,
    "sha256": "16142f9cac45454d154d4236b0f7ae7b89985e3e0e253852b7cf2b34a0d2eaa9"
+  },
+  "micro_a.zip": {
+   "size": 16064181,
+   "sha256": "406e11aff34f561e215e427f5138dc97670b72722179233368b062998bd01c75"
+  },
+  "micro_c.zip": {
+   "size": 15237527,
+   "sha256": "9d6d652a449c50c618f94039946c79becedaf3fc7f1711429562017e86ea57b3"
   }
  }
 }

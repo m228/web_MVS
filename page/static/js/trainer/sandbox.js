@@ -20,7 +20,10 @@
 
   const lesson = new URLSearchParams(location.search).get('lesson') || 'zone';
   // каждый заход на урок начинается с чистого учебного движка; запросы КЗ ждут, пока он поднимется
-  const ready = realFetch('/api/trainer/start?lesson=' + encodeURIComponent(lesson), { method: 'POST' })
+  // урок «Микроскоп» без учебной камеры: страница спрашивает учебную варку из набора (сервер переводит адреса, см. trainer_micro.py)
+  const MICRO = lesson === 'micro' || lesson === 'exam';
+  const MICRO_GET = /^\/api\/(cv\/(last|prev|samples|result|probe_sieve|thumb|overlay|objects|trend|trend\/days|boils|report|others\/report|health|settings|fracture\/settings|recompute_state|model|model_check|anomaly\/live)|micro\/telemetry|camera\/stream)$/;
+  const ready = MICRO ? Promise.resolve({ ok: true, run: 'micro' }) : realFetch('/api/trainer/start?lesson=' + encodeURIComponent(lesson), { method: 'POST' })
     .then(async (r) => { const j = await r.json().catch(() => ({})); return r.ok && !j.error ? { ok: true, run: j.run } : { ok: false, error: j.error || 'HTTP ' + r.status }; })
     .catch((e) => ({ ok: false, error: String(e) }));
 
@@ -40,6 +43,7 @@
     if (url.origin === location.origin) {
       const p = url.pathname;
       if (p.startsWith('/static/') || p.startsWith('/api/trainer/')) return realFetch(input, opts);
+      if (MICRO && method === 'GET' && MICRO_GET.test(p)) return realFetch(input, opts);
       const m = p.startsWith('/api/motion/') ? p.slice('/api/motion/'.length) : p === '/api/rtsp/preview' ? 'snapshot' : p === '/api/motion/vision' ? 'config' : '';
       if (MOTION.includes(m)) {
         const st = await ready;

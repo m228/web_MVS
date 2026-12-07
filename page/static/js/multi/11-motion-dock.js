@@ -2355,9 +2355,9 @@ function mdMarkSaveRods(m, cam, fw, fh) {
     const mk = (id, name, p) => ({ id, name, enabled: true, type: 'cycle', metric: 'flow', points: [], on: 0, off: 0, invert: false, track_flow: false, smooth: 3,
       frames_to_on: 1, frames_to_off: 1, blur: 0, flicker_comp: false, out: null,
       center: [Math.round(p[0] * fs[0] / fw), Math.round(p[1] * fs[1] / fh)], radius: mdRodRadius(fs, m.rodPct) });
-    cam.zones.push(mk(ids[0], 'Вал левый', pts[0]));
+    cam.zones.push(mk(ids[0], 'Вал 1', pts[0]));
     ids[1] = free('rod');
-    cam.zones.push(mk(ids[1], 'Вал правый', pts[1]));
+    cam.zones.push(mk(ids[1], 'Вал 2', pts[1]));
     cam.groups = cam.groups || [];
     cam.groups.push({ id: free('sync'), name: 'Синхронность валов', type: 'mirror', zones: ids, mode: 'mirror', ref: 0, tol: 10, frames_to_on: 3, frames_to_off: 5, out: null });
   }, true);

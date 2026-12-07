@@ -482,7 +482,7 @@ function drawCycleOnTile(ctx, z, cam, g, lz, mode) {
       ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill(); ctx.stroke();
     });
   }
-  // подпись над окружностью в общем стиле: вал, значок направления и скорость (углы красного и синего концов — в карточке зоны)
+  // подпись над окружностью в общем стиле: вал, значок направления и скорость
   const sh = typeof shShaftOf === 'function' ? shShaftOf(cam.id, z.id) : null;          // вал назначен рядом камеры: НЛВ… и скорость
   const rpmTxt = sh && lz.valid ? '  ' + Math.abs(lz.rpm).toFixed(1) + ' об/мин' : '';
   ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
@@ -490,6 +490,13 @@ function drawCycleOnTile(ctx, z, cam, g, lz, mode) {
   const ty = Math.max(14, cy - r - 8);
   ctx.strokeText(txt, cx, ty); ctx.fillStyle = '#fff'; ctx.fillText(txt, cx, ty);
   ctx.textAlign = 'left';
+  // под окружностью — углы красного и синего концов (0–360° от вертикали по часовой), как раньше
+  const x = cx - r * 0.55, y = cy + r + 16;
+  [['красный ' + Number(lz.angle).toFixed(1) + '°', MV_ROD_RED], ['синий ' + mvBlueAngle(lz.angle).toFixed(1) + '°', MV_ROD_BLUE]].forEach(([t, col], i) => {
+    ctx.globalAlpha = i === 0 && !use.red || i === 1 && !use.blue ? 0.45 : 1;      // строка половины, по которой угол не считается, бледнее
+    ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(t, x, y + i * 17);
+    ctx.fillStyle = col; ctx.fillText(t, x, y + i * 17);
+  });
   ctx.globalAlpha = 1; ctx.lineWidth = 2;
 }
 

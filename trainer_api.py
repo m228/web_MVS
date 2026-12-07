@@ -27,7 +27,7 @@ CAMERA_ID = "rtsp_train"
 PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",), "gauge": ("gauge.mp4",), "shafts": ("shafts.mp4",),
         "kiln": ("kiln_still.mp4", "kiln_empty.mp4"), "belt": ("belt_empty.mp4", "belt_still.mp4", "belt_move.mp4"),
         "shapes": ("kiln_still.mp4", "kiln_empty.mp4"), "forms": ("kiln_still.mp4", "kiln_empty.mp4"),
-        "micro": ("micro_a.zip",), "exam": ("micro_c.zip",)}
+        "pulp": ("shaft_full.mp4", "shaft_empty.mp4"), "micro": ("micro_a.zip",), "exam": ("micro_c.zip",)}
 PACK_FILES = tuple(dict.fromkeys(n for names in PACK.values() for n in names))     # из архива берутся только эти имена, остальное не распаковывается
 PACK_MAX = 300 * 1024 * 1024
 
@@ -79,7 +79,7 @@ def unpack(data: bytes, pack_dir: Path) -> list:
     return sorted(found)
 
 
-LESSON_SCRIPTS = ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-kiln", "lesson-belt", "lesson-shapes", "lesson-forms", "lesson-micro", "overlay")
+LESSON_SCRIPTS = ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-kiln", "lesson-pulp", "lesson-belt", "lesson-shapes", "lesson-forms", "lesson-micro", "overlay")
 
 
 def inject(html: str, version: str) -> str:

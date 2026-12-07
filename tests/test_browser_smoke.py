@@ -120,9 +120,21 @@ def test_page_opens_clean(open_page, path):
     _assert_clean(p)
 
 
-def test_microscope_tabs_switch(open_page):
-    """Все вкладки панели и окна телеметрии микроскопа открываются, активной становится нажатая."""
+def test_microscope_kip_tabs_hidden_for_operator(open_page):
+    """Режим «Опер» (по умолчанию): вкладки наладчика (data-kip) скрыты, остальное видно."""
     p = open_page("/microscope")
+    assert p.page.evaluate("document.documentElement.dataset.role") != "kip", "в песочнице страница не должна быть в режиме КИП"
+    assert p.page.locator(".micro-ptab[data-kip]").first.is_hidden(), "вкладки КИП видны оператору"
+    assert p.page.locator("#winCamBtn").is_visible()
+    _assert_clean(p)
+
+
+def test_microscope_tabs_switch(open_page):
+    """Все вкладки панели и окна телеметрии микроскопа открываются, активной становится нажатая.
+    Вид КИП включаем атрибутом страницы (пароль не вводим): проверяем сами вкладки, а не вход."""
+    p = open_page("/microscope")
+    p.page.evaluate("document.documentElement.dataset.role = 'kip'")
+    p.page.wait_for_timeout(300)
     tabs = p.page.locator(".micro-ptab")
     n = tabs.count()
     assert n >= 10, "вкладок панели микроскопа %d" % n

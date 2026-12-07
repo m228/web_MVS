@@ -460,6 +460,7 @@ function drawCycleOnTile(ctx, z, cam, g, lz, mode) {
   const fs = cam.frame_size || [g.nw, g.nh];
   const sx = (g.nw / fs[0]) * g.k, sy = (g.nh / fs[1]) * g.k;
   const cx = g.ox + z.center[0] * sx, cy = g.oy + z.center[1] * sy, r = z.radius * (sx + sy) / 2;
+  if (window.TRAINER) { drawCycleTrainer(ctx, z, cam, g, lz, mode, cx, cy, r); return; }      // в тренажёре вал показан крупнее и яснее
   ctx.lineWidth = 1.5; ctx.strokeStyle = MV_COLORS[mode][0]; ctx.setLineDash([4, 4]);
   ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke(); ctx.setLineDash([]);
   if (mode === 'dead' || !lz || !lz.valid) return;
@@ -486,6 +487,38 @@ function drawCycleOnTile(ctx, z, cam, g, lz, mode) {
     ctx.fillStyle = col; ctx.fillText(txt, x, y + i * 17);
   });
   ctx.globalAlpha = 1; ctx.lineWidth = 2;
+}
+
+// вал на плитке учебной камеры: сплошная рамка, метки на концах палки, плашка с именем, скоростью и углами; значения те же, что в обычном окне
+function drawCycleTrainer(ctx, z, cam, g, lz, mode, cx, cy, r) {
+  const ok = mode !== 'dead' && !!lz && !!lz.valid, col = ok ? '#34d399' : '#f87171';
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7);
+  ctx.fillStyle = ok ? 'rgba(52,211,153,.10)' : 'rgba(248,113,113,.10)'; ctx.fill();
+  ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.stroke();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = col; ctx.stroke();
+  const sh = typeof shShaftOf === 'function' ? shShaftOf(cam.id, z.id) : null;
+  const lines = [(sh ? sh.short : z.name) + (ok ? '  ' + mvDirIcon(lz.rpm) + '  ' + Math.abs(lz.rpm).toFixed(1).replace('.', ',') + ' об/мин' : '  палка не видна')];
+  if (ok) {
+    const a = (lz.angle * Math.PI) / 180, dx = Math.sin(a) * r, dy = -Math.cos(a) * r, use = mvRodUse(lz);
+    ctx.lineCap = 'round'; ctx.lineWidth = 4;
+    [[dx, dy, MV_ROD_RED, use.red], [-dx, -dy, MV_ROD_BLUE, use.blue]].forEach(([x, y, c, on]) => {
+      ctx.globalAlpha = on ? 1 : 0.35; ctx.strokeStyle = c;
+      if (lz.coast) ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + x, cy + y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(cx + x, cy + y, 8, 0, 7);                      // метка на конце палки: цвет конца, белая кайма
+      ctx.fillStyle = c; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.lineWidth = 4;
+    });
+    ctx.globalAlpha = 1;
+    lines.push('красный ' + Number(lz.angle).toFixed(1).replace('.', ',') + '°  ·  синий ' + mvBlueAngle(lz.angle).toFixed(1).replace('.', ',') + '°');
+  }
+  ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const w = Math.max(...lines.map((t) => ctx.measureText(t).width)) + 16, h = lines.length * 17 + 8;
+  const x = Math.max(4, Math.min(cx - w / 2, g.w - w - 4)), y = Math.max(4, Math.min(cy + r + 10, (g.h || g.nh) - h - 4));
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 8);
+  ctx.fillStyle = 'rgba(8,16,28,.78)'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = col; ctx.stroke();
+  lines.forEach((t, i) => { ctx.fillStyle = i ? '#e5e7eb' : '#fff'; ctx.fillText(t, x + 8, y + 4 + 8.5 + i * 17); });
+  ctx.restore();
 }
 
 function drawAllMotionTiles() {

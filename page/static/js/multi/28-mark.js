@@ -831,9 +831,9 @@ function mdMarkSaveRods(m, cam) {
     const ids = [mkFreeId(cam, 'rod'), null];
     const mk = (id, name, p) => ({ id, name, enabled: true, type: 'cycle', metric: 'flow', points: [], on: 0, off: 0, invert: false, track_flow: false, smooth: 3,
       frames_to_on: 1, frames_to_off: 1, blur: 0, flicker_comp: false, out: null, center: mkToCfg(cam, m, p), radius: mdRodRadius(fs, m.rodPct) });
-    cam.zones.push(mk(ids[0], 'Вал левый', pts[0]));
+    cam.zones.push(mk(ids[0], window.TRAINER ? 'Вал 1' : 'Вал левый', pts[0]));       // в тренажёре валы называют по номеру
     ids[1] = mkFreeId(cam, 'rod');
-    cam.zones.push(mk(ids[1], 'Вал правый', pts[1]));
+    cam.zones.push(mk(ids[1], window.TRAINER ? 'Вал 2' : 'Вал правый', pts[1]));
     cam.groups = cam.groups || [];
     cam.groups.push({ id: mkFreeId(cam, 'sync'), name: 'Синхронность валов', type: 'mirror', zones: ids, mode: 'mirror', ref: 0, tol: 10, frames_to_on: 3, frames_to_off: 5, out: null });
   }, true);

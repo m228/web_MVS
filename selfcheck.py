@@ -369,7 +369,7 @@ MODULES = [
     "save_settings", "plate_config", "sv_source", "opcua_client", "plc_source", "stage_map", "microscope_plc", "m1_blackbox", "microscope_fsm",
     "microscope_service", "cv_analyzer", "cv_volume", "substages", "db", "report", "boil_compare", "cv_fracture", "cv_client", "video_client", "motion_client", "level_client", "voice_client", "services", "delta_update", "cv_store", "boil_archive", "fracture_lab", "approach_advice", "cv_pipeline", "model_check", "boil_anomaly", "other_plants", "cam_events", "cam_monitor", "cam_report", "sysmon", "motion_sync", "camera_core.mjpeg", "host_load", "perf_stats", "day_capture", "enroll_client", "data_pack",
     "updater", "update_health", "auto_update", "autostart", "diag", "net_diag", "console_guard", "sqlite_guard", "crash_report", "crash_guard", "app", "mvsdk",
-    "scan_service", "scan_grab", "ui_store", "preview_cache", "multi_config",
+    "scan_service", "scan_grab", "ui_store", "preview_cache", "multi_config", "auth",
 ]
 THIRD_PARTY = ["cv2", "numpy", "fastapi", "starlette", "uvicorn", "pymodbus", "harvesters", "genicam",
                "pydantic", "multipart", "asyncua", "asyncua.sync", "cryptography"]
@@ -467,7 +467,7 @@ def _manager_singleton():
 # 3. Веб-слой (ASGI напрямую, без сети и без lifespan)
 # =====================================================================================
 
-PAGES = ["/", "/camera", "/rtsp", "/multi", "/network", "/microscope", "/scan"]
+PAGES = ["/", "/camera", "/rtsp", "/multi", "/network", "/microscope", "/scan", "/monitor"]
 
 # Безопасные read-only эндпоинты: не трогают камеру/плату/сеть/файлы вне песочницы.
 # Всё остальное (сеттеры, стримы, update/*, cams, cv/analyze, cv/model …) сознательно НЕ вызывается.
@@ -522,6 +522,54 @@ def _static_served():
 
 for _p in SAFE_API:
     check("Веб", "API GET %s" % _p)(_make_api_get_check(_p))
+
+
+@check("Веб", "настоящий uvicorn по HTTP (как в exe, без lifespan): страница, статика, API и 404 через сокет, затем остановка")
+def _real_http_server():
+    # остальные веб-проверки зовут приложение через ASGI напрямую; здесь — настоящий сервер и сокет внутри ТОГО ЖЕ (в exe — замороженного)
+    # окружения: ловит то, чего ASGI не видит (uvicorn/httptools не вошли в сборку, ws="none", статика не отдаётся по сети).
+    # lifespan выключен: камеры, плата, мониторинг и автообновление не стартуют; без системного прокси (на Server он перехватывает 127.0.0.1)
+    import urllib.error
+    import urllib.request
+    import uvicorn
+    import app as web
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    srv = uvicorn.Server(uvicorn.Config(web.app, host="127.0.0.1", port=port, lifespan="off", ws="none", log_config=None))   # log_config=None: Tee-stdout SelfCheck ломает цветной форматтер uvicorn
+    th = threading.Thread(target=srv.run, name="selfcheck-http", daemon=True)
+    th.start()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def get(path):
+        try:
+            with opener.open("http://127.0.0.1:%d%s" % (port, path), timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    try:
+        for _ in range(100):
+            if srv.started or not th.is_alive():
+                break
+            time.sleep(0.1)
+        assert srv.started, "uvicorn не поднялся за 10 с"
+        st, body = get("/api/version")
+        assert st == 200 and json.loads(body.decode("utf-8")).get("app"), "/api/version: HTTP %s" % st
+        st, body = get("/")
+        assert st == 200 and b"<html" in body.lower(), "/: HTTP %s" % st
+        refs = sorted({f for fs in _html_static_refs().values() for f in fs})
+        assert refs, "в страницах нет ссылок на /static"
+        for f in (refs[0], refs[-1]):
+            st, body = get(f)
+            assert st == 200 and body, "%s: HTTP %s" % (f, st)
+        st, _ = get("/api/selfcheck/nope")
+        assert st == 404, "несуществующий адрес: HTTP %s" % st
+    finally:
+        srv.should_exit = True
+        th.join(10)
+    assert not th.is_alive(), "uvicorn не остановился за 10 с"
+    return "порт %d, остановлен" % port
 
 
 @check("Веб", "несуществующий адрес даёт 404 (роутер жив)")

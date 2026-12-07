@@ -27,6 +27,9 @@ LESSONS = {
     "gauge": {"clips": {"main": "gauge.mp4"}, "start": "main", "zones": ("gate", "tube"), "camera": ()},
     "kiln": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "yes", "zones": ("motion", "presence"), "camera": ()},
     "shafts": {"clips": {"main": "shafts.mp4"}, "start": "main", "zones": ("cycle",), "camera": (), "groups": ("mirror",)},
+    # лента по клеткам; «секунды в минуте» — группа worktimer, которую заводит сама разметка ленты
+    "belt": {"clips": {"empty": "belt_empty.mp4", "still": "belt_still.mp4", "move": "belt_move.mp4"}, "start": "move", "zones": ("belt",), "camera": (),
+             "groups": ("worktimer",)},
 }
 
 

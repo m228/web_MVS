@@ -208,6 +208,18 @@ def test_shafts_lesson_keeps_mirror_group_without_plc():
     assert "groups" not in motion_trainer.clean_zones({"cameras": [{"id": "rtsp_train", "zones": [], "groups": groups}]}, "zone")[1]
 
 
+def test_belt_lesson_keeps_belt_and_seconds_group_without_plc():
+    belt = {"id": "belt1", "type": "belt", "points": [[390, 16], [784, 22], [885, 626], [237, 620]], "cols": 12, "rows": 16,
+            "out": {"kind": "holding", "address": 7, "value": "fill"}}
+    other = {"id": "z1", "type": "motion", "points": [[0, 0], [10, 0], [10, 10]], "out": {"kind": "coils", "address": 1}}
+    groups = [{"id": "sec1", "type": "worktimer", "zones": ["belt1"], "window_s": 60, "scale": 60, "out": {"kind": "holding", "address": 8}},
+              {"id": "m1", "type": "mirror", "zones": ["belt1"]}]
+    zones, extra = motion_trainer.clean_zones({"cameras": [{"id": "rtsp_train", "zones": [belt, other], "groups": groups}]}, "belt")
+    assert [(z["id"], z["out"]) for z in zones] == [("belt1", None)]
+    assert [(g["id"], g["out"]) for g in extra["groups"]] == [("sec1", None)]
+    assert belt["out"]["address"] == 7                      # присланный конфиг не испорчен
+
+
 def test_lesson_files_are_the_ones_the_pack_gives():
     assert {k: sorted(v["clips"].values()) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items()}
     assert json.loads((ROOT / "component_versions.json").read_text(encoding="utf-8"))["motion"]

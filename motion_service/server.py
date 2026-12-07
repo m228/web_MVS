@@ -101,8 +101,8 @@ class RingLog(logging.Handler):
 
 
 # «Мягкие» поля зоны-стакана: движок читает их из конфига на каждом кадре, поэтому смена не требует перезапуска камеры (иначе каждая правка порога
-# = переподключение потока и ~20 с «считаю движение» с 65535 в ПЛК). Геометрия (центр, радиус, ядро), эталоны, вывод в ПЛК, mv_on — перезапуск как раньше.
-HOT_CLARITY_KEYS = ("t_turb", "t_dirty", "hyst", "hold_s", "smooth_s", "glare_pct", "off_max", "mv_hi", "mv_lo", "mv_win_s", "mv_smooth_s", "mv_hold_s", "label", "name")
+# = переподключение потока и ~10 с «проверяю, есть ли сок» с 65535 в ПЛК). Геометрия (центр, радиус, ядро), эталоны, вывод в ПЛК, rough_on — перезапуск.
+HOT_CLARITY_KEYS = ("t_turb", "t_dirty", "hyst", "hold_s", "smooth_s", "glare_pct", "off_max", "rough_hi", "rough_lo", "rough_smooth_s", "rough_hold_s", "label", "name")
 # То же у уровнемеров: подбор цвета пипеткой и допуска не должен рвать поток и сбрасывать удерживаемое значение. Разметка и направление — перезапуск.
 HOT_GAUGE_KEYS = ("name", "smooth", "hold_s", "min_area", "flip", "red_hsv", "red_more", "red_not", "fill_colors", "empty_colors", "tol", "min_quality")
 

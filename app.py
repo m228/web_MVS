@@ -1880,6 +1880,15 @@ async def voice_model_upload(request: Request, name: str = "model.pt"):
     return res
 
 
+@app.post("/api/voice/kilns")
+def voice_kilns(req: dict = Body(...)):
+    """Какая камера слушает какую печь (панель «КЗ» → звук). Пусто — камера работает как раньше."""
+    res = voice_client.kilns_set(_voice_url(), req.get("cameras") or {})
+    log_event("voice", "Печи по камерам звука: %s — %s" % (req.get("cameras"), "ошибка: %s" % res["error"] if "error" in res else "ок"),
+              "warn" if "error" in res else "info")
+    return res
+
+
 @app.post("/api/voice/model/load")
 def voice_model_load(req: dict = Body(...)):
     """Загрузить другую уже лежащую в model\\ модель (по имени файла)."""

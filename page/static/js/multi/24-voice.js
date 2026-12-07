@@ -200,12 +200,32 @@ async function voiceTrendRefresh(force) {
   document.querySelectorAll('#mdBody canvas[data-voicechart]').forEach(voiceDraw);
 }
 
+// какая печь слышна этой камере: «своя» — для печи микрофон главный; «слышит» — печь соседа, которую он слышит громко (подтверждает и отсеивает её звуки)
+function voiceKilnHtml(cid, a) {
+  const cam = ((VOICE.state && VOICE.state.cameras) || []).find((c) => c.id === cid) || {};
+  const opts = (v) => ['', '1', '2'].map((k) => `<option value="${k}"${String(v || '') === k ? ' selected' : ''}>${k ? 'печь ' + k : '—'}</option>`).join('');
+  return `<span class="md-lbl">печь</span><select ${a} data-f="kiln_own" title="Печь, для которой этот микрофон главный. «—» — камера работает сама по себе, как раньше">${opts(cam.kiln)}</select>
+    <span class="md-lbl">слышит</span><select ${a} data-f="kiln_hears" title="Печь соседа, которую этот микрофон слышит громко (по ней подтверждает и отсеивает чужие звуки). «—» — не слышит">${opts(cam.hears)}</select>`;
+}
+
+async function voiceKilnSave(cid, field, value) {
+  const cams = {};
+  for (const c of (VOICE.state && VOICE.state.cameras) || []) if (c.kiln || c.hears) cams[c.id] = { kiln: c.kiln || null, hears: c.hears || null };
+  cams[cid] = { ...(cams[cid] || { kiln: null, hears: null }), [field]: value ? Number(value) : null };
+  VOICE.msg = 'печи: сохраняю…';
+  voicePaint();
+  const r = await mvApi('/api/voice/kilns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cameras: cams }) });
+  VOICE.msg = r && r.status === 'ok' ? '✓ печи сохранены' : 'Печи не сохранились: ' + ((r && (r.error || r.detail)) || 'нет ответа');
+  voiceRefresh(true);
+}
+
 function mdVoiceHtml(cam) {
   const c = escapeHtml(cam.id), a = `data-md="snd" data-cam="${c}"`;
   return `<div class="md-voice" data-voice="${c}">
         <div class="md-zone__row"><span class="md-lbl">распознавание</span>${mdHelp(VOICE_HELP)}</div>
         <div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="voice_pick">Модель…</button><button type="button" class="btn-secondary md-x" ${a} data-f="voice_csv">CSV</button>
           <input type="file" accept=".pt" hidden ${a} data-f="voice_file" /></div>
+        <div class="md-zone__row">${voiceKilnHtml(cam.id, a)}</div>
         <div class="md-voice__body">${voiceBody(cam.id)}</div>
         <div class="md-shift" data-shift="${c}">${voiceReportHtml(cam.id)}</div>
         <div class="md-pack" data-pack="${c}">${packHtml(cam.id)}</div>
@@ -223,6 +243,8 @@ function voiceBody(cid) {
   if (s.error) out += line(s.error, 'md-snd-err');
   else if (cam && !cam.ok) out += line(cam.error || cam.state, 'md-snd-err');
   else if (cam && cam.state !== 'слушаю') out += line(cam.state, 'md-snd-cnt');
+  if (cam && cam.kiln) out += line('микрофон печи ' + cam.kiln + (cam.hears ? ' · слышит и печь ' + cam.hears : ''), 'md-snd-cnt');       // привязка камера → печь (data\kilns.json)
+  if (cam && cam.mic_fail) out += line('микрофон не слышит: ' + cam.mic_fail, 'md-snd-err');       // два микрофона печей (voice_service/kilns.py)
   const old = (VOICE.events[cid] || []).filter((e) => !VOICE_HIDDEN.includes(e.cls)).reverse(), kinds = voiceKinds(old);   // пары соседа — от старых к новым
   const list = old.map((e, i) => voiceTime(e.ts) + ' · ' + voiceName(kinds[i], cid) + ' · ' + Math.round(e.conf * 100) + ' %').reverse().slice(0, 5);
   return out + list.map((text, i) => line(text, i ? 'md-snd-cnt' : 'md-voice__last')).join('');
@@ -425,6 +447,7 @@ function mdOnVoice(t) {
     voiceTrendRefresh(true);
     return true;
   }
+  if (f === 'kiln_own' || f === 'kiln_hears') { voiceKilnSave(t.dataset.cam, f === 'kiln_own' ? 'kiln' : 'hears', t.value); return true; }
   if (f === 'voice_pick') { t.parentElement.querySelector('input[type="file"]')?.click(); return true; }
   if (f === 'voice_file') { const file = t.files && t.files[0]; t.value = ''; voiceUpload(file); return true; }
   if (f === 'voice_csv') { window.location.href = '/api/voice/events.csv'; return true; }

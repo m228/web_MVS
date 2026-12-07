@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-_FIELDS = ("id", "ts", "camera", "camera_name", "cls", "conf", "probs", "peak_db", "dur_s", "model")
+_FIELDS = ("id", "ts", "camera", "camera_name", "cls", "conf", "probs", "peak_db", "dur_s", "model", "info")
 
 
 def _num(v) -> str:
@@ -26,14 +26,28 @@ class Store:
         self._c.execute("PRAGMA journal_mode=WAL")
         self._c.execute("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, camera TEXT NOT NULL, "
                         "camera_name TEXT, cls TEXT NOT NULL, conf REAL NOT NULL, probs TEXT NOT NULL, peak_db REAL, dur_s REAL, model TEXT)")
+        if "info" not in {r[1] for r in self._c.execute("PRAGMA table_info(events)")}:
+            self._c.execute("ALTER TABLE events ADD COLUMN info TEXT")        # JSON: confirmed / was / reason (объединение микрофонов, kilns.py)
         self._c.execute("CREATE INDEX IF NOT EXISTS events_ts ON events (ts)")
         self._c.execute("CREATE TABLE IF NOT EXISTS beats (camera TEXT NOT NULL, minute INTEGER NOT NULL, PRIMARY KEY (camera, minute))")
         self._c.commit()
 
-    def add(self, ts: float, camera: str, camera_name: str, cls: str, conf: float, probs: dict, peak_db: float, dur_s: float, model: str):
+    def add(self, ts: float, camera: str, camera_name: str, cls: str, conf: float, probs: dict, peak_db: float, dur_s: float, model: str, info: Optional[dict] = None) -> int:
         with self._lock:
-            self._c.execute("INSERT INTO events (ts, camera, camera_name, cls, conf, probs, peak_db, dur_s, model) VALUES (?,?,?,?,?,?,?,?,?)",
-                            (ts, camera, camera_name, cls, conf, json.dumps(probs, ensure_ascii=False), peak_db, dur_s, model))
+            cur = self._c.execute("INSERT INTO events (ts, camera, camera_name, cls, conf, probs, peak_db, dur_s, model, info) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                  (ts, camera, camera_name, cls, conf, json.dumps(probs, ensure_ascii=False), peak_db, dur_s, model,
+                                   json.dumps(info, ensure_ascii=False) if info else None))
+            self._c.commit()
+            return cur.lastrowid
+
+    def add_info(self, row: int, patch: dict):
+        """Дописать в info записанного события (например, «подтверждено вторым микрофоном»)."""
+        with self._lock:
+            old = self._c.execute("SELECT info FROM events WHERE id=?", (row,)).fetchone()
+            if old is None:
+                return
+            info = {**json.loads(old[0] or "{}"), **patch}
+            self._c.execute("UPDATE events SET info=? WHERE id=?", (json.dumps(info, ensure_ascii=False), row))
             self._c.commit()
 
     def beat(self, camera: str, ts: float):
@@ -65,7 +79,7 @@ class Store:
             rows = self._c.execute(sql + " ORDER BY ts DESC, id DESC LIMIT ?", args + [max(1, min(int(limit), 1000))]).fetchall()
         out = [dict(zip(_FIELDS, r)) for r in rows]
         for r in out:
-            r["probs"] = json.loads(r["probs"])
+            r["probs"], r["info"] = json.loads(r["probs"]), json.loads(r["info"] or "{}")
         return out
 
     def history(self, camera: str, since: float, limit: int = 30000) -> list:

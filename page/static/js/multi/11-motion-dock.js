@@ -871,6 +871,7 @@ function mdOnCamera(t, cam) {
     else if (f === 'hw_accel') cam[f] = t.value;
     else if (f === 'substream') cam[f] = t.value === '1';
     else if (f === 'row') cam.row = t.value;
+    else if (f === 'row_mirror') cam.row_mirror = t.checked;
     else cam[f] = parseFloat(t.value) || 0;
   }, f === 'skind' || f === 'row');
 }

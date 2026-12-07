@@ -279,7 +279,7 @@ function drawMotionTile(index) {
     const mirrors = ((st && st.groups) || []).filter((lg) => lg.type === 'mirror').length;
     ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
     prs.forEach((p, k) => {
-      const txt = p.short + (p.valid ? '   Δ ' + shSgn(p.angle_diff, 1) + '°   Δv ' + shSgn(p.rpm_diff, 2) : '   —');
+      const txt = shPairLabel(p) + (p.valid ? '   Δ ' + shSgn(p.angle_diff, 1) + '°   Δv ' + shSgn(p.rpm_diff, 2) : '   —');
       const y = 26 + mirrors * 24 + 16 + k * 17;
       ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(txt, g.w / 2, y);
       ctx.fillStyle = !p.valid || problem || p.stale ? '#9ca3af' : (p.alarm_angle || p.alarm_rpm) ? '#f87171' : '#e5e7eb'; ctx.fillText(txt, g.w / 2, y);       // stale — кадры камер в очереди, Δ недостоверна
@@ -452,7 +452,7 @@ function mvRodUse(lz) {
 
 // название вала на кадре: код ряда (НЛВ…) или «Вал N»; прежние имена «Вал левый / правый» не показываем
 function mvRodName(z, cam, sh) {
-  if (sh) return sh.short;
+  if (sh) return shLabel(sh);
   if (!/^вал\s+(левый|правый)$/i.test(z.name || '')) return z.name;
   const rods = cam.zones.filter((q) => q.type === 'cycle');
   return 'Вал ' + (rods.indexOf(z) + 1);

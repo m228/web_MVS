@@ -7,6 +7,7 @@
   <link rel="icon" href="/static/icon/maxvision.svg" />
   <link rel="stylesheet" href="/static/style.css" />
   <link rel="stylesheet" href="/static/brand.css" />
+  <link rel="stylesheet" href="/static/hints.css" />
   <script src="/static/js/logger.js"></script>
   <script src="/static/js/theme.js"></script>
   <script src="/static/js/brand.js" defer></script>
@@ -31,6 +32,7 @@
               <span id="plcConn" class="micro-conn-txt">ПЛК…</span>
             </span>
             <span class="micro-hero__utils">
+              <button type="button" id="hintsBtn" class="hint-btn" aria-pressed="false" title="Подсказки по странице: наведи на кружок или блок (клавиша «?»)"><span class="hint-btn__ico" aria-hidden="true">?</span>Подсказки</button>
               <label class="micro-check micro-hero__util" title="После перезапуска ПК приложение само откроет микроскоп, подключит камеру и включит «Автомат» (цикл продолжится).">
                 <input type="checkbox" id="cycleAutostartToggle" />
                 <span class="micro-check__text">Автостарт цикла</span>
@@ -1362,6 +1364,7 @@
       <script src="/static/js/microscope/07-video.js"></script>
       <script src="/static/js/microscope/08-compare.js"></script>
       <script src="/static/js/microscope/04-init.js"></script>
+      <script src="/static/js/hints.js" data-page="microscope" defer></script>
     </main>
   </div>
 </body>

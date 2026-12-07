@@ -37,6 +37,14 @@
    "size": 6017242,
    "sha256": "6d3ad0601c08a66ae4b92d8c515e1ffdd319a656731724749014e1cecb299e59"
   },
+  "shaft_full.mp4": {
+   "size": 1521548,
+   "sha256": "fe53607d1407446fa0905d7d6a3c2b3269fab2c53fadeac4cd5261281ed344c1"
+  },
+  "shaft_empty.mp4": {
+   "size": 2289529,
+   "sha256": "545a559ce7d8ede47ab4e3d7d00458bf979f4f2fac95dec76c6cbf8e64628dd9"
+  },
   "micro_a.zip": {
    "size": 16064181,
    "sha256": "406e11aff34f561e215e427f5138dc97670b72722179233368b062998bd01c75"

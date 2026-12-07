@@ -239,4 +239,4 @@ def test_lessons_reference_existing_page_elements_and_menu_order():
             assert attr.replace('="', '="') in html, (name, attr)
     sections = (base / "lessons.js").read_text(encoding="utf-8")
     order = re.findall(r"id: '([a-z]+)'", sections.split("TRAINER_SECTIONS")[1])
-    assert order[:5] == ["shapes", "zone", "belt", "juice", "gauge"] and order[-1] == "exam"
+    assert order[:6] == ["shapes", "zone", "pulp", "belt", "juice", "gauge"] and order[-1] == "exam"

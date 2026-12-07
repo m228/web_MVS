@@ -5470,6 +5470,8 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .mk-row select, .mk-row input[type=text], .mk-row input[type=number] { background: var(--input-bg); border: 1px solid var(--input-border); color: var(--text); border-radius: 6px; padding: 4px 8px; font: inherit; }
 .mk-row input[type=number] { width: 64px; text-align: center; }
 .mk-row em { font-style: normal; min-width: 38px; text-align: right; }
+/* поля окна разметки под размер подписей: общий min-height 48px делал поле втрое выше надписи */
+.mk-side select, .mk-side input[type=text], .mk-side input[type=number] { min-height: 30px; height: 30px; box-sizing: border-box; font-size: 13px; }
 .mk-row > .md-x { flex: none; }
 .mk-row > .md-x.on { background: var(--accent); color: var(--accent-contrast, #fff); }
 .mk-swatches { display: flex; flex: 1; flex-wrap: wrap; gap: 5px; }

@@ -1,4 +1,5 @@
-// Урок «Стаканы сока»: круги на семи стаканах, эталоны «чистый» и «грязный», проверка по всем стаканам.
+// Урок «Стаканы сока»: показ, а не разметка. Семь кружков стоят заранее. Сначала смотрим, как выглядит прозрачный, мутный и грязный сок,
+// потом снимаем два эталона, проходим по настройкам карточки (подсказки по наведению) и проверяем решение по всем стаканам.
 // Разметка эталона — по ролику 19.11: стаканы 2, 3, 4, 7 прозрачные, 1 и 5 мутные, 6 грязный (разметка Макса).
 (() => {
   const CAM = 'rtsp_train';
@@ -49,6 +50,38 @@
   const hasDirty = () => { const c = cam(); return !!(c && Array.isArray(c.clarity_shift) && c.clarity_shift[0] > 20 && saved()); };
   const matched = () => REF.filter((_, i) => state(cup(i + 1)) === TRUE[i]).length;
 
+  // семь кружков ставятся заранее: ученик разметку стаканов не рисует, а изучает результат
+  function seed() {
+    const t = setInterval(() => {
+      const c = cam();
+      if (!c || typeof mdEdit !== 'function' || typeof mdRodRadius !== 'function') return;
+      clearInterval(t);
+      if (cups().length) return;
+      mdEdit(() => {
+        const fs = [1200, 440];
+        c.frame_size = fs;
+        REF.forEach((p, i) => c.zones.push({
+          id: 'j' + (i + 1), name: 'Стакан ' + (i + 1), enabled: true, type: 'clarity', metric: 'flow', points: [],
+          on: 0, off: 0, invert: false, track_flow: false, smooth: 15, frames_to_on: 1, frames_to_off: 1, blur: 0, flicker_comp: false, out: null,
+          center: p.slice(), radius: mdRodRadius(fs, 2),
+          core: 0.7, glare_pct: 10, off_max: 1, clean: null, dirty: null, dirty_mode: 'shared',
+          t_turb: JC_T_TURB, t_dirty: JC_T_DIRTY, hyst: 2, scale: 2,
+        }));
+      }, true);
+    }, 300);
+  }
+  // подписи поверх выбранных стаканов: { номер: [0 прозрачный | 1 мутный | 2 грязный, слово] }
+  function shown(map) {
+    const c = cam();
+    if (!c) return [];
+    return Object.keys(map).map((no) => {
+      const z = cup(Number(no));
+      if (!z) return null;
+      const ring = [...Array(20)].map((_x, k) => [z.center[0] + z.radius * 1.5 * Math.cos(k * Math.PI / 10), z.center[1] + z.radius * 1.5 * Math.sin(k * Math.PI / 10)]);
+      const pts = window.TRAINER_UI.onScreen(ring, c);
+      return pts ? { pts, kind: KIND[map[no][0]], text: map[no][1], small: true, row: Number(no) % 2 } : null;
+    }).filter(Boolean);
+  }
   // кружок стакана поверх камеры и слово под ним
   function marks(only) {
     const c = cam();
@@ -71,52 +104,36 @@
   };
   const pointRef = (no, f) => () => (MD.tab !== 'juice' ? juiceTab() : buttonOf(no, f));
 
+  const read = 6;                                      // секунд на чтение: «Далее» откроется не раньше
+  const wait = (ctx) => 'читайте, ещё ' + Math.max(0, Math.ceil(read - ctx.sinceStep)) + ' с';
   const steps = [
     {
       title: 'Что будем делать',
-      text: 'Семь стаканов с соком. Научим программу различать прозрачный, мутный и грязный. Нажмите «Далее».',
-      why: 'Это запись с завода вместо камеры. Настоящие настройки и ПЛК тренажёр не трогает.',
+      text: 'Семь стаканов с соком. Посмотрим, как программа отличает прозрачный сок от мутного и грязного, и снимем два эталона.',
+      why: 'Это запись с завода вместо камеры. Кружки на стаканах уже стоят: разметку стаканов этот урок не показывает, его суть в эталонах и оценке.',
       target: () => [[tile(), 'учебная камера: стаканы']],
     },
     {
       title: 'Откройте панель КЗ', text: 'Нажмите кнопку КЗ в меню камеры.',
-      why: 'В этой панели разметка, эталоны и графики.',
+      why: 'В этой панели эталоны, настройки стаканов и графики.',
       target: () => [[byId('multiMotionBtn'), 'кнопка КЗ']], point: () => byId('multiMotionBtn'), done: () => MV.dockOpen,
     },
     {
-      title: 'Откройте разметку стаканов', text: 'Нажмите «Разметить», потом слева вверху «Цветомер».',
-      why: 'У цветомера своя разметка: не многоугольник, а кружок на каждом стакане.',
-      target: () => (!MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), '«Цветомер»']]),
-      point: () => (!MD.mark ? byId('mdMark') : kindTab()), done: () => marking() || cups().length > 0,
+      title: 'Откройте вкладку «Сок»', text: 'Во вкладке «Сок» по строке на каждый стакан.',
+      why: 'Здесь по стакану видна мутность от 0 до 100, эталоны и настройки.',
+      target: () => [[juiceTab(), 'вкладка «Сок»']], point: juiceTab, done: () => MD.tab === 'juice' && cups().length > 0,
     },
     {
-      title: 'Отметьте семь стаканов',
-      text: 'Кликните в середину каждого стакана, по порядку слева направо. Ошиблись — правой кнопкой уберите последний.',
-      why: 'Программа смотрит только на цвет внутри кружка. Борт стакана и пена исказят цвет.',
-      example: { dots: REF, r: 28 },
-      target: () => {
-        if (cups().length) return [[tile(), 'стаканы добавлены']];
-        if (!marking()) return !MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), '«Цветомер»']];
-        const n = MD.mark.pts.length;
-        return n >= 7 && !markProblem() ? [[byId('mmStage'), 'все семь на месте']] : [[byId('mmStage'), n ? 'отмечено ' + n + ' из 7' : 'кликайте в середину стаканов']];
-      },
-      point: () => {
-        if (cups().length) return null;
-        if (!marking()) return !MD.mark ? byId('mdMark') : kindTab();
-        const n = MD.mark.pts.length;
-        if (n >= 7) return markProblem() ? byId('mmUndo') : null;
-        const [x, y] = REF[n];
-        return { path: [[x + 90, y + 110], [x, y]], lead: true };
-      },
-      done: () => (cups().length ? !cupsProblem() : marking() && MD.mark.pts.length === 7 && !markProblem()),
-      status: () => (cups().length ? cupsProblem() || 'все семь на месте' : markProblem()),
+      title: 'Прозрачный сок', text: 'Смотрите на стакан 2: сок в нём прозрачный. Это «чистый»: дно и стенки видны насквозь.',
+      why: 'У прозрачного сока ровный цвет без мути. По нему программа получает точку «чисто» на шкале мутности.',
+      target: () => [[tile(), 'стакан 2: прозрачный']], watch: () => shown({ 2: [0, 'ПРОЗРАЧНЫЙ'] }),
+      done: (ctx) => ctx.sinceStep >= read, status: wait, pause: 500,
     },
     {
-      title: 'Добавьте стаканы', text: 'Нажмите «Добавить стаканы: 7».',
-      why: 'Пока не нажато, кружки не сохранены.',
-      target: () => (cups().length ? [[tile(), 'на камере появились кружки']] : [[byId('mmOk'), 'нажмите']]),
-      point: () => (cups().length ? null : byId('mmOk')), done: () => added() && saved(),
-      status: () => (!cups().length ? 'стаканы ещё не добавлены' : cupsProblem() ? cupsProblem() + '. Удалите лишние на вкладке «Сок» и разметьте заново' : 'сохраняется…'),
+      title: 'Мутный и грязный сок', text: 'Теперь стаканы 1 и 5: сок мутный, свет проходит хуже. А в стакане 6 сок грязный, почти непрозрачный.',
+      why: 'Между «чистым» и «грязным» лежит вся шкала. Чем мутнее сок, тем сильнее его цвет отличается от «чистого», по этому и считается число.',
+      target: () => [[tile(), 'стаканы 1, 5 и 6']], watch: () => shown({ 1: [1, 'МУТНЫЙ'], 5: [1, 'МУТНЫЙ'], 6: [2, 'ГРЯЗНЫЙ'] }),
+      done: (ctx) => ctx.sinceStep >= read, status: wait, pause: 500,
     },
     {
       title: 'Эталон «чистый»',
@@ -143,6 +160,15 @@
       },
     },
     {
+      title: 'Что есть в строке стакана', text: 'В строке стакана: число мутности, кнопки «чистый» и «грязный», шестерёнка с настройками. Наведите мышь на любой значок: появится подсказка.',
+      why: 'Настройки здесь только для знакомства, менять в уроке ничего не надо. Шестерёнка открывает положение кружка, отбор точек и вывод в ПЛК.',
+      target: () => {
+        const z = cup(CLEAN_NO), row = rowOf(CLEAN_NO);
+        return z && row ? [[row.querySelector('.jc-v'), 'мутность 0–100'], [buttonOf(CLEAN_NO, 'clean'), '«чистый»'], [buttonOf(CLEAN_NO, 'dirty'), '«грязный»'], [buttonOf(CLEAN_NO, 'gear'), 'настройки']] : [[juiceTab(), 'вкладка «Сок»']];
+      },
+      done: (ctx) => ctx.sinceStep >= read + 4, status: (ctx) => 'наведите мышь на значки, ещё ' + Math.max(0, Math.ceil(read + 4 - ctx.sinceStep)) + ' с', pause: 500,
+    },
+    {
       title: 'Проверка по всем стаканам',
       text: 'Под каждым стаканом написано, что решила программа. Подождите: она сглаживает цвет и не меняет решение сразу.',
       why: 'Так проверяют настройку: сравнить слова программы с тем, что видите сами. Здесь 1 и 5 мутные, 6 грязный, остальные прозрачные.',
@@ -158,5 +184,5 @@
     },
   ];
 
-  window.TRAINER_LESSONS.juice = { title: 'Стаканы сока', frame: [1200, 440], aspect: '1200 / 520', clips: { main: 'на ролике: семь стаканов с соком' }, steps };
+  window.TRAINER_LESSONS.juice = { title: 'Стаканы сока', frame: [1200, 440], aspect: '1200 / 520', clips: { main: 'на ролике: семь стаканов с соком' }, steps, start: seed };
 })();

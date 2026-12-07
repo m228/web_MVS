@@ -21,7 +21,7 @@
   const mark = () => (MD.mark && MD.mark.gauge ? MD.mark : null);
   const markFs = (m) => [m.fw || 640, m.fh || 680];
   const markRuler = () => { const m = mark(); return m && m.ruler ? rulerProblem(scale(m.ruler, markFs(m))) : null; };
-  const markTrack = () => { const m = mark(); return m && m.ruler && m.pts.length >= 2 ? trackProblem(scale(ggShape(m.pts), markFs(m))) : null; };
+  const markTrack = () => { const m = mark(); return m && m.ruler && m.pts.length >= (m.gs === 'poly' ? 3 : 2) ? trackProblem(scale(ggShape(m.pts), markFs(m))) : null; };
   const zoneProblem = () => {
     const z = zone(), c = cam();
     if (!z) return 'уровнемер ещё не добавлен';
@@ -72,8 +72,15 @@
       status: () => { const m = mark(); return !m ? 'окно разметки закрыто' : m.ruler ? markRuler() || 'линейка годится' : 'углов: ' + m.pts.length + ' из 4'; },
     },
     {
+      title: 'Форма зоны', text: 'Под видом разметки выберите «Ломаная».',
+      why: 'Зону хода указателя можно обвести прямоугольником (два клика) или ломаной (от трёх точек). Ломаная годится всегда, в том числе когда рейка наклонена, поэтому учимся ей.',
+      target: () => (zone() ? [[tile(), 'уровнемер добавлен']] : mark() ? [[byId('mmGShape'), 'выберите «Ломаная»']] : [[byId('mdMark'), 'снова откройте разметку']]),
+      point: () => (zone() ? null : mark() ? (mark().gs === 'poly' ? null : document.querySelector('#mmGShape [data-ggs="poly"]')) : byId('mdMark')),
+      done: () => !!zone() || !!(mark() && mark().ruler && mark().gs === 'poly'),
+    },
+    {
       title: 'Обведите ход указателя',
-      text: 'Два клика по диагонали: узкая полоса справа от рейки, где ходит красная стрелка, на всю её высоту. Красный бантик на трубе не захватывайте.',
+      text: 'Четыре клика по углам узкой полосы справа от рейки, где ходит красная стрелка, на всю её высоту. Красный бантик на трубе не захватывайте.',
       why: 'Программа ищет красное пятно только в этой зоне. Всё красное внутри неё она может принять за указатель.',
       example: TRACK,
       target: () => (zone() ? [[tile(), 'уровнемер добавлен']] : mark() ? [[byId('mmStage'), 'полоса хода указателя']] : [[byId('mdMark'), 'снова откройте разметку']]),
@@ -81,11 +88,11 @@
         if (zone()) return null;
         const m = mark();
         if (!m) return byId('mdMark');
-        if (m.pts.length >= 2) return markTrack() ? byId('mmUndo') : null;
-        return UI.tap(m.pts.length ? TRACK[2] : TRACK[0]);
+        if (m.pts.length >= 3) return markTrack() ? byId('mmUndo') : null;
+        return UI.tap(TRACK[m.pts.length]);
       },
-      done: () => !!zone() || markTrack() === '',
-      status: () => { const m = mark(); return !m ? 'окно разметки закрыто' : m.pts.length < 2 ? 'точек: ' + m.pts.length + ' из 2' : markTrack() || 'зона годится'; },
+      done: () => !!zone() || (!!mark() && mark().pts.length >= 3 && markTrack() === ''),
+      status: () => { const m = mark(); return !m ? 'окно разметки закрыто' : m.pts.length < 3 ? 'точек: ' + m.pts.length + ' (нужно от трёх)' : markTrack() || 'зона годится'; },
     },
     {
       title: 'Сохраните', text: 'Нажмите «Готово».', why: 'Пока не нажато, разметка не сохранена.',

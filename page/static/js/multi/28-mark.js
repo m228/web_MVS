@@ -217,6 +217,8 @@ function mdMarkUi() {
       const gk = m.glass ? 'glass' : m.gk;
       mdEl('mmGauge').querySelectorAll('[data-ggk]').forEach((b) => { b.classList.toggle('on', b.dataset.ggk === gk); b.disabled = (!!m.replace || !!m.edit) && b.dataset.ggk !== gk; });
       mdEl('mmDirBox').hidden = !(m.gauge && m.gk === 'tube');
+      mdEl('mmGShape').hidden = !(m.gauge && !m.edit && (m.gk === 'tube' || m.ruler));      // форма зоны: прямоугольник или ломаная
+      mdEl('mmGShape').querySelectorAll('[data-ggs]').forEach((b) => b.classList.toggle('on', (m.gs || 'rect') === b.dataset.ggs));
       if (m.gauge) mdEl('mmDir').value = m.dir;
     }
     mdEl('mmRodBox').hidden = !(m.rods || m.juice);
@@ -600,6 +602,7 @@ function mkClick(e) {
     if ((m.shape === 'circle' || m.shape === 'rect') && m.pts.length === 2) m.closed = !!mkContour(m.shape, m.pts) || (m.pts.pop(), false);
     if (m.shape === 'quad' && m.pts.length === 4) { m.closed = true; m.pts = blOrder(m.pts); }
   } else {
+    if (m.gauge && (m.gk === 'tube' || m.ruler) && !m.edit && (m.gs || 'rect') === 'rect' && m.pts.length >= 2) return;     // прямоугольник — ровно два клика
     m.pts.push(p);
     if (m.gauge) ggMarkClicked(m);
   }
@@ -903,9 +906,10 @@ function mkInit() {
     else if (d.mmM) { if (m.mm.has(d.mmM)) m.mm.delete(d.mmM); else m.mm.add(d.mmM); m.pip = false; mdMarkUi(); }
     else if (d.mmShape) { if (m.shape !== d.mmShape) { Object.assign(m, { shape: d.mmShape, pts: [], closed: false, empty: null, moved: true }); mdMarkUi(); } }
     else if (d.mmArea) { m.area = d.mmArea; mdMarkUi(); }
+    else if (d.ggs) { if (m.gauge && (m.gs || 'rect') !== d.ggs) { m.gs = d.ggs; m.pts = []; m.cursor = null; mdMarkUi(); } }
     else if (d.ggk) {                                             // вид уровнемера: смена начинает разметку заново
       if (d.ggk === 'glass') mdMarkSetKind('glass');
-      else { if (!m.gauge) mdMarkSetKind('gauge'); Object.assign(m, { gk: d.ggk, pts: [], ruler: null, cursor: null, dirTouched: false, dir: 'up' }); mdMarkUi(); }
+      else { if (!m.gauge) mdMarkSetKind('gauge'); Object.assign(m, { gk: d.ggk, gs: 'rect', pts: [], ruler: null, cursor: null, dirTouched: false, dir: 'up' }); mdMarkUi(); }
     } else if (d.mmEdit) mkEdit(d.mmEdit);
     else if (d.mmSample) { m.samples.splice(Number(d.mmSample), 1); mdMarkUi(); }
     else if (b.id === 'mmPip') { m.pip = !m.pip; mdMarkUi(); mdLoadMarkFrame(); }

@@ -567,7 +567,7 @@ function ggPipClick(e) {
 // MD.mark: gk — вид ('tube' | 'gate'), dir — направление столбика, ruler — замкнутая линейка стрелки (шаг 2), replace — id зоны при «разметить заново»
 function ggMarkReset(m, opts) {
   const cam = mvCam(m.cam), old = opts && opts.replace && cam ? cam.zones.find((q) => q.id === opts.replace) : null;
-  Object.assign(m, { error: null, replace: old ? old.id : null, gk: old ? old.type : m.gk || 'tube', dir: old && old.direction ? old.direction : 'up', dirTouched: !!old });
+  Object.assign(m, { error: null, replace: old ? old.id : null, gk: old ? old.type : m.gk || 'tube', gs: 'rect', dir: old && old.direction ? old.direction : 'up', dirTouched: !!old });
 }
 
 function ggMarkError(m, text) { m.error = { text, pts: m.pts.length, ruler: !!m.ruler }; mdEl('mmHint').textContent = m.hint = text; }
@@ -576,10 +576,10 @@ function ggMarkHint(m) {
   if (m.error && m.error.pts === m.pts.length && m.error.ruler === !!m.ruler) return m.error.text;
   m.error = null;
   const again = m.replace ? 'Разметка заново: цвета, настройки и сценарий останутся. ' : '';
-  const how = 'Два клика по диагонали — прямоугольник, три и больше — по точкам (наклонную колонку лучше обвести четырьмя). ПКМ — убрать точку.';
+  const how = (m.gs || 'rect') === 'poly' && !m.edit ? 'Ломаная: кликайте по точкам, нужно от трёх (наклонную колонку лучше обвести четырьмя). ПКМ — убрать точку.' : 'Прямоугольник: два клика по диагонали (форма — переключателем выше). ПКМ — убрать точку.';
   if (m.gk === 'tube') return again + 'Обведите шкалу колонки от 0 до 100 %: края разметки и есть начало и конец шкалы. ' + how + ' Enter — готово.';
   if (!m.ruler) return again + 'Шаг 1 из 2. Линейка: два клика по диагонали и Enter — или четыре угла по наклону меток. Нижняя сторона — 0 %, верхняя — 100 %. ПКМ — убрать точку.';
-  return 'Шаг 2 из 2. Обведите зону, где ходит указатель (рядом с линейкой, на всю длину хода): два клика — прямоугольник, три и больше — по точкам. Другое того же цвета попадать не должно. Enter — готово.';
+  return 'Шаг 2 из 2. Обведите зону, где ходит указатель (рядом с линейкой, на всю длину хода): прямоугольник — два клика, ломаная — от трёх точек, форму выбирают переключателем выше. Другое того же цвета попадать не должно. Enter — готово.';
 }
 
 function ggMarkUi(m) {
@@ -592,7 +592,8 @@ function ggMarkUi(m) {
   mdEl('mmClose').hidden = !step1;
   mdEl('mmClose').textContent = 'Дальше (Enter)';
   mdEl('mmClose').disabled = m.pts.length !== 2;
-  mdEl('mmOk').hidden = step1 || m.pts.length < 2;
+  const poly = (m.gs || 'rect') === 'poly' && !m.edit && !step1;
+  mdEl('mmOk').hidden = step1 || m.pts.length < (poly ? 3 : 2);
   mdEl('mmOk').textContent = 'Готово';
   mdEl('mmUndo').disabled = !m.pts.length && !m.ruler;
   mdEl('mmHint').textContent = m.hint = ggMarkHint(m);
@@ -645,7 +646,8 @@ function ggPaintMark(g, u, m, sx, sy) {
   g.strokeStyle = m.ruler ? '#fbbf24' : '#38bdf8'; g.fillStyle = m.ruler ? 'rgba(251,191,36,.16)' : 'rgba(56,189,248,.16)';
   let shape = null;
   if (m.pts.length === 1 && m.cursor) { g.setLineDash([6 * u, 4 * u]); ggPath(g, ggRect(m.pts[0], m.cursor).map(at)); g.stroke(); g.setLineDash([]); }
-  else if (m.pts.length === 2) shape = ggRect(m.pts[0], m.pts[1]);
+  else if (m.pts.length === 2 && ((m.gs || 'rect') === 'rect' || m.edit || !(m.gk === 'tube' || m.ruler))) shape = ggRect(m.pts[0], m.pts[1]);
+  else if (m.pts.length === 2) { g.beginPath(); at(m.pts[0]); g.moveTo(...at(m.pts[0])); g.lineTo(...at(m.pts[1])); g.stroke(); }
   else if (m.pts.length > 2) shape = m.pts;
   if (shape) {
     const dir = m.gk === 'tube' ? m.dir : 'up';
@@ -659,7 +661,7 @@ function ggPaintMark(g, u, m, sx, sy) {
 }
 
 function ggMarkSave(m, cam, fw, fh) {
-  if (m.pts.length < 2 || (m.gk === 'gate' && !m.ruler)) return;
+  if (m.pts.length < ((m.gs || 'rect') === 'poly' && !m.edit ? 3 : 2) || (m.gk === 'gate' && !m.ruler)) return;
   const shape = ggShape(m.pts);
   const dir = m.gk === 'tube' ? m.dir : 'up';
   const along = shape.map((p) => ggV(p, dir)), across = shape.map((p) => ggU(p, dir));

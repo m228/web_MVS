@@ -13,8 +13,13 @@
     <h1>Тренажёр</h1>
     <p>Учимся на записях с завода. Настоящие камеры, настройки и ПЛК тренажёр не трогает.</p>
     <div class="tr-pack">
-      <span id="packState">проверяю…</span>
-      <label>Загрузить учебный набор<input type="file" id="packFile" accept=".zip" /></label>
+      <div class="tr-pack__row">
+        <b>Учебный набор</b><span id="packState">проверяю…</span><span class="tr-sp"></span>
+        <button type="button" id="packAll" class="tr-btn" hidden>Скачать всё</button>
+        <label>Загрузить zip<input type="file" id="packFile" accept=".zip" /></label>
+      </div>
+      <div class="tr-pack__bar" id="packBar" hidden><i></i><span></span></div>
+      <p class="tr-pack__err" id="packErr" hidden></p>
     </div>
     <div class="tr-grid" id="lessons"></div>
   </main>
@@ -22,25 +27,60 @@
   <script>
     (() => {
       const $ = (id) => document.getElementById(id);
-      let ready = {};
+      let ready = {}, lessons = {}, canGet = false, busy = false, timer = 0;
+      const mb = (n) => (n / 1048576 >= 10 ? Math.round(n / 1048576) : (n / 1048576).toFixed(1)) + ' МБ';
       function paintList() {
         $('lessons').innerHTML = window.TRAINER_SECTIONS.map((s) => {
           const done = localStorage.getItem('mvs_trainer_done_' + s.id);
+          const L = lessons[s.id], need = L && L.need > 0;
+          // нет роликов, а скачать можно: кнопка «Скачать» только этого раздела (остальные не трогаем)
+          const get = s.ready && !ready[s.id] && canGet && need;
+          const label = !s.ready ? 'скоро' : ready[s.id] ? (done ? 'Пройти ещё раз' : 'Начать') : get ? 'Скачать · ' + mb(L.need) : 'нет роликов';
+          const act = get ? 'get' : 'start';
           return '<section class="tr-item' + (s.ready ? '' : ' is-soon') + '"><h2>' + s.title + (done ? ' <span class="tr-done">✓ пройден</span>' : '') +
-            '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '"' + (s.ready && ready[s.id] ? '' : ' disabled') + '>' +
-            (!s.ready ? 'скоро' : !ready[s.id] ? 'нет роликов' : done ? 'Пройти ещё раз' : 'Начать') + '</button></section>';
+            '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '" data-act="' + act + '"' + ((s.ready && (ready[s.id] || get) && !busy) ? '' : ' disabled') + '>' + label + '</button></section>';
         }).join('');
+      }
+      function paintDownload(d) {
+        busy = !!(d && d.running);
+        $('packBar').hidden = !busy;
+        if (busy) {
+          const pct = d.total ? Math.min(100, Math.round(100 * d.done / d.total)) : 0;
+          $('packBar').firstElementChild.style.width = pct + '%';
+          $('packBar').lastElementChild.textContent = (d.file || '') + ' · ' + mb(d.done) + ' из ' + mb(d.total);
+        }
+        const errs = d ? Object.entries(d.errors || {}) : [];
+        $('packErr').hidden = !errs.length || busy;
+        $('packErr').textContent = errs.map(([n, e]) => n + ': ' + e).join('; ') + (errs.length ? '. Проверьте интернет или загрузите zip.' : '');
       }
       async function refresh(note) {
         const st = await fetch('/api/trainer/status').then((r) => r.json()).catch(() => ({ online: false, error: 'программа не отвечает', missing: [] }));
         ready = (st.online && st.ready) || {};
+        lessons = st.lessons || {};
+        canGet = !!st.can_download;
+        paintDownload(st.download);
+        const need = (st.missing || []).length;
+        const bytes = Object.entries(st.files || {}).filter(([, v]) => v !== 'ok').reduce((a, [n]) => a + ((st.sizes || {})[n] || 0), 0);
+        $('packAll').hidden = !(canGet && st.missing && st.missing.length && st.online);
+        $('packAll').disabled = busy;
+        $('packAll').textContent = 'Скачать всё · ' + mb(bytes);
         $('packState').textContent = note || (!st.online ? 'Сервис КЗ не отвечает или его версия без тренажёра: ' + st.error
-          : st.missing.length ? 'Не все учебные ролики на этом ПК: загрузите набор (zip). Нет: ' + st.missing.join(', ') : 'Учебный набор на месте.');
+          : busy ? 'Скачиваю…' : st.missing.length ? (canGet ? 'Не хватает роликов: ' + need + '. Скачайте всё или нужный раздел, либо загрузите zip.' : 'Не все ролики на этом ПК: загрузите набор (zip). Нет: ' + st.missing.join(', '))
+            : 'Учебный набор на месте.');
         paintList();
+        clearTimeout(timer);
+        if (busy) timer = setTimeout(() => refresh(), 1000);
       }
+      async function download(lesson) {
+        const r = await fetch('/api/trainer/pack/download?lesson=' + encodeURIComponent(lesson), { method: 'POST' }).then((x) => x.json()).catch((e) => ({ error: String(e) }));
+        refresh(r.error ? 'Не скачано: ' + r.error : '');
+      }
+      $('packAll').addEventListener('click', () => download('all'));
       $('lessons').addEventListener('click', (e) => {
         const b = e.target.closest('button[data-id]');
-        if (b) location.href = '/trainer/multi?lesson=' + b.dataset.id;
+        if (!b) return;
+        if (b.dataset.act === 'get') download(b.dataset.id);
+        else location.href = '/trainer/multi?lesson=' + b.dataset.id;
       });
       $('packFile').addEventListener('change', async (e) => {
         const f = e.target.files[0];

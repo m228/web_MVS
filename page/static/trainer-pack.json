@@ -1,0 +1,41 @@
+{
+ "base_url": "https://github.com/m228/web_MVS/releases/download/trainer-pack/",
+ "files": {
+  "kiln_still.mp4": {
+   "size": 948376,
+   "sha256": "63e089dd671795927d6491605ee1a29c467a490d75c2c6608a12afbf827a4cee"
+  },
+  "kiln_move.mp4": {
+   "size": 1540520,
+   "sha256": "59d34f44cac6274d8b460008738cea5d0d1df8d06ad4cc973117149732157426"
+  },
+  "juice.mp4": {
+   "size": 24343105,
+   "sha256": "f68813bb212d84d5ee56ecf8660f0392a9108149cd6d7f4c31db06ac1b0b33d8"
+  },
+  "gauge.mp4": {
+   "size": 7517185,
+   "sha256": "693cc2cdf3a61c1e1831cf5116c386ab85113b5f413b6635c35c1c2e15043dfe"
+  },
+  "shafts.mp4": {
+   "size": 20133836,
+   "sha256": "1b9c4dd1add20300e275f299c477ec3ad1ae191fe93f77e229c3ea48e7d4e99b"
+  },
+  "kiln_empty.mp4": {
+   "size": 1176245,
+   "sha256": "aa2f68efe5ac35f5e16408211d28a1a86bd9609da02996e2bbbf0a461c6bf14c"
+  },
+  "belt_empty.mp4": {
+   "size": 389938,
+   "sha256": "89b8594344b2e8f71e7cc561382b55133190b71e51aa9cb16f381492df46d75e"
+  },
+  "belt_still.mp4": {
+   "size": 50561,
+   "sha256": "322755ff28ca33df2d92bb1415a52c290bc7c3dc3d5e62f018b9aecc4de89dff"
+  },
+  "belt_move.mp4": {
+   "size": 2585753,
+   "sha256": "16142f9cac45454d154d4236b0f7ae7b89985e3e0e253852b7cf2b34a0d2eaa9"
+  }
+ }
+}

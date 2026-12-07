@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 import zipfile
 from pathlib import Path
 from typing import Callable
@@ -18,6 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 import motion_client
+import trainer_pack
 
 CAMERA_ID = "rtsp_train"
 # какие ролики нужны уроку (те же имена, что в motion_service/motion_trainer.py)
@@ -44,8 +46,9 @@ class TrainerGuard:
         await self.app(scope, receive, send)
 
 
-def missing_files(pack_dir: Path) -> list:
-    return [n for n in PACK_FILES if not (pack_dir / n).is_file()]
+def missing_files(pack_dir: Path, manifest: dict | None = None) -> list:
+    """Что не годится из набора: нет файла или он не совпал с манифестом (размер и sha256)."""
+    return [n for n, s in trainer_pack.check(pack_dir, manifest or {}, PACK_FILES).items() if s != "ok"]
 
 
 def unpack(data: bytes, pack_dir: Path) -> list:
@@ -80,6 +83,8 @@ def inject(html: str, version: str) -> str:
 def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], version: str) -> APIRouter:
     r = APIRouter()
     no_store = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin"}
+    manifest = trainer_pack.load_manifest(page_dir / "static" / "trainer-pack.json")
+    loader = trainer_pack.Downloader(pack_dir, manifest, os.environ.get("MVS_TRAINER_PACK_URL", ""))
 
     def call(path: str, body=None, method=None, timeout: float = 5.0):
         res = motion_client._call(motion_url(), "/trainer/" + path, body, method, timeout)
@@ -106,9 +111,29 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
     def status():
         res = motion_client._call(motion_url(), "/trainer/status", timeout=2.0)
         online = "error" not in res
+        files = trainer_pack.check(pack_dir, manifest, PACK_FILES)
+        sizes = {n: int(v["size"]) for n, v in manifest["files"].items()}
+        lessons = {lesson: {"ready": all(files[n] == "ok" for n in names), "files": list(names),
+                            "need": sum(sizes.get(n, 0) for n in names if files[n] != "ok")} for lesson, names in PACK.items()}
         return {"online": online, "error": "" if online else res["error"], "active": bool(online and res.get("active")), "run": res.get("run") if online else None,
-                "missing": missing_files(pack_dir), "pack_dir": str(pack_dir),
-                "ready": {lesson: all((pack_dir / n).is_file() for n in names) for lesson, names in PACK.items()}}
+                "missing": [n for n, s in files.items() if s != "ok"], "pack_dir": str(pack_dir),
+                "ready": {lesson: v["ready"] for lesson, v in lessons.items()},
+                "files": files, "sizes": sizes, "lessons": lessons, "can_download": bool(manifest["files"]), "download": loader.status()}
+
+    @r.post("/api/trainer/pack/download")
+    def pack_download(lesson: str = "all"):
+        """Докачать недостающее и битое: весь набор (lesson=all) или один раздел. Уже годные файлы не качаются."""
+        names = PACK_FILES if lesson == "all" else PACK.get(lesson)
+        if not names:
+            return JSONResponse({"error": "нет такого раздела: %s" % lesson}, status_code=404)
+        try:
+            return loader.start(list(names))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+
+    @r.get("/api/trainer/pack/progress")
+    def pack_progress():
+        return loader.status()
 
     @r.post("/api/trainer/pack")
     async def pack(request: Request):
@@ -121,7 +146,7 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
             names = await run_in_threadpool(unpack, bytes(buf), pack_dir)
         except (ValueError, OSError, zipfile.BadZipFile) as e:
             return JSONResponse({"error": str(e)}, status_code=400)
-        return {"ok": True, "files": names, "missing": missing_files(pack_dir)}
+        return {"ok": True, "files": names, "missing": missing_files(pack_dir, manifest)}
 
     @r.post("/api/trainer/start")
     def start(lesson: str = "zone"):

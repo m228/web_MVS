@@ -484,7 +484,11 @@ class PlateClient:
                 if wr.isError():
                     raise IOError("isError")
                 self._out_last[i] = v
+                if i == self._m1_sp_idx and self._blackbox is not None:
+                    self._blackbox.note_write(addr, v)        # смена цели М1 (1253) — в кольцо чёрного ящика
             except Exception as e:
+                if i == self._m1_sp_idx and self._blackbox is not None:
+                    self._blackbox.note_write(addr, v, ok=False)
                 # помечаем как записанное, чтобы не долбить каждый такт (иначе флуд/стоп цикла);
                 # если запись реально нужна — команда изменит значение снова
                 self._out_last[i] = v
@@ -506,7 +510,11 @@ class PlateClient:
                 wr = self._client.write_register(int(addr), value, slave=self._unit)
                 if wr.isError():
                     raise IOError("isError")
+                if self._blackbox is not None:
+                    self._blackbox.note_write(addr, value)    # команда ПК — в кольцо чёрного ящика
             except Exception as e:
+                if self._blackbox is not None:
+                    self._blackbox.note_write(addr, value, ok=False)   # потерянная команда — тоже улика
                 self._warn_write("Ошибка одиночной записи регистра (не критично)",
                                  {"reg": addr, "value": value, "error": str(e)})
 

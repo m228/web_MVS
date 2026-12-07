@@ -50,9 +50,15 @@
   .mva-pop button.mva-main{background:var(--accent,#2563eb);border-color:var(--accent,#2563eb);color:#fff}
   .mva-pop .mva-err{color:var(--danger,#dc2626);min-height:18px;margin:0 0 6px;font-size:13px}
   .mva-pop label{display:block;margin:0 0 4px;font-size:12px;color:var(--muted,#5b6b81)}
-  .mva-pop label.mva-chk{display:flex!important;flex-direction:row!important;justify-content:flex-start!important;gap:8px;align-items:center;
-    margin:0 0 8px;font-size:14px;color:inherit;text-align:left}
-  .mva-pop label.mva-chk input{flex:none;width:15px!important;height:15px!important;min-width:0;margin:0!important;padding:0}
+  .mva-pop label.mva-sw{display:flex!important;flex-direction:row!important;justify-content:space-between!important;align-items:center;gap:10px;
+    margin:2px 0 10px;font-size:14px;color:inherit;text-align:left;cursor:pointer;position:relative}
+  .mva-pop label.mva-sw input{position:absolute;opacity:0;width:0!important;height:0!important;margin:0!important;padding:0}
+  .mva-pop label.mva-sw i{position:relative;flex:none;width:36px;height:20px;border-radius:10px;background:#94a3b8;transition:background .15s}
+  .mva-pop label.mva-sw i::after{content:'';position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;
+    box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .15s}
+  .mva-pop label.mva-sw input:checked+i{background:var(--accent,#2563eb)}
+  .mva-pop label.mva-sw input:checked+i::after{transform:translateX(16px)}
+  .mva-pop label.mva-sw input:focus-visible+i{outline:2px solid var(--accent,#2563eb);outline-offset:2px}
   .mva-pop .mva-log{margin:6px 0 0;padding:8px;border-radius:9px;background:rgba(100,116,139,.12);font:12px/1.5 ui-monospace,Consolas,monospace;
     max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all}
   .mva-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
@@ -200,8 +206,6 @@
     const grid = el('div', 'mva-grid'); box.appendChild(grid);
     const t = numField(grid, 'Автовыход, мин', 'timeout_min', 1, 720); t.value = c.timeout_min;
     const mf = numField(grid, 'Ошибок до паузы', 'max_fails', 3, 20); mf.value = c.max_fails;
-    const nlab = el('label', 'mva-chk mva-wide'); const nv = el('input'); nv.type = 'checkbox'; nv.checked = !!c.never; nlab.append(nv, document.createTextNode('Не выходить сам'));
-    grid.appendChild(nlab);
     const ls = numField(grid, 'Пауза, с', 'lock_s', 10, 3600); ls.value = c.lock_s;
     const sw = el('div'); sw.appendChild(el('label', '', 'Защита'));
     const sel = el('select');
@@ -210,6 +214,10 @@
     });
     sel.value = c.mode;
     sw.appendChild(sel); grid.appendChild(sw);
+    // тумблер внизу, под полями ввода
+    const nlab = el('label', 'mva-sw'); const nv = el('input'); nv.type = 'checkbox'; nv.checked = !!c.never;
+    nlab.append(el('span', '', 'Не выходить сам'), nv, el('i'));
+    box.appendChild(nlab);
     const save = el('button', 'mva-b mva-main', 'Сохранить'); save.type = 'button';
     const msg = el('span', 'mva-sub');
     save.addEventListener('click', async () => {

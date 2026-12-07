@@ -42,6 +42,7 @@ import motion_client
 import level_client
 import voice_client
 import data_pack
+import auth as mvs_auth
 from perf_stats import PERF
 import cam_events
 import cam_monitor
@@ -165,6 +166,7 @@ async def lifespan(app: FastAPI):
 PAGE_DIR = BUNDLE_DIR / "page"
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(mvs_auth.AuthMiddleware)       # режимы «Опер» / «КИП», см. auth.py
 # Страницы и скрипты не кэшируем «вслепую»: после обновления приложения браузер обязан сверить файл (304, если не менялся) —
 # иначе новая страница с СТАРЫМ скриптом из кэша ломает поля и кнопки (мелочь не ломалась бы, но сохранение/применение отваливалось).
 _NOCACHE = {"Cache-Control": "no-cache"}
@@ -190,8 +192,82 @@ def _page(name: str) -> HTMLResponse:
     html = (PAGE_DIR / name).read_text(encoding="utf-8")
     ver = read_version()
     # на каждой странице: перезагрузиться после вылета и показать плашку с отчётом
-    html = html.replace("</body>", '<script src="/static/js/crash-watch.js"></script>\n</body>')
+    html = html.replace("</body>", '<script src="/static/js/crash-watch.js"></script>\n<script src="/static/js/auth.js"></script>\n</body>')
+    # блоки с data-kip скрыты, пока не КИП; роль известна уже в HTML, поэтому без мигания при загрузке
+    html = html.replace("</head>", '<style>html:not([data-role="kip"]) [data-kip]{display:none!important}</style>\n</head>', 1)
+    html = html.replace("<html", '<html data-role="%s"' % mvs_auth.VIEW.get(), 1)
     return HTMLResponse(_STATIC_REF.sub(lambda m: m.group(1) + "?v=" + ver + '"', html), headers=_NOCACHE)
+
+
+# ---------- Режимы «Опер» / «КИП» (см. auth.py) ----------
+
+def _auth_token(request: Request, response: Response) -> str:
+    """Токен браузера из cookie; нет — выдаём."""
+    tok = request.cookies.get(mvs_auth.COOKIE)
+    if not tok:
+        tok = mvs_auth.new_token()
+        response.set_cookie(mvs_auth.COOKIE, tok, httponly=True, samesite="lax", max_age=31536000)
+    return tok
+
+
+def _auth_ip(request: Request) -> str:
+    return request.client.host if request.client else "?"
+
+
+def _need_kip():
+    return Response(json.dumps({"detail": mvs_auth.NEED_KIP, "need": "kip"}, ensure_ascii=False), status_code=403,
+                    media_type="application/json", headers={"X-Need-Role": "kip"})
+
+
+@app.get("/api/auth/status")
+def auth_status(request: Request, response: Response):
+    a = mvs_auth.auth
+    tok = _auth_token(request, response)
+    cfg = a.settings()
+    response.headers["Cache-Control"] = "no-store"
+    return {"role": a.role(tok), "view": a.view(tok), "left_s": a.left_s(tok), "never": cfg["never"], "mode": cfg["mode"],
+            "lock_s": a.lock_left(_auth_ip(request)), "closed_pages": list(mvs_auth.CLOSED_PAGES)}
+
+
+@app.post("/api/auth/login")
+def auth_login(request: Request, response: Response, body: dict = Body(default={})):
+    tok = _auth_token(request, response)
+    ok, err, lock_s = mvs_auth.auth.login(tok, str((body or {}).get("password") or ""), _auth_ip(request))
+    return {"ok": ok, "error": err, "lock_s": lock_s}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    mvs_auth.auth.logout(request.cookies.get(mvs_auth.COOKIE))
+    return {"ok": True}
+
+
+@app.post("/api/auth/ping")
+def auth_ping(request: Request):
+    """Реальное действие пользователя (клик, ввод) — продлевает КИП. Фоновые запросы страницы этого не делают."""
+    return {"kip": mvs_auth.auth.touch(request.cookies.get(mvs_auth.COOKIE))}
+
+
+@app.get("/api/auth/settings")
+def auth_settings_get(request: Request):
+    if mvs_auth.auth.role(request.cookies.get(mvs_auth.COOKIE)) != "kip":
+        return _need_kip()
+    return mvs_auth.auth.settings()
+
+
+@app.post("/api/auth/settings")
+def auth_settings_set(request: Request, body: dict = Body(default={})):
+    if mvs_auth.auth.role(request.cookies.get(mvs_auth.COOKIE)) != "kip":
+        return _need_kip()
+    return mvs_auth.auth.save_settings(body)
+
+
+@app.get("/api/auth/denied")
+def auth_denied(request: Request):
+    """Что вызывал оператор из закрытого (журнал режима log): по нему собирается список разрешённого."""
+    if mvs_auth.auth.role(request.cookies.get(mvs_auth.COOKIE)) != "kip":
+        return _need_kip()
+    return {"mode": mvs_auth.auth.mode(), "calls": mvs_auth.auth.denied()}
 
 
 @app.get("/")

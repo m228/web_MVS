@@ -1575,6 +1575,14 @@
         if (key === "frac") { fracRefresh(); }
       });
     });
+    // оператору настроечные вкладки скрыты (data-kip, см. auth.js): открытой делаем первую видимую — и когда роль сменилась
+    const pickVisiblePtab = () => {
+      const act = document.querySelector(".micro-ptab.is-active");
+      if (act && act.offsetParent !== null) return;
+      document.querySelector('.micro-ptab[data-ptab="sieve"]')?.click();
+    };
+    pickVisiblePtab();
+    window.addEventListener("mvs-role", pickVisiblePtab);
   }
 
   const OP_LABEL = {

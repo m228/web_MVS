@@ -38,10 +38,7 @@
     box-shadow:0 6px 18px rgba(15,23,42,.18);transition:transform .15s}
   .mva-btn:hover{transform:scale(1.07)}
   .mva-btn.kip{border-color:#f97316}
-  .mva-btn .mva-t{position:absolute;right:-4px;top:-6px;min-width:34px;padding:1px 5px;border-radius:9px;background:#f97316;color:#fff;
-    font:600 11px/16px system-ui,sans-serif;text-align:center;display:none}
-  .mva-btn.kip .mva-t{display:block}
-  .mva-pop{position:fixed;right:16px;bottom:70px;z-index:10000;width:290px;max-width:calc(100vw - 32px);max-height:calc(100vh - 100px);overflow:auto;
+  .mva-pop{position:fixed;right:16px;bottom:70px;z-index:10000;width:320px;max-width:calc(100vw - 32px);max-height:calc(100vh - 100px);overflow:auto;
     padding:14px;border-radius:14px;background:var(--surface-strong,#fff);color:var(--text,#142133);
     border:1px solid var(--border,#cbd5e1);box-shadow:0 14px 34px rgba(15,23,42,.24);font:14px system-ui,sans-serif}
   .mva-pop h4{margin:0 0 8px;font-size:15px}
@@ -53,10 +50,13 @@
   .mva-pop button.mva-main{background:var(--accent,#2563eb);border-color:var(--accent,#2563eb);color:#fff}
   .mva-pop .mva-err{color:var(--danger,#dc2626);min-height:18px;margin:0 0 6px;font-size:13px}
   .mva-pop label{display:block;margin:0 0 4px;font-size:12px;color:var(--muted,#5b6b81)}
-  .mva-pop label.mva-chk{display:flex;gap:8px;align-items:center;margin:0 0 8px;font-size:14px;color:inherit}
-  .mva-pop label.mva-chk input{width:15px;height:15px;margin:0}
+  .mva-pop label.mva-chk{display:flex!important;flex-direction:row!important;justify-content:flex-start!important;gap:8px;align-items:center;
+    margin:0 0 8px;font-size:14px;color:inherit;text-align:left}
+  .mva-pop label.mva-chk input{flex:none;width:15px!important;height:15px!important;min-width:0;margin:0!important;padding:0}
   .mva-pop .mva-log{margin:6px 0 0;padding:8px;border-radius:9px;background:rgba(100,116,139,.12);font:12px/1.5 ui-monospace,Consolas,monospace;
     max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+  .mva-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+  .mva-grid .mva-wide{grid-column:1 / -1}
   .mva-pop hr{border:0;border-top:1px solid var(--border,#cbd5e1);margin:10px 0}
   .mva-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:10002;padding:10px 16px;border-radius:12px;
     background:var(--surface-strong,#fff);color:var(--text,#142133);border:1px solid var(--danger,#dc2626);
@@ -119,11 +119,9 @@
 
   function tick() {
     if (btn) {
-      const t = btn.querySelector('.mva-t');
-      if (st.role === 'kip') t.textContent = expiresAt ? mmss((expiresAt - Date.now()) / 1000) : '∞';
-      if (pop && pop.dataset.kind === 'kip') {
+      if (pop && pop.dataset.kind === 'kip') {                      // отсчёт только в окошке, на значке его нет
         const left = pop.querySelector('[data-left]');
-        if (left) left.textContent = expiresAt ? 'Выход в Опер через ' + mmss((expiresAt - Date.now()) / 1000) : 'Сам не выходит';
+        if (left) left.textContent = expiresAt ? 'Выход через ' + mmss((expiresAt - Date.now()) / 1000) : 'Сам не выходит';
       }
       if (pop && pop.dataset.kind === 'oper') {
         const err = pop.querySelector('.mva-err');
@@ -189,9 +187,9 @@
     tick();
   }
 
-  function numField(box, label, id, min, max) {
-    const l = el('label', '', label); const i = el('input'); i.type = 'number'; i.min = min; i.max = max; i.dataset.k = id;
-    box.append(l, i); return i;
+  function numField(grid, label, id, min, max) {
+    const w = el('div'); const l = el('label', '', label); const i = el('input'); i.type = 'number'; i.min = min; i.max = max; i.dataset.k = id;
+    w.append(l, i); grid.appendChild(w); return i;
   }
 
   async function buildSettings(box) {
@@ -199,18 +197,19 @@
     if (!r.ok || !r.data) { box.appendChild(el('p', 'mva-err', 'Не удалось прочитать настройки')); return; }
     const c = r.data;
     box.appendChild(el('hr'));
-    const t = numField(box, 'Автовыход через, минут', 'timeout_min', 1, 720); t.value = c.timeout_min;
-    const nlab = el('label', 'mva-chk'); const nv = el('input'); nv.type = 'checkbox'; nv.checked = !!c.never; nlab.append(nv, document.createTextNode('Не выходить сам'));
-    const mf = numField(box, 'Неверных вводов до паузы и сообщения', 'max_fails', 3, 20); mf.value = c.max_fails;
-    const ls = numField(box, 'Пауза после них, секунд', 'lock_s', 10, 3600); ls.value = c.lock_s;
-    box.insertBefore(nlab, mf.previousSibling);
-    box.appendChild(el('label', '', 'Защита интерфейса'));
+    const grid = el('div', 'mva-grid'); box.appendChild(grid);
+    const t = numField(grid, 'Автовыход, мин', 'timeout_min', 1, 720); t.value = c.timeout_min;
+    const mf = numField(grid, 'Ошибок до паузы', 'max_fails', 3, 20); mf.value = c.max_fails;
+    const nlab = el('label', 'mva-chk mva-wide'); const nv = el('input'); nv.type = 'checkbox'; nv.checked = !!c.never; nlab.append(nv, document.createTextNode('Не выходить сам'));
+    grid.appendChild(nlab);
+    const ls = numField(grid, 'Пауза, с', 'lock_s', 10, 3600); ls.value = c.lock_s;
+    const sw = el('div'); sw.appendChild(el('label', '', 'Защита'));
     const sel = el('select');
-    [['off', 'Выключена (всё открыто)'], ['log', 'Только журнал (не блокирует)'], ['enforce', 'Блокировать запрещённое']].forEach(([v, n]) => {
+    [['off', 'Выкл'], ['log', 'Журнал'], ['enforce', 'Блок']].forEach(([v, n]) => {
       const o = el('option', '', n); o.value = v; sel.appendChild(o);
     });
     sel.value = c.mode;
-    box.appendChild(sel);
+    sw.appendChild(sel); grid.appendChild(sw);
     const save = el('button', 'mva-b mva-main', 'Сохранить'); save.type = 'button';
     const msg = el('span', 'mva-sub');
     save.addEventListener('click', async () => {
@@ -256,8 +255,7 @@
     if (embedded) return;                                   // вид внутри SCADA: без значка, роль — как у оператора
     const style = el('style'); style.textContent = CSS; document.head.appendChild(style);
     btn = el('button', 'mva-btn'); btn.type = 'button'; btn.setAttribute('aria-label', 'Режим Опер / КИП');
-    const ic = el('span', 'mva-i'); const tm = el('span', 'mva-t');
-    btn.append(ic, tm);
+    btn.append(el('span', 'mva-i'));
     btn.addEventListener('click', () => { if (pop) closePop(); else buildPop(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
     document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) closePop(); }, true);

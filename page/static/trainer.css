@@ -95,3 +95,8 @@ body.tr-menu { margin: 0; min-height: 100vh; background: #0a1220; color: #e8eefc
 .tr-chapter h3 { margin: 0; font-size: 18px; }
 .tr-chapter p { margin: 2px 0 0; color: #b9c6e3; font-size: 14px; }
 .tr-count { margin-left: 8px; font-size: 13px; font-weight: 400; color: #7dd3fc; }
+.tr-clock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 100002; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  background: #0f1b30; color: #e8eefc; border: 1px solid #38bdf8; border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .45); font: 13px/1.3 "Segoe UI", system-ui, sans-serif; }
+.tr-clock input[type=range] { width: min(36vw, 420px); accent-color: #38bdf8; }
+.tr-clock button { font: inherit; padding: 4px 10px; border-radius: 8px; border: 1px solid #33497a; background: #182a4a; color: #e8eefc; cursor: pointer; }
+.tr-clock__txt { color: #7dd3fc; white-space: nowrap; font-variant-numeric: tabular-nums; }

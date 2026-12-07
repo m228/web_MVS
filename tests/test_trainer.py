@@ -163,7 +163,7 @@ def test_lesson_page_loads_sandbox_first_and_targets_exist():
     assert page.index("trainer/sandbox.js") < page.index("js/logger.js")
     assert page.index("multi/09-init.js") < page.index("trainer/lessons.js") < page.index("trainer/overlay.js")
     for lesson in trainer_api.PACK:                      # урок каждого раздела подключён между общим файлом и оверлеем
-        if lesson != "zone":
+        if lesson not in ("zone", "micro", "exam"):          # «Микроскоп» и экзамен живут на странице микроскопа (tests/test_trainer_micro.py)
             assert page.index("trainer/lessons.js") < page.index("trainer/lesson-%s.js" % lesson) < page.index("trainer/overlay.js")
     lessons = (ROOT / "page" / "static" / "js" / "trainer" / "lessons.js").read_text(encoding="utf-8")
     scripts = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "page" / "static" / "js" / "multi").glob("*.js"))
@@ -221,5 +221,5 @@ def test_belt_lesson_keeps_belt_and_seconds_group_without_plc():
 
 
 def test_lesson_files_are_the_ones_the_pack_gives():
-    assert {k: sorted(v["clips"].values()) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items()}
+    assert {k: sorted(v["clips"].values()) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items() if k not in ("micro", "exam")}      # у урока про микроскоп вместо роликов учебная варка
     assert json.loads((ROOT / "component_versions.json").read_text(encoding="utf-8"))["motion"]

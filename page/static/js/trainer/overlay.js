@@ -5,10 +5,12 @@
   if (!lesson) return;
 
   // на странице урока одна камера, и она всегда живая (в обычной работе сохранённая камера открывается кадром раз в 5 с)
-  RtspApi.buildStreamUrl = () => '/api/trainer/stream?cam=1';      // страница дописывает к адресу «&r=…»
-  window.wallOnConnect = (tile) => { tile.stopped = false; tile.view = 'live'; tile.liveSince = Date.now(); return false; };
+  if (typeof RtspApi !== 'undefined') {       // страница КЗ; у урока про микроскоп учебной камеры нет
+    RtspApi.buildStreamUrl = () => '/api/trainer/stream?cam=1';      // страница дописывает к адресу «&r=…»
+    window.wallOnConnect = (tile) => { tile.stopped = false; tile.view = 'live'; tile.liveSince = Date.now(); return false; };
+  }
 
-  const [FW, FH] = lesson.frame;          // размер кадра учебного ролика
+  const [FW, FH] = lesson.frame || [1, 1];          // размер кадра учебного ролика
   document.documentElement.style.setProperty('--tr-ratio', String(FW / FH));
   if (lesson.aspect) {                    // широкий ролик: ячейка без чёрных полос, чтобы камера и кнопки помещались на экране вместе
     document.documentElement.classList.add('tr-wide');
@@ -296,7 +298,7 @@
 
   async function exit() {
     btn('exit').disabled = true;
-    if (!S.taken) await fetch('/api/trainer/stop', { method: 'POST' }).catch(() => {});      // чужой урок не гасим
+    if (!S.taken && !lesson.noEngine) await fetch('/api/trainer/stop', { method: 'POST' }).catch(() => {});      // чужой урок не гасим
     location.href = '/trainer';
   }
 
@@ -313,7 +315,7 @@
 
   async function watch() {
     const st = await fetch('/api/trainer/status').then((x) => x.json()).catch(() => null);
-    if (!st) return;
+    if (!st || lesson.noEngine) return;
     if (!st.active) S.dead = st.online ? 'учебный движок остановлен. Закройте урок крестиком и начните урок заново' : st.error;
     else if (st.run && S.run && st.run !== S.run) { S.dead = 'урок запустили в другом окне. Закройте лишнее и начните заново'; S.taken = true; }
   }

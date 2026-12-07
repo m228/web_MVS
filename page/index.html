@@ -29,15 +29,15 @@
             <a href="/microscope" id="microBtn" class="d-tile__link" title="Микроскоп варки" aria-label="Микроскоп"></a>
             <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="lens" cx="21" cy="21" r="13"/><path d="M31 31l10 10"/><path class="cr" d="M21 14l6 4v7l-6 4-6-4v-7z"/></svg>
             <b>Микроскоп</b><small>варка и кристаллы</small>
-            <label class="d-mini" title="Включить/выключить микроскоп (плата, ПЛК, автоцикл). Выкл — приложение не связывается с платой микроскопа.">
+            <label data-kip class="d-mini" title="Включить/выключить микроскоп (плата, ПЛК, автоцикл). Выкл — приложение не связывается с платой микроскопа.">
               <input type="checkbox" id="microEnabledChk" /><span></span>
             </label>
           </div>
-          <a data-w="scan" class="card d-tile d-tile--scan" href="/scan" title="Найти RTSP-камеры в подсети и добавить">
+          <a data-kip data-w="scan" class="card d-tile d-tile--scan" href="/scan" title="Найти RTSP-камеры в подсети и добавить">
             <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><circle class="in" cx="24" cy="24" r="8"/><path class="sw" d="M24 24L36 12"/><circle class="hit" cx="31" cy="30" r="2.5"/></svg>
             <b>Поиск камер</b><small>найти и добавить</small>
           </a>
-          <a data-w="net" class="card d-tile d-tile--net" href="/network" title="Оптимизация сети для нескольких GigE-камер">
+          <a data-kip data-w="net" class="card d-tile d-tile--net" href="/network" title="Оптимизация сети для нескольких GigE-камер">
             <svg viewBox="0 0 48 48" aria-hidden="true"><path class="l" d="M24 12L11 34M24 12l13 22M11 34h26"/><circle class="n1" cx="24" cy="12" r="5"/><circle class="n2" cx="11" cy="34" r="5"/><circle class="n3" cx="37" cy="34" r="5"/></svg>
             <b>Сеть камер</b><small>ускорение приёма</small>
           </a>

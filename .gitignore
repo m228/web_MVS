@@ -23,6 +23,8 @@ __pycache__/
 /cv_history
 /rtsp_cameras.json
 /save_settings.json
+/auth_settings.json
+/auth_settings.tmp
 /plate_config.json
 /plate_config.last_good.json
 /plate_config.corrupt.json

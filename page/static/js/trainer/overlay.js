@@ -10,6 +10,8 @@
     window.wallOnConnect = (tile) => { tile.stopped = false; tile.view = 'live'; tile.liveSince = Date.now(); return false; };
   }
 
+  if (lesson.exam) document.documentElement.classList.add('tr-exam');       // экзамен: без подсветки, мышки, подсказок и выхода
+
   const [FW, FH] = lesson.frame || [1, 1];          // размер кадра учебного ролика
   document.documentElement.style.setProperty('--tr-ratio', String(FW / FH));
   if (lesson.aspect) {                    // широкий ролик: ячейка без чёрных полос, чтобы камера и кнопки помещались на экране вместе
@@ -32,7 +34,7 @@
   card.setAttribute('aria-label', 'Тренажёр');
   card.innerHTML = '<header><span class="tr-num"></span><b class="tr-title"></b><span class="tr-ok" title="Шаг выполнен" hidden>✓</span><button type="button" class="tr-ico" data-tr="min" title="Свернуть карточку" aria-label="Свернуть">–</button>' +
     '<button type="button" class="tr-ico" data-tr="exit" title="Закончить урок: учебные настройки сотрутся" aria-label="Закрыть">✕</button></header>' +
-    '<div class="tr-body"><p class="tr-text"></p><p class="tr-clip"></p><p class="tr-status" aria-live="polite"></p>' +
+    '<div class="tr-body"><p class="tr-text"></p><p class="tr-clip"></p><p class="tr-status" aria-live="polite"></p><div class="tr-extra"></div>' +
     '<footer><button type="button" data-tr="back">Назад</button>' +
     '<button type="button" data-tr="example">Покажи пример</button><span class="tr-sp"></span>' +
     '<button type="button" data-tr="next" class="tr-next">Далее</button></footer></div>';
@@ -66,7 +68,7 @@
     S.fresh = !S.passed.has(S.i);
     S.doneAt = 0;
     S.scrollKey = '';
-    if (s.finish) { try { T.realStore.setItem('mvs_trainer_done_' + T.lesson, new Date().toISOString()); } catch (e) { /* отметка не критична */ } }
+    if (s.finish && (!s.passed || s.passed())) { try { T.realStore.setItem('mvs_trainer_done_' + T.lesson, new Date().toISOString()); } catch (e) { /* отметка не критична */ } }
     setClip(s.clip);
     paint();
   }
@@ -76,7 +78,7 @@
 
   // что подсветить сейчас: [{ node, rect, label }], первое — главное
   function targets(s) {
-    if (S.min || !s.target) return [];
+    if (S.min || !s.target || lesson.exam) return [];
     let list = [];
     try { list = s.target() || []; } catch (e) { return []; }
     if (!Array.isArray(list)) list = [[list, '']];
@@ -219,8 +221,10 @@
     else if (S.busy) status = 'переключаю ролик…';
     else if (s.done) { try { status = S.passed.has(S.i) ? '' : (s.status ? s.status(c) : ''); } catch (e) { status = 'жду страницу…'; } }
     set(q('.tr-num'), (S.i + 1) + ' / ' + lesson.steps.length);
-    set(q('.tr-title'), s.title);
-    set(q('.tr-text'), s.text);
+    const val = (v) => (typeof v === 'function' ? v() : v);
+    set(q('.tr-title'), val(s.title));
+    set(q('.tr-text'), val(s.text));
+    draw(q('.tr-extra'), s.extra ? s.extra() : '');          // свой блок шага: кнопки ответов экзамена
     set(q('.tr-clip'), lesson.clips[S.clip] || '');
     q('.tr-clip').dataset.clip = S.clip;
     set(q('.tr-status'), status);
@@ -238,7 +242,7 @@
   // куда сейчас вести мышку: список точек экрана
   function mousePlan() {
     const s = step();
-    if (!s || S.min || S.busy || S.dead) return [];
+    if (!s || S.min || S.busy || S.dead || lesson.exam) return [];
     let p = null;
     try { p = !s.done ? btn('next') : S.passed.has(S.i) ? (selfGo(s) ? null : btn('next')) : s.point && s.point(); } catch (e) { return []; }
     if (!p) return [];
@@ -304,6 +308,8 @@
 
   card.addEventListener('click', (e) => {
     e.stopPropagation();                      // клик по карточке не должен снимать фокус камеры и закрывать окна страницы
+    const ex = e.target.closest('[data-ex]');
+    if (ex && step() && step().onExtra) { step().onExtra(ex.dataset.ex); paint(); return; }
     const b = e.target.closest('[data-tr]');
     if (!b) return;
     const a = b.dataset.tr;

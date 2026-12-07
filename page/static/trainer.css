@@ -100,3 +100,12 @@ body.tr-menu { margin: 0; min-height: 100vh; background: #0a1220; color: #e8eefc
 .tr-clock input[type=range] { width: min(36vw, 420px); accent-color: #38bdf8; }
 .tr-clock button { font: inherit; padding: 4px 10px; border-radius: 8px; border: 1px solid #33497a; background: #182a4a; color: #e8eefc; cursor: pointer; }
 .tr-clock__txt { color: #7dd3fc; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* экзамен: никаких подсказок, назад и выхода нет */
+.tr-exam .tr-dim, .tr-exam .tr-tags, .tr-exam .tr-mouse, .tr-exam .tr-live, .tr-exam .tr-badges, .tr-exam .tr-example { display: none !important; }
+.tr-exam .tr-card [data-tr="back"], .tr-exam .tr-card [data-tr="min"], .tr-exam .tr-card [data-tr="exit"], .tr-exam .tr-card [data-tr="example"] { display: none; }
+.tr-exam #hintsBtn, .tr-exam .hint-bar, .tr-exam .hint-pop { display: none !important; }
+.tr-extra:empty { display: none; }
+.tr-extra { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
+.tr-extra button { text-align: left; }
+.tr-extra .tr-pick { color: #7dd3fc; font-size: 13px; }
+.tr-extra button.is-on { border-color: #38bdf8; background: #0b5d8a; }

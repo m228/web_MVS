@@ -1,0 +1,332 @@
+"""Режимы «Опер» и «КИП» (наладчик): кто что может в интерфейсе и в API.
+
+* Режим хранится на сервере, привязан к cookie браузера: вошёл КИП в одном браузере, остальные остаются «Опер».
+  Состояние только в памяти: перезапуск приложения (в том числе после обновления) сбрасывает всех в «Опер».
+* Пароль один на все заводы, в коде только его SHA-256 (слово в репозитории не читается).
+* N неверных вводов подряд с одного адреса: пауза и событие `alert` через sysmon (уйдёт в Telegram, если мониторинг настроен).
+* Таймаут КИП считается по реальным действиям (/api/auth/ping от кликов и ввода), фоновые запросы его не продлевают.
+* Middleware: запросы с cookie браузера в режиме «Опер» проверяются по списку разрешённого (запрещено всё, что не разрешено).
+  Запросы БЕЗ cookie (службы, curl) не ограничиваются: защита от случайных нажатий, не от взлома.
+  Режим работы middleware: off (ничего) / log (пишет, что оператор вызвал закрытое, но пропускает) / enforce (403).
+"""
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import threading
+import time
+from contextvars import ContextVar
+from http.cookies import SimpleCookie
+
+from paths import DATA_DIR
+
+PASSWORD_SHA256 = "a1a5936d3b0f8a69fd62c91ed9990d3bd414c5e78c603e2837c65c9f46a93eb8"
+COOKIE = "mvs_auth"
+SETTINGS_PATH = DATA_DIR / "auth_settings.json"
+
+DEFAULTS = {
+    "timeout_min": 5,       # через сколько минут без действий КИП возвращается в «Опер»
+    "never": False,         # «не выходить сам»
+    "max_fails": 5,         # неверных вводов подряд до паузы и сообщения
+    "lock_s": 60,           # пауза после этого
+    "mode": "log",          # off / log / enforce
+}
+MODES = ("off", "log", "enforce")
+_LIMITS = {"timeout_min": (1, 720), "max_fails": (3, 20), "lock_s": (10, 3600)}
+_MAX_SESSIONS = 200
+
+# --- что можно «Опер»: (методы, регулярка пути, только_без_query). Всё, чего тут нет, для оператора закрыто. ---
+# Путь без query считается безопасным чтением; GET с query у части ручек МЕНЯЕТ настройки (например /api/micro/settings?x=1),
+# поэтому такие ручки разрешены только без параметров.
+_R = [
+    ("GET", r"/api/(alive|version|status|cams|perf|stage_names)", False),
+    ("GET", r"/api/(cams/detailed|count_cams|host/load|update/components)", False),
+    ("GET", r"/api/rtsp/(display_stream|analysis_only)", False),             # чтение; смена (PUT) закрыта
+    ("GET", r"/api/crash/(seen|download)", False),
+    ("GET", r"/api/debug/(logs|info)", False),
+    ("GET", r"/api/sysmon/state", False),
+    ("GET", r"/api/update/(check|state)", False),
+    ("GET", r"/api/ui/layout", False),
+    ("GET", r"/api/autostart/status", False),
+    ("GET", r"/api/multi/(config|layout|autostart)", True),
+    ("GET", r"/api/cam/(events|report|shot)", False),
+    ("GET", r"/api/micro/(telemetry|status|enabled|mode_log)", False),
+    ("GET", r"/api/micro/(settings|recipe)", True),
+    ("GET", r"/api/cv/(health|last|prev|samples|result|thumb|objects|overlay|trend|trend/days|trend/export|boils|report|report\.csv"
+            r"|compare|compare/around|compare/boil|others/report|anomaly/live|recompute_state|boil-zips|boil-zips/file|changes|probe_sieve|export_frame)", False),
+    ("GET", r"/api/motion/(health|config|state|snapshot|history|stats|visibility|loss_map|camera_state|shafts_live|shafts_history|shafts_stats"
+            r"|level_shot|level_shots|rod_mask|logs)", False),
+    ("GET", r"/api/level/health", False),
+    ("GET", r"/api/voice/(health|state|events|history|report|report\.csv|events\.csv)", False),
+    ("GET", r"/api/video/(health|boils|job|files|file)", False),
+    ("GET", r"/api/rtsp/(attach|stream|snapshot|preview|stream_state|metrics|close_stream|close_stream_force|saved|status_video_photo)", False),
+    ("GET", r"/api/rtsp/(light_state|capabilities)", False),
+]
+_RULES = [(m, re.compile(p), noq) for m, p, noq in _R]
+
+# Страницы, закрытые целиком (вместо них заглушка «Нужен КИП»). Остальные страницы открыты, скрытое в них помечено data-kip.
+CLOSED_PAGES = ("/camera", "/rtsp", "/network", "/scan")
+_NORM_ID = re.compile(r"/\d+")
+
+NEED_KIP = "Недостаточно прав, нужен КИП"
+VIEW = ContextVar("mvs_auth_view", default="oper")      # что видит текущий запрос: kip или oper (страницы читают в _page)
+
+
+def oper_allowed(method: str, path: str, query: str = "") -> bool:
+    """Можно ли оператору этот запрос."""
+    if not path.startswith("/api/"):                 # страницы и статика; неизвестный адрес пусть отвечает обычным 404
+        return path not in CLOSED_PAGES
+    if path.startswith("/api/auth/"):
+        return True
+    for m, rx, noq in _RULES:
+        if method == m and rx.fullmatch(path):
+            return not (noq and query)
+    return False
+
+
+def _hash(password: str) -> str:
+    return hashlib.sha256((password or "").encode("utf-8")).hexdigest()
+
+
+class Auth:
+    def __init__(self, settings_path=SETTINGS_PATH, report_fn=None, clock=time.monotonic, log_fn=None):
+        self._path = settings_path
+        self._report = report_fn
+        self._clock = clock
+        self._log = log_fn
+        self._lock = threading.Lock()
+        self._kips: dict = {}            # токен -> время последнего действия (монотонное)
+        self._fails: dict = {}           # адрес -> [неверных подряд, до какого времени пауза]
+        self._denied: dict = {}          # "GET /api/x" -> [сколько раз, время последнего (unix)]
+        self._cfg = dict(DEFAULTS)
+        self._load()
+
+    # ---------- настройки ----------
+    def _load(self) -> None:
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if isinstance(data, dict):
+            self._cfg = self._clean({**DEFAULTS, **data})
+
+    @staticmethod
+    def _clean(raw: dict) -> dict:
+        cfg = dict(DEFAULTS)
+        for k, (lo, hi) in _LIMITS.items():
+            try:
+                cfg[k] = min(hi, max(lo, int(raw.get(k, DEFAULTS[k]))))
+            except (TypeError, ValueError):
+                pass
+        cfg["never"] = bool(raw.get("never", DEFAULTS["never"]))
+        cfg["mode"] = raw.get("mode") if raw.get("mode") in MODES else DEFAULTS["mode"]
+        return cfg
+
+    def settings(self) -> dict:
+        with self._lock:
+            return dict(self._cfg)
+
+    def mode(self) -> str:
+        return self._cfg["mode"]
+
+    def save_settings(self, raw: dict) -> dict:
+        with self._lock:
+            self._cfg = self._clean({**self._cfg, **(raw or {})})
+            cfg = dict(self._cfg)
+        try:
+            tmp = self._path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(self._path)
+        except OSError as e:
+            self._say("Настройки авторизации не сохранились: %s" % e, "error")
+        return cfg
+
+    def _say(self, text: str, level: str = "info") -> None:
+        if self._log:
+            try:
+                self._log("auth", text, level)
+            except Exception:
+                pass
+
+    # ---------- роль ----------
+    def role(self, token) -> str:
+        """kip, если токен вошёл и не просрочен; иначе oper."""
+        if not token:
+            return "oper"
+        with self._lock:
+            last = self._kips.get(token)
+            if last is None:
+                return "oper"
+            if not self._cfg["never"] and self._clock() - last > self._cfg["timeout_min"] * 60:
+                self._kips.pop(token, None)
+                return "oper"
+            return "kip"
+
+    def view(self, token) -> str:
+        """Что показывать в интерфейсе: при выключенном режиме (off) всё, как раньше."""
+        return "kip" if self._cfg["mode"] == "off" else self.role(token)
+
+    def left_s(self, token):
+        """Сколько секунд осталось КИП (None — не выходит сам или не КИП)."""
+        if self.role(token) != "kip" or self._cfg["never"]:
+            return None
+        with self._lock:
+            return max(0, int(self._cfg["timeout_min"] * 60 - (self._clock() - self._kips[token])))
+
+    def touch(self, token) -> bool:
+        """Действие пользователя (клик, ввод): продлевает КИП. False — не КИП."""
+        if self.role(token) != "kip":
+            return False
+        with self._lock:
+            self._kips[token] = self._clock()
+        return True
+
+    def logout(self, token) -> None:
+        with self._lock:
+            self._kips.pop(token, None)
+
+    # ---------- вход ----------
+    def lock_left(self, ip: str) -> int:
+        with self._lock:
+            until = (self._fails.get(ip) or [0, 0.0])[1]
+            return max(0, int(until - self._clock() + 0.999)) if until else 0
+
+    def login(self, token: str, password: str, ip: str):
+        """-> (ok, ошибка|None, секунд паузы)."""
+        left = self.lock_left(ip)
+        if left:
+            return False, "locked", left
+        if hmac.compare_digest(_hash(password), PASSWORD_SHA256):
+            with self._lock:
+                self._fails.pop(ip, None)
+                if len(self._kips) >= _MAX_SESSIONS:
+                    self._kips.pop(min(self._kips, key=self._kips.get), None)
+                self._kips[token] = self._clock()
+            self._say("Вход КИП с %s" % ip)
+            return True, None, 0
+        alert = None
+        with self._lock:
+            rec = self._fails.setdefault(ip, [0, 0.0])
+            rec[0] += 1
+            n, limit = rec[0], self._cfg["max_fails"]
+            if n >= limit:
+                rec[0] = 0
+                rec[1] = self._clock() + self._cfg["lock_s"]
+                alert = n
+            lock_s = self._cfg["lock_s"]
+        self._say("Неверный пароль КИП с %s (%d)" % (ip, n), "warn")
+        if alert:
+            self._alert(ip, alert, lock_s)
+            return False, "locked", lock_s
+        return False, "wrong", 0
+
+    def _alert(self, ip: str, n: int, lock_s: int) -> None:
+        text = "Пароль КИП: %d неверных вводов подряд, адрес %s, пауза %d с" % (n, ip, lock_s)
+        self._say(text, "error")
+        if self._report:
+            try:
+                self._report("alert", "high", text, {"ip": ip, "fails": n})
+            except Exception as e:                       # мониторинг не обязателен
+                self._say("Сообщение о подборе пароля не ушло: %s" % e, "warn")
+
+    # ---------- журнал закрытого ----------
+    def note_denied(self, method: str, path: str) -> None:
+        key = "%s %s" % (method, _NORM_ID.sub("/{n}", path))
+        with self._lock:
+            rec = self._denied.setdefault(key, [0, 0.0])
+            first = rec[0] == 0
+            rec[0] += 1
+            rec[1] = time.time()
+        if first:
+            self._say("Оператору закрыто: %s" % key, "info")
+
+    def denied(self) -> list:
+        with self._lock:
+            return sorted(({"call": k, "count": v[0], "last": v[1]} for k, v in self._denied.items()),
+                          key=lambda x: -x["count"])
+
+
+def _default_report(kind, level, text, data=None):
+    import sysmon
+    return sysmon.report(kind, level, text, data)
+
+
+def _default_log(source, text, level="info"):
+    from logger import log_event
+    log_event(source, text, level)
+
+
+auth = Auth(report_fn=_default_report, log_fn=_default_log)
+
+
+def new_token() -> str:
+    return secrets.token_hex(16)
+
+
+def cookie_token(headers) -> str | None:
+    """Токен из заголовка Cookie (список пар байтов ASGI)."""
+    for k, v in headers:
+        if k == b"cookie":
+            try:
+                c = SimpleCookie(v.decode("latin-1"))
+            except Exception:
+                return None
+            return c[COOKIE].value if COOKIE in c else None
+    return None
+
+
+def set_cookie_header(token: str) -> tuple:
+    return (b"set-cookie", ("%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000" % (COOKIE, token)).encode("latin-1"))
+
+
+_STUB = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Нужен КИП</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:16px system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f6fa;color:#142133}
+.b{text-align:center;padding:32px 40px;border-radius:16px;background:#fff;box-shadow:0 12px 32px rgba(15,23,42,.12)}
+h1{margin:0 0 8px;font-size:22px}p{margin:0 0 16px;color:#5b6b81}a{color:#2563eb;font-weight:600}</style></head>
+<body data-auth-stub="1"><div class="b"><h1>Нужен КИП</h1><p>Недостаточно прав для этой страницы. Войдите как КИП значком в правом нижнем углу.</p>
+<a href="/">На главную</a></div><script src="/static/js/auth.js"></script></body></html>"""
+
+
+class AuthMiddleware:
+    """ASGI (не BaseHTTPMiddleware): под ним живут потоковые ответы MJPEG, обёртка их бы ломала."""
+
+    def __init__(self, app, auth_obj=None):
+        self.app = app
+        self.auth = auth_obj or auth
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path, method = scope["path"], scope["method"]
+        token = cookie_token(scope.get("headers") or [])
+        is_page = not path.startswith(("/api/", "/static/"))
+        if token is None and is_page and method == "GET":        # первый заход браузера: выдаём cookie, дальше он «браузер»
+            tok = new_token()
+            inner = send
+
+            async def send(msg, _inner=inner, _tok=tok):
+                if msg["type"] == "http.response.start":
+                    msg = {**msg, "headers": list(msg.get("headers") or []) + [set_cookie_header(_tok)]}
+                await _inner(msg)
+            token = None
+        VIEW.set(self.auth.view(token))
+        mode = self.auth.mode()
+        # token is None: служба или самый первый запрос браузера; ограничиваем только тех, у кого cookie
+        if mode != "off" and (token is not None or (is_page and method == "GET")) and self.auth.role(token) == "oper":
+            query = (scope.get("query_string") or b"").decode("latin-1")
+            if not oper_allowed(method, path, query):
+                self.auth.note_denied(method, path)
+                if mode == "enforce":
+                    return await self._deny(scope, receive, send, path)
+        return await self.app(scope, receive, send)
+
+    async def _deny(self, scope, receive, send, path):
+        from starlette.responses import HTMLResponse, JSONResponse
+        if path in CLOSED_PAGES and scope["method"] == "GET":
+            resp = HTMLResponse(_STUB, status_code=403, headers={"Cache-Control": "no-store"})
+        else:
+            resp = JSONResponse({"detail": NEED_KIP, "need": "kip"}, status_code=403,
+                                headers={"X-Need-Role": "kip", "Cache-Control": "no-store"})
+        await resp(scope, receive, send)

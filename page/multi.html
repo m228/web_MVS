@@ -85,24 +85,24 @@
             <button type="button" id="multiDisconnectBtn" class="toolbar-btn toolbar-btn--danger" disabled title="Отключиться" aria-label="Отключиться">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
             </button>
-            <button type="button" id="multiPhotoBtn" class="toolbar-btn toolbar-btn--photo" disabled title="Автосохранение фото" aria-label="Автосохранение фото">
+            <button data-kip type="button" id="multiPhotoBtn" class="toolbar-btn toolbar-btn--photo" disabled title="Автосохранение фото" aria-label="Автосохранение фото">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.2"/></svg>
               <span class="mode-indicator hidden" id="multiPhotoIndicator"></span>
             </button>
-            <button type="button" id="multiVideoBtn" class="toolbar-btn toolbar-btn--accent" disabled title="Запись видео" aria-label="Запись видео">
+            <button data-kip type="button" id="multiVideoBtn" class="toolbar-btn toolbar-btn--accent" disabled title="Запись видео" aria-label="Запись видео">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>
               <span class="mode-indicator hidden" id="multiVideoIndicator"></span>
             </button>
-            <button type="button" id="multiOpticBtn" class="toolbar-btn toolbar-btn--neutral" disabled title="Оптика — зум и фокус камеры" aria-label="Оптика: зум и фокус">
+            <button data-kip type="button" id="multiOpticBtn" class="toolbar-btn toolbar-btn--neutral" disabled title="Оптика — зум и фокус камеры" aria-label="Оптика: зум и фокус">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6M11 8v6"/></svg>
             </button>
-            <button type="button" id="multiLightBtn" class="toolbar-btn toolbar-btn--light" disabled title="Подсветка камеры" aria-label="Подсветка камеры">
+            <button data-kip type="button" id="multiLightBtn" class="toolbar-btn toolbar-btn--light" disabled title="Подсветка камеры" aria-label="Подсветка камеры">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.7-1 1.5-1 2.5H9c0-1-.3-1.8-1-2.5A6 6 0 0 1 12 3z"/></svg>
             </button>
-            <button type="button" id="multiImageBtn" class="toolbar-btn toolbar-btn--neutral" disabled title="Настройки изображения" aria-label="Настройки изображения">
+            <button data-kip type="button" id="multiImageBtn" class="toolbar-btn toolbar-btn--neutral" disabled title="Настройки изображения" aria-label="Настройки изображения">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="M21 16l-5-5-6 6"/></svg>
             </button>
-            <button type="button" id="multiNetworkBtn" class="toolbar-btn toolbar-btn--neutral" disabled title="Сеть — сменить IP камеры" aria-label="Сеть — сменить IP камеры">
+            <button data-kip type="button" id="multiNetworkBtn" class="toolbar-btn toolbar-btn--neutral" disabled title="Сеть — сменить IP камеры" aria-label="Сеть — сменить IP камеры">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.2"/><path d="M12 2.8a14 14 0 0 1 0 18.4a14 14 0 0 1 0-18.4z"/><path d="M3.4 8.7h17.2M3.4 15.3h17.2"/></svg>
             </button>
             <button type="button" id="multiMotionBtn" class="toolbar-btn toolbar-btn--cv" disabled hidden title="КЗ — компьютерное зрение: движение (зоны, пороги, включение)" aria-label="КЗ — компьютерное зрение">
@@ -115,7 +115,7 @@
             <button type="button" id="multiLoadBtn" class="toolbar-btn toolbar-btn--neutral" title="Нагрузка этого ПК — плавающее окно" aria-label="Нагрузка ПК">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 15l4-5"/><circle cx="12" cy="15" r="1.4"/></svg>
             </button>
-            <button type="button" id="multiConfigBtn" class="toolbar-btn toolbar-btn--secondary" disabled title="Конфиг запуска камеры (GigE)" aria-label="Конфиг">
+            <button data-kip type="button" id="multiConfigBtn" class="toolbar-btn toolbar-btn--secondary" disabled title="Конфиг запуска камеры (GigE)" aria-label="Конфиг">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>
             </button>
           </div>
@@ -130,7 +130,7 @@
               <h2>Источники</h2>
               <div class="multi-drawer__buttons">
                 <button type="button" id="multiRefreshBtn" class="btn-secondary" title="Обновить список камер">Обновить</button>
-                <button type="button" id="multiAddRtspBtn" class="btn-secondary" title="Добавить RTSP-камеру">+ RTSP</button>
+                <button data-kip type="button" id="multiAddRtspBtn" class="btn-secondary" title="Добавить RTSP-камеру">+ RTSP</button>
               </div>
             </div>
             <div class="multi-drawer__list" id="multiDrawerList"></div>
@@ -155,12 +155,12 @@
             <div class="motion-dock__tools">
               <span class="motion-dock__save" id="mdSave"></span>
               <div class="md-markcol">
-                <button type="button" class="btn-primary" id="mdMark" title="Разметка на кадре камеры: зона, валы, стёкла, стаканы — вкладки в окне">Разметить</button>
+                <button data-kip type="button" class="btn-primary" id="mdMark" title="Разметка на кадре камеры: зона, валы, стёкла, стаканы — вкладки в окне">Разметить</button>
                 <span class="sh-seg sh-seg--lead md-lead" id="mdLead" hidden>
                   <button type="button" data-v="0" title="Угол — по красной и синей половинам, отражатели уточняют (среднее)">по цвету</button><button type="button" data-v="1" title="Отражатели видны — угол только по ним (точнее, на полном радиусе); цвет нужен, чтобы знать, где красный конец. Не видны — по цвету">по отражателям</button>
                 </span>
               </div>
-              <button type="button" class="btn-secondary md-icon" id="mdRec" title="Писать метрики каждого кадра в CSV (для калибровки порогов)">●</button>
+              <button data-kip type="button" class="btn-secondary md-icon" id="mdRec" title="Писать метрики каждого кадра в CSV (для калибровки порогов)">●</button>
               <button type="button" class="btn-secondary md-icon md-wide" id="mdRecAll" hidden title="Писать метрики всех камер с КЗ в CSV сразу (по файлу на камеру) — чтобы потом разобрать, когда и какая камера пропадала">● все</button>
               <button type="button" class="btn-secondary md-icon md-wide" id="mdRecZip" hidden title="Скачать все записи одним архивом: CSV по камерам + summary.txt (сводка: когда и на сколько камеры пропадали)">⤓ архив</button>
               <label class="switch-toggle md-sw" id="mdSwitchWrap" title="КЗ — компьютерное зрение: включить / выключить для этой камеры">
@@ -175,7 +175,7 @@
             <button type="button" class="md-tab" role="tab" data-md-tab="juice" title="Прозрачность сока в стаканах: мутность 0–100 по цвету">Сок</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="shafts" title="Скорости и разности четырёх валов: НЛВ, НПВ, ВЛВ, ВПВ">Валы</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="cams">Камеры</button>
-            <button type="button" class="md-tab" role="tab" data-md-tab="config" title="Настройки мультипросмотра: посмотреть, сохранить в файл, загрузить">Конфиг</button>
+            <button data-kip type="button" class="md-tab" role="tab" data-md-tab="config" title="Настройки мультипросмотра: посмотреть, сохранить в файл, загрузить">Конфиг</button>
           </div>
           <div class="md-capbar">
             <p class="cap-line" id="mdCap" data-state="unknown"><span class="cap-dot"></span><span class="cap-text">Проверяю…</span></p>

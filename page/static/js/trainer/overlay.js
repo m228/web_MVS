@@ -268,15 +268,9 @@
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const MOVE = 750, HOLD = 450, REST = 600;       // ход к точке, щелчок, пауза перед повтором, мс
 
-  // маршрут: пунктирная линия со стрелкой от настоящей мышки к цели
-  const route = svg('tr-route');
-  route.innerHTML = '<defs><marker id="trArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#38bdf8"/></marker></defs><line marker-end="url(#trArrow)"/>';
-  const routeLine = route.querySelector('line');
-
   function animateMouse(now) {
     const aim = mousePlan();
     mouse.hidden = !aim.length;
-    if (!aim.length) route.style.display = 'none';
     if (aim.length) {
       const leg = MOVE + HOLD, moves = aim.length, period = moves * leg + REST;
       // новая цель (следующий шаг) — показ начинается сначала, откуда мышка стоит сейчас
@@ -286,13 +280,6 @@
       const local = calm ? moves * leg - HOLD : now - M.t0, cycle = Math.floor(local / period);
       if (cycle !== M.cycle) { M.cycle = cycle; M.start = pointer ? { x: pointer.x, y: pointer.y } : cycle === 0 && M.prevEnd ? { x: M.prevEnd.x, y: M.prevEnd.y } : fallbackStart(aim[0]); }
       const plan = [M.start].concat(aim);
-      const far = plan.length > 1 && Math.hypot(aim[0].x - M.start.x, aim[0].y - M.start.y) > 70;     // мышка уже у цели — линия не нужна
-      route.style.display = far ? 'block' : 'none';
-      if (far) {
-        const a0 = M.start, b0 = aim[0], d = Math.hypot(b0.x - a0.x, b0.y - a0.y) || 1;
-        routeLine.setAttribute('x1', a0.x + (b0.x - a0.x) * 14 / d); routeLine.setAttribute('y1', a0.y + (b0.y - a0.y) * 14 / d);
-        routeLine.setAttribute('x2', b0.x - (b0.x - a0.x) * 22 / d); routeLine.setAttribute('y2', b0.y - (b0.y - a0.y) * 22 / d);
-      }
       const t = calm ? local : local % period;
       const k = Math.min(plan.length - 2, Math.floor(t / leg));
       const a = plan[Math.max(0, k)], b = plan[Math.max(0, k) + 1] || a;

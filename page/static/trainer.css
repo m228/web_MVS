@@ -33,10 +33,6 @@
 .tr-example circle { stroke-width: 3; stroke-dasharray: 8 6; }
 .tr-example text { fill: #4ade80; stroke: #000; stroke-width: 4; paint-order: stroke; font: 800 26px "Segoe UI", sans-serif; text-anchor: middle; }
 /* нарисованная мышка: остриё стрелки — в левом верхнем углу блока, он и ездит по экрану */
-/* маршрут от настоящей мышки к цели */
-.tr-route { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 100002; pointer-events: none; display: none; }
-.tr-route line { stroke: #38bdf8; stroke-width: 4; stroke-dasharray: 4 11; stroke-linecap: round; animation: tr-route 0.8s linear infinite; filter: drop-shadow(0 0 5px rgba(56, 189, 248, .8)); }
-@keyframes tr-route { to { stroke-dashoffset: -30; } }
 .tr-mouse { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 100003; pointer-events: none; }
 .tr-mouse[hidden] { display: none; }
 .tr-mouse svg { position: absolute; left: -5px; top: -3px; width: 40px; height: 40px; filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .55)); }
@@ -95,3 +91,7 @@ body.tr-menu { margin: 0; min-height: 100vh; background: #0a1220; color: #e8eefc
 .tr-pack__bar i { position: absolute; inset: 0 auto 0 0; width: 0; background: #0284c7; transition: width .3s; }
 .tr-pack__bar span { position: relative; padding: 0 10px; font-size: 13px; line-height: 22px; }
 .tr-pack__err { margin: 0; color: #f87171; font-size: 13px; }
+.tr-chapter { margin-top: 28px; border-bottom: 1px solid #24365c; padding-bottom: 6px; }
+.tr-chapter h3 { margin: 0; font-size: 18px; }
+.tr-chapter p { margin: 2px 0 0; color: #b9c6e3; font-size: 14px; }
+.tr-count { margin-left: 8px; font-size: 13px; font-weight: 400; color: #7dd3fc; }

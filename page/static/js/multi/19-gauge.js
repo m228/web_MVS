@@ -570,15 +570,6 @@ function ggMarkReset(m, opts) {
   Object.assign(m, { error: null, replace: old ? old.id : null, gk: old ? old.type : m.gk || 'tube', dir: old && old.direction ? old.direction : 'up', dirTouched: !!old });
 }
 
-function ggMarkSetSub(m) {                                    // переключатели над кадром: вид и направление
-  const box = mdEl('mmGauge');
-  box.hidden = !m.gauge;
-  if (!m.gauge) return;
-  box.querySelectorAll('[data-ggk]').forEach((b) => { b.classList.toggle('on', b.dataset.ggk === m.gk); b.disabled = !!m.replace && b.dataset.ggk !== m.gk; });
-  mdEl('mmDirBox').hidden = m.gk !== 'tube';
-  mdEl('mmDir').value = m.dir;
-}
-
 function ggMarkError(m, text) { m.error = { text, pts: m.pts.length, ruler: !!m.ruler }; mdEl('mmHint').textContent = m.hint = text; }
 
 function ggMarkHint(m) {
@@ -605,7 +596,6 @@ function ggMarkUi(m) {
   mdEl('mmOk').textContent = 'Готово';
   mdEl('mmUndo').disabled = !m.pts.length && !m.ruler;
   mdEl('mmHint').textContent = m.hint = ggMarkHint(m);
-  ggMarkSetSub(m);
 }
 
 // линейка стоит вертикально (та же проверка, что в сервисе): иначе он отверг бы весь конфиг уже после закрытия окна

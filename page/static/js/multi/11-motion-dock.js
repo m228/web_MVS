@@ -363,15 +363,15 @@ function mdOutCell(o, attrs, withState, pre = 'o', kinds = [['', 'нет'], ['ho
     (withState && o && o.kind ? `<select ${attrs} data-f="oval" title="Что писать: бит зоны 0/1 или состояние окна: 0 — пусто, 1 — стоит, 2 — движется (пока пороги яркости не заданы, пишется бит)">${mdSel([['bit', 'движение'], ['state', 'состояние окна']], o.value || 'bit')}</select>` : '') + '</div>';
 }
 
-const MD_FILL_METRICS = [['rel', 'яркость к металлу'], ['lum', 'яркость'], ['tex', 'зернистость']];     // «выключено» — снятая галочка блока
+const MD_FILL_METRICS = [['empty', 'сравнить с пустым'], ['rel', 'яркость к металлу'], ['lum', 'яркость'], ['tex', 'зернистость'], ['rough', 'неоднородность']];     // «выключено» — снятая галочка блока
 const MD_FILL_STATE = ['пусто', 'стоит', 'движется'];       // зона с движением и яркостью
 const MD_FILL_PRESENCE = ['нет', 'есть'];                   // зона только по яркости
-const MD_FILL_HELP = 'Яркость — есть ли в окне материал (камень, жом). По движению пустое окно и окно со стоящим материалом неотличимы; яркость различает их.\n' +
-  'Яркость — средний свет в окне (0–255; на неё влияют свет и экспозиция камеры — поставьте экспозицию вручную). Яркость к металлу — яркость окна, делённая на яркость металла вокруг (общий свет и солнце почти не влияют). Зернистость — резкость мелких деталей.\n' +
+const MD_FILL_HELP = 'Наличие — есть ли в окне материал (камень, жом). По движению пустое окно и окно со стоящим материалом неотличимы; этот признак различает их.\n' +
+  'Сравнить с пустым — насколько окно отличается от снимка «сейчас пусто». Неоднородность — перепады яркости между соседними точками. Яркость — средний свет в окне (0–255; на неё влияют свет и экспозиция камеры — поставьте экспозицию вручную). Яркость к металлу — яркость окна, делённая на яркость металла вокруг (общий свет и солнце почти не влияют). Зернистость — резкость мелких деталей.\n' +
   'Пока пороги равны 0, значения только измеряются, решения нет (в ПЛК 0). Когда заданы: выше верхнего — есть (с галочкой «инверсия» наоборот: ниже нижнего — есть). Проще всего «обучить»: записать оба состояния.\n' +
   'С выключенным движением зона пишет в ПЛК бит 0 / 1 по яркости. Движение и яркость вместе: 0 пусто, 1 стоит, 2 движется.\n' +
   'График справа — 2 часа назад (колесо мыши — масштаб, наведите курсор — значение и время). Копится в сервисе движения в памяти, после его перезапуска начинается заново.';
-const MD_FILL_NAME = { rel: 'яркость к металлу', lum: 'яркость', tex: 'зернистость' };
+const MD_FILL_NAME = { rel: 'яркость к металлу', lum: 'яркость', tex: 'зернистость', rough: 'неоднородность', empty: 'разница с пустым' };
 const mdFillFmt = (m, v) => (v == null || Number.isNaN(Number(v)) ? '–' : Number(v).toFixed(m === 'lum' ? 0 : 2));
 
 // ср / мин / макс признаков яркости за период (st — zones[id].fill из /api/motion/stats), главный признак жирным
@@ -382,12 +382,65 @@ function mdFillStatHtml(z, cur, st) {
     const txt = `${MD_FILL_NAME[m]}: сейчас <b class="md-zstat__cur">${c}</b>` + (s ? ` · ср ${mdFillFmt(m, s.avg)} · мин ${mdFillFmt(m, s.min)} · макс ${mdFillFmt(m, s.max)}` : ' · ср – · мин – · макс –');
     return `<div class="md-zstat__row${z.fill_metric === m ? ' is-main' : ''}">${txt}</div>`;
   };
-  return (z.fill_metric === 'rel' ? row('rel') : '') + row('lum') + row('tex');       // «к металлу» считается только когда выбран (кольцо вокруг окна), у остальных он ноль
+  return (['rel', 'rough', 'empty'].includes(z.fill_metric) ? row(z.fill_metric) : '') + row('lum') + row('tex');       // «к металлу» считается только когда выбран (кольцо вокруг окна), у остальных он ноль
 }
 function mdFillText(z) {
   if (!z || z.tex === undefined) return '–';
-  const base = z.fill_metric === 'lum' ? 'яркость ' + Number(z.lum).toFixed(0) : z.fill_metric === 'rel' ? 'отн. яркость ' + Number(z.rel).toFixed(2) : 'зерн. ' + Number(z.tex).toFixed(2);
+  const base = MD_FILL_NAME[z.fill_metric] + ' ' + mdFillFmt(z.fill_metric, z[z.fill_metric]);
   return z.state == null ? base + ' · пороги не заданы' : base + ' · ' + (z.motion === false ? MD_FILL_PRESENCE : MD_FILL_STATE)[z.state];
+}
+
+// цвет окна: образцы, допуск, пороги бита и выход в ПЛК (сами образцы берутся пипеткой в окне разметки)
+function mdColorHtml(cam, z, a) {
+  const c = z.color;
+  if (!c) return '';
+  const row = (label, body, title) => `<div class="md-zone__row"><span class="md-lbl"${title ? ` title="${title}"` : ''}>${label}</span>${body}</div>`;
+  const sw = (c.samples || []).map((s) => `<i class="mk-swatch" style="display:inline-block;background:lab(${s[0]}% ${s[1]} ${s[2]})"></i>`).join('') || '<span class="net-hint">образцов нет — «Разметить» → зона → пипетка</span>';
+  return `<div class="md-zr__sw"><span class="md-zr__t">Цвет</span></div>` +
+    row('образцы', sw) +
+    row('допуск', mdNum(a + ' data-f="ctol"', c.tol, 'min="1" max="100" step="1"'), 'Насколько цвет точки может отличаться от образца') +
+    row('цвет тот, %', `<span class="md-ar">▲</span>${mdNum(a + ' data-f="con"', c.on, 'min="0" max="100" step="1"')}<span class="md-ar">▼</span>${mdNum(a + ' data-f="coff"', c.off, 'min="0" max="100" step="1"')}`, 'Бит «цвет тот»: включается, когда такой цвет занимает не меньше верхнего порога окна') +
+    mdColorLearnHtml(cam, z, a) +
+    row('цвет в ПЛК', mdOutCell(z.color_out, a, false, 'c'), 'Регистр — доля цвета 0–100 %, coil — бит «цвет тот»') +
+    `<div class="md-zstat" id="md-cst-${escapeHtml(cam.id + '-' + z.id)}" title="Доля цвета: сейчас, среднее, минимум и максимум за выбранный период (только кадры в норме)"></div>`;
+}
+// когда снят пустой вид: «05.12 14:30»
+const mdWhen = (ts) => { const d = new Date(ts * 1000), p2 = (v) => String(v).padStart(2, '0'); return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()); };
+const mdEmptyWarnText = (w) => (w ? '⚠ Пустой вид устарел? ' + w + '. Переснимите, когда окно пустое.' : '');
+// снимок пустого окна: миниатюра, дата, режим камеры и предупреждение
+function mdEmptyShotHtml(e, warn, id) {
+  if (!e) return '';
+  return `<div class="md-empty">${e.thumb ? `<img src="data:image/jpeg;base64,${escapeHtml(e.thumb)}" alt="пустой вид" title="Так окно выглядело, когда нажали «сейчас пусто»" />` : ''}` +
+    `<span>${e.ts ? 'снят ' + mdWhen(e.ts) : 'снят раньше, даты нет'}${e.ir == null ? '' : e.ir ? ' · камера в ч/б' : ' · камера в цвете'}</span></div>` +
+    `<div class="md-warn"${id ? ` id="${id}"` : ''}${warn ? '' : ' hidden'}>${escapeHtml(mdEmptyWarnText(warn))}</div>`;
+}
+function mdPaintEmptyWarn(k, zl, alive) {
+  const w = alive && zl.empty_warn ? zl.empty_warn : '';
+  const line = mdEl('md-ew-' + k), tag = mdEl('md-zw-' + k);
+  if (line) { line.textContent = mdEmptyWarnText(w); line.hidden = !w; }
+  if (tag) { tag.hidden = !w; tag.title = mdEmptyWarnText(w); }
+}
+
+// доля цвета: сейчас и за период (s — zones[id].color из /api/motion/stats)
+function mdColorStatHtml(cur, s) {
+  const pc = (v) => (v == null ? '–' : Math.round(v) + ' %');
+  return `<div class="md-zstat__row is-main">цвет: сейчас <b class="md-zstat__cur">${pc(cur && cur.color_pct)}</b> · ср ${pc(s && s.avg)} · мин ${pc(s && s.min)} · макс ${pc(s && s.max)}</div>`;
+}
+
+const mdColorGlHtml = (k) => `<div class="md-gl"><span>цвет</span><i id="md-gc-${k}"></i><em id="md-gcv-${k}">–</em></div>`;
+function mdPaintColor(k, zc, zl, alive) {
+  const g = mdEl('md-gc-' + k), v = mdEl('md-gcv-' + k);
+  if (!zc.color || !g) return;
+  const pct = alive && zl.color_pct != null ? Number(zl.color_pct) : null;
+  g.innerHTML = mdGauge(pct || 0, zc.color.off, zc.color.on, 0, 100, zl.color_bit ? 'var(--success)' : 'var(--muted)');
+  if (v) v.textContent = pct == null ? '–' : Math.round(pct) + ' %';
+}
+async function mdTakeEmpty(cam, z) {
+  if (!confirm('Сейчас в окне «' + z.name + '» ПУСТО? Программа запомнит этот вид.')) return;
+  const r = await mvJson('/api/motion/window_sample', { camera: cam.id, what: 'empty', points: z.points, frame_size: cam.frame_size });
+  if (!r || !r.empty) { alert('Пустой вид не снят: ' + ((r && (r.detail || r.error)) || 'нет ответа')); return; }
+  const now = (mvCam(cam.id) || { zones: [] }).zones.find((q) => q.id === z.id);
+  if (now) mdEdit(() => { now.empty = r.empty; if (!(now.fill_on > 0)) { now.fill_on = r.fill_on; now.fill_off = r.fill_off; } }, true);
 }
 
 // зона слева, её тренд справа
@@ -414,9 +467,10 @@ function mdZoneCardHtml(cam, z, i) {
   const open = MD.openAll || MD.open[k];
   const mot = z.motion !== false;                                   // движение считается (у старых зон поля нет — значит да)
   const fm = z.fill_metric && z.fill_metric !== 'off';
+  const only = !mot && !fm && !!z.color;                            // окно «только цвет»
   const snd = !!mdSndGroup(cam);                                    // звук — свойство камеры, колонка одна и та же во всех её окнах
   // блок «Движение» / «Яркость»: галочка в заголовке; единственный включённый снять нельзя — зоне нечем было бы решать
-  const sw = (f, on, only, title, extra) => `<div class="md-zr__sw"><label class="md-lbl" title="${only ? 'Должен остаться хотя бы один блок: сначала включите другой' : title}"><input type="checkbox" ${a} data-f="${f}"${on ? ' checked' : ''}${only ? ' disabled' : ''} /> <span class="md-zr__t">${f === 'motion' ? 'Движение' : 'Яркость'}</span></label>${extra || ''}</div>`;
+  const sw = (f, on, only, title, extra) => `<div class="md-zr__sw"><label class="md-lbl" title="${only ? 'Должен остаться хотя бы один блок: сначала включите другой' : title}"><input type="checkbox" ${a} data-f="${f}"${on ? ' checked' : ''}${only ? ' disabled' : ''} /> <span class="md-zr__t">${f === 'motion' ? 'Движение' : 'Наличие'}</span></label>${extra || ''}</div>`;
   const arrows = (hi, lo, extra) => `<span class="md-ar" title="включить, когда значение ${z.invert ? 'НИЖЕ off' : 'ВЫШЕ on'}">▲</span>${hi}<span class="md-ar" title="выключить, когда значение ${z.invert ? 'выше on' : 'ниже off'}">▼</span>${lo}${extra || ''}`;
   // пороги яркости: сначала тот, при котором материал ЕСТЬ. Обычно — выше on; с инверсией — ниже off (стрелки и подписи меняются местами)
   const fillArrows = (hi, lo) => (z.fill_invert
@@ -434,28 +488,30 @@ function mdZoneCardHtml(cam, z, i) {
         <div class="md-zone__row"><span class="md-lbl">порог</span>${fillArrows(mdNum(a + ' data-f="fllon"', z.fill_on || 0, 'step="0.01" min="0" title="Верхний порог яркости. 0 — пороги не заданы, только измерение"'), mdNum(a + ' data-f="flloff"', z.fill_off || 0, 'step="0.01" min="0" title="Нижний порог яркости"'))}
           <label class="md-lbl" title="Перевернуть решение: есть, когда значение НИЖЕ нижнего порога (нет — когда выше верхнего). Включайте, если материал в этом окне темнее, чем пустое место. «Обучить» ставит галочку само."><input type="checkbox" ${a} data-f="finvert"${z.fill_invert ? ' checked' : ''} /> инверсия</label></div>
         ${mdBrightHtml(cam, z, a)}
+        ${z.fill_metric === 'empty' ? `<div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="takeempty" title="Запомнить, как окно выглядит пустым">сейчас пусто</button><span class="net-hint">${z.empty ? 'пустой вид снят' : 'пустой вид не снят — решения нет'}</span></div>${mdEmptyShotHtml(z.empty, '', 'md-ew-' + k)}` : ''}
         <div class="md-zone__row"><span class="md-lbl md-fill" id="md-zf-${k}">–</span></div>
         <div class="md-zstat" id="md-fst-${k}" title="Признаки яркости: сейчас, среднее, минимум и максимум за выбранный период (только кадры в норме). Жирным — признак, по которому решает окно."></div>` : '';
   return `<div class="md-zr${open ? ' is-open' : ''}" id="md-zr-${k}" data-st="n">
     <div class="md-zr__head" data-zt="${k}" title="Нажмите, чтобы раскрыть настройки окна">
       <span class="md-zr__bar"></span>
-      <div class="md-zr__nm"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span></div>
-      <div class="md-zr__gz">${mot ? `<div class="md-gl"><span>движ.</span><i id="md-gm-${k}"></i><em id="md-zv-${k}">–</em></div>` : ''}${fm ? `<div class="md-gl"><span>ярк.</span><i id="md-gf-${k}"></i><em id="md-gfv-${k}">–</em></div>` : ''}${mdSndGlHtml(cam)}</div>
+      <div class="md-zr__nm"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span>${z.fill_metric === 'empty' ? `<span class="md-zr__warn" id="md-zw-${k}" hidden>пустой вид?</span>` : ''}</div>
+      <div class="md-zr__gz">${mot ? `<div class="md-gl"><span>движ.</span><i id="md-gm-${k}"></i><em id="md-zv-${k}">–</em></div>` : ''}${z.color ? mdColorGlHtml(k) : ''}${fm ? `<div class="md-gl"><span>налич.</span><i id="md-gf-${k}"></i><em id="md-gfv-${k}">–</em></div>` : ''}${mdSndGlHtml(cam)}</div>
       <div class="md-zone__chart"><canvas id="md-ch-${k}" data-mini="1" height="40"></canvas></div>
       <span class="md-zr__chev">⌄</span>
     </div>
-    <div class="md-zr__det${mot ? '' : ' no-mot'}${fm ? '' : ' no-fill'}${snd ? '' : ' no-snd'}">
+    <div class="md-zr__det${z.color ? ' is-four' : ''}">
       <div class="md-zr__col">
         <div class="md-zone__row"><span class="md-lbl">название</span><input type="text" ${a} data-f="name" value="${escapeHtml(z.name)}" title="${escapeHtml(z.id)}" /></div>
-        ${sw('motion', mot, mot && !fm, 'Смотреть, движется ли что-то в зоне. Выключено — движение не считается, зона решает только по яркости', mot ? `<label class="md-lbl" title="Считать оптический поток (flow) для этой зоны. Самое тяжёлое в анализе: если зона решает по diff и flow не нужен, выключите — процессор разгрузится, а flow этой зоны в графиках и записях будет 0"><input type="checkbox" ${a} data-f="trackflow"${z.metric === 'flow' ? ' checked disabled' : (z.track_flow === false ? '' : ' checked')} /> flow</label>` : '')}${motBody}
+        ${sw('motion', mot, mot && !fm && !z.color, 'Смотреть, движется ли что-то в зоне. Выключено — движение не считается, зона решает только по яркости', mot ? `<label class="md-lbl" title="Считать оптический поток (flow) для этой зоны. Самое тяжёлое в анализе: если зона решает по diff и flow не нужен, выключите — процессор разгрузится, а flow этой зоны в графиках и записях будет 0"><input type="checkbox" ${a} data-f="trackflow"${z.metric === 'flow' ? ' checked disabled' : (z.track_flow === false ? '' : ' checked')} /> flow</label>` : '')}${motBody}
       </div>
       <div class="md-zr__col">
-        ${sw('fillon', fm, fm && !mot, 'Смотреть на яркость зоны: есть ли в ней материал', mdHelp(MD_FILL_HELP))}${fillBody}` +
+        ${sw('fillon', fm, fm && !mot && !z.color, 'Есть ли в окне материал', mdHelp(MD_FILL_HELP))}${fillBody}` +
       (z.out ? `<div class="md-zone__row"><span class="md-lbl" title="Прямой вывод из карточки зоны больше не настраивается: пишите в ПЛК через сценарий. Старый вывод продолжает работать, пока его не убрать.">ПЛК (старый вывод): ${z.out.kind === 'coil' ? 'coil' : 'рег.'} ${z.out.address}</span><button type="button" class="btn-secondary md-x" ${a} data-f="oclear" title="Убрать старый вывод из зоны">убрать</button></div>` : '') + `
         <div class="md-zr__del"><button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить зону">удалить окно</button></div>
       </div>
+      ${z.color ? `<div class="md-zr__col">${mdColorHtml(cam, z, a)}</div>` : ''}
       ${mdSndColHtml(cam)}
-      <div class="md-zr__charts">${mot ? mdBigChartHtml('motion', 'md-mch-' + k, 'движение') : ''}${fm ? mdBigChartHtml('fill', 'md-fch-' + k, 'яркость') : ''}${snd ? mdSndChartHtml(cam, 'md-sch-' + k) : ''}</div>
+      <div class="md-zr__charts">${mot ? mdBigChartHtml('motion', 'md-mch-' + k, 'движение') : ''}${fm ? mdBigChartHtml('fill', 'md-fch-' + k, 'наличие') : ''}${only ? mdBigChartHtml('motion', 'md-mch-' + k, 'цвет, %') : z.color ? mdBigChartHtml('fill', 'md-cch-' + k, 'цвет, %') : ''}${snd ? mdSndChartHtml(cam, 'md-sch-' + k) : ''}</div>
     </div>
   </div>`;
 }
@@ -712,12 +768,39 @@ function mdZonesTabHtml(mode, cam) {
   return html;
 }
 
+// удалить зону вместе с тем, что без неё не живёт (вычисления только по ней, её место в сценариях); спрашивает подтверждение
+function mdDeleteZone(cam, i) {
+  const z = cam.zones[i];
+  if (!z || !confirm('Удалить зону «' + z.name + '»?')) return;
+  mdEdit(() => {
+    cam.zones.splice(i, 1);
+    const had = (cam.groups || []).map((g) => g.id);
+    (cam.groups || []).forEach((g) => { g.zones = g.zones.filter((x) => x !== z.id); if (g.order) g.order = g.order.filter((x) => x !== z.id); });
+    cam.groups = (cam.groups || []).filter((g) => g.type === 'kiln_sound' || (g.zones.length && (g.type !== 'mirror' || g.zones.length === 2)));   // у звука зон нет
+    // вместе с зоной могло уйти вычисление, у которого она была одна, — его место в сценариях помечаем так же, как место зоны
+    const dead = new Set(had.filter((id) => !cam.groups.some((g) => g.id === id)));
+    mdScDropSources((x) => x.camera === cam.id && (x.zone === z.id || (!!x.group && dead.has(x.group))));
+  }, true);
+}
+
 function mdOnZone(t, cam) {
   const i = Number(t.dataset.i), f = t.dataset.f, z = cam.zones[i];
   if (!z) return;
-  if (mdOnLearn(t, cam, z) || mdOnBright(t, cam, z)) return;
+  if (mdOnLearn(t, cam, z) || mdOnBright(t, cam, z) || mdOnColorLearn(t, cam, z)) return;
   if (ggIs(z) && ggOnZone(t, cam, z)) return;
   if (z.type === 'belt' && blOnZone(t, cam, z)) return;
+  if (t.dataset.f === 'takeempty') { mdTakeEmpty(cam, z); return; }
+  if (['ctol', 'con', 'coff', 'ckind', 'caddr'].includes(t.dataset.f) && z.color) {
+    const cf = t.dataset.f, v = Math.max(0, Math.min(100, parseFloat(t.value) || 0));
+    mdEdit(() => {
+      if (cf === 'ctol') z.color.tol = Math.max(1, v);
+      else if (cf === 'con') { z.color.on = v; z.color.off = Math.min(z.color.off, v); }
+      else if (cf === 'coff') z.color.off = Math.min(v, z.color.on);
+      else if (cf === 'ckind') z.color_out = mdKeepPlc(z.color_out, t.value ? { kind: t.value, address: (z.color_out && z.color_out.address) || 0 } : null);
+      else if (z.color_out) z.color_out.address = parseInt(t.value, 10) || 0;
+    }, cf !== 'caddr');
+    return;
+  }
   if (f === 'hsvreset') {
     mdEdit(() => { z.red_hsv = SH_RED_DEF.slice(); z.blue_hsv = SH_BLUE_DEF.slice(); z.red_more = []; z.blue_more = []; z.red_not = []; z.blue_not = []; }, true);
     return;
@@ -777,19 +860,7 @@ function mdOnZone(t, cam) {
     if (fixed) { MD.key = ''; renderMotionDock(); }
     return;
   }
-  if (f === 'del') {
-    if (!confirm('Удалить зону «' + z.name + '»?')) return;
-    mdEdit(() => {
-      cam.zones.splice(i, 1);
-      const had = (cam.groups || []).map((g) => g.id);
-      (cam.groups || []).forEach((g) => { g.zones = g.zones.filter((x) => x !== z.id); if (g.order) g.order = g.order.filter((x) => x !== z.id); });
-      cam.groups = (cam.groups || []).filter((g) => g.type === 'kiln_sound' || (g.zones.length && (g.type !== 'mirror' || g.zones.length === 2)));   // у звука зон нет
-      // вместе с зоной могло уйти вычисление, у которого она была одна, — его место в сценариях помечаем так же, как место зоны
-      const dead = new Set(had.filter((id) => !cam.groups.some((g) => g.id === id)));
-      mdScDropSources((x) => x.camera === cam.id && (x.zone === z.id || (!!x.group && dead.has(x.group))));
-    }, true);
-    return;
-  }
+  if (f === 'del') { mdDeleteZone(cam, i); return; }
   // ключ motion сервис 3.0.46+ отдаёт у сохранённой зоны всегда; старый молча выбросил бы его — галочка «снялась» бы только на экране,
   // а в ПЛК так и шёл бы бит движения
   if (f === 'motion' && !('motion' in z)) {
@@ -798,7 +869,7 @@ function mdOnZone(t, cam) {
       : 'Сервис движения старый: зона без движения требует motion 3.0.46 или новее. Обновите программу и попробуйте ещё раз.');
     return;
   }
-  if (f === 'fillon' && !t.checked && z.fill_on > 0 && !confirm('Выключить «Яркость» у зоны «' + z.name + '»? Заданные пороги яркости сотрутся.')) { t.checked = true; return; }
+  if (f === 'fillon' && !t.checked && z.fill_on > 0 && !confirm('Выключить «Наличие» у зоны «' + z.name + '»? Заданные пороги сотрутся.')) { t.checked = true; return; }
   mdEdit(() => {
     if (f === 'radius') z.radius = Math.max(20, parseFloat(t.value) || 20);
     else if (f === 'cx' || f === 'cy') z.center[f === 'cx' ? 0 : 1] = Math.max(0, parseFloat(t.value) || 0);
@@ -891,7 +962,7 @@ async function mdDrawTrends() {
     if (!h || h.error || !h.zones) return;
     // со звуком правый край общий — часы сервиса: без кадров движение и яркость не «прилипают» к правому краю рядом с живым звуком
     const end = h.sound ? Math.max(h.sound.now || 0, (h.t || [])[(h.t || []).length - 1] || 0) : 0;
-    cams[k].zones.forEach((z) => { mdDrawChart(cams[k], z, h.zones[z.id], h.t || [], h.ok || [], end); mdDrawFillChart(cams[k], z, h.fill, end); });
+    cams[k].zones.forEach((z) => { mdDrawChart(cams[k], z, h.zones[z.id], h.t || [], h.ok || [], end); mdDrawFillChart(cams[k], z, h.fill, end); mdDrawColorChart(cams[k], z, h.color, end); });
     mdDrawSound(cams[k], h, end);
     mdDrawMirrorCharts(cams[k], h);
     mdDrawLevelChart(cams[k], h);
@@ -962,6 +1033,8 @@ function mdPaintZoneStats() {
         const zs = sr && sr.zones && sr.zones[z.id];
         fe.innerHTML = mdFillStatHtml(z, live[z.id], zs && zs.fill);
       }
+      const ce = mdEl('md-cst-' + c.id + '-' + z.id);
+      if (ce) ce.innerHTML = mdColorStatHtml(live[z.id], sr && sr.zones && sr.zones[z.id] && sr.zones[z.id].color);
       const el = mdEl('md-st-' + c.id + '-' + z.id);
       if (el) el.innerHTML = mdZoneStatHtml(z, live[z.id], sr && sr.zones && sr.zones[z.id]);
       if (el && z.type === 'gate') ggCalPaint(c, z);          // «это 0 % / 100 %» активны, пока указатель виден
@@ -1067,6 +1140,17 @@ function mdDrawFillChart(cam, z, fh, end) {
     { h: cv.height || 72, mini: !!cv.dataset.mini, end, lines, tip, strip: decide ? fill.map((f) => (f == null ? null : f ? '#4ade80' : '#f87171')) : null }));
 }
 
+// график цвета у окна, где цвет идёт вместе с наличием или движением (у «только цвет» он и есть главный график); ch — h.color из /api/motion/history
+function mdDrawColorChart(cam, z, ch, end) {
+  const cv = z.color && mdEl('md-cch-' + cam.id + '-' + z.id);
+  if (!cv) return;
+  const d = ch && ch.zones && ch.zones[z.id];
+  const vals = d ? d.pct : [], bit = d ? d.bit : [];
+  const lines = [{ v: z.color.on, color: '#ef4444' }, { v: z.color.off, color: '#f59e0b' }];
+  const tip = (i) => 'цвет <b>' + Math.round(vals[i]) + ' %</b>' + (bit[i] == null ? '' : bit[i] ? ' · тот' : ' · не тот');
+  mdDrawSeries(cv, ch ? ch.t || [] : [], vals, ch ? ch.ok || [] : [], 0, 100, { h: cv.height || 72, end, lines, tip, strip: bit.map((b) => (b == null ? null : b ? '#4ade80' : '#f87171')) });
+}
+
 // подсказка при наведении на график с _hv: ближайшая точка по времени — значение и время (подсказка и вертикальная линия — два плавающих элемента)
 function mdTipEls() {
   let tip = document.getElementById('mdChartTip'), line = document.getElementById('mdChartTipLine');
@@ -1137,7 +1221,9 @@ function mdDrawChart(cam, z, d, t, ok, end) {
   if (ggIs(z)) { ggDrawChart(cv, d, t, ok); return; }
   if (z.type === 'belt') { blDrawChart(cam, z, d, t, ok, end); return; }
   if (z.type === 'cycle') { mdDrawSeries(cv, t, d.flow.map((v, i) => (d.bit[i] ? v : null)), ok, 0, 360, { wrap: true, lines: [{ v: 180, color: '#64748b' }] }); return; }
-  if (z.motion === false) return;           // без движения: в шапке и справа — график яркости (mdDrawFillChart)
+  const colorOnly = z.color && z.motion === false && (z.fill_metric || 'off') === 'off';
+  if (z.motion === false && !colorOnly) return;           // без движения: в шапке и справа — график яркости (mdDrawFillChart)
+  if (colorOnly) z = Object.assign({}, z, { metric: 'diff', on: z.color.on, off: z.color.off, invert: false });
   mdDrawMotionChart(cv, z, d, t, ok, end);
   const big = mdEl('md-mch-' + cam.id + '-' + z.id);
   if (big) mdDrawMotionChart(big, z, d, t, ok, end);
@@ -1744,9 +1830,12 @@ const MD_ZSTATE = { 0: ['e', 'пусто'], 1: ['p', 'стоит'], 2: ['m', 'д
 function mdPaintZoneRow(k, zc, zl, alive) {
   const row = mdEl('md-zr-' + k);
   if (!row) return;
+  mdPaintColor(k, zc, zl, alive);
+  mdPaintEmptyWarn(k, zl, alive);
   const bright = zc.motion === false;
   let st, txt;
-  if (bright) [st, txt] = !alive ? ['i', 'нет данных'] : zl.state == null ? ['i', 'не настроено'] : zl.state ? ['m', 'есть'] : ['e', 'нет'];
+  if (bright && zc.color && (zc.fill_metric || 'off') === 'off') [st, txt] = !alive ? ['i', 'нет данных'] : zl.color_bit ? ['m', 'цвет тот'] : ['e', 'не тот'];
+  else if (bright) [st, txt] = !alive ? ['i', 'нет данных'] : zl.state == null ? ['i', 'не настроено'] : zl.state ? ['m', 'есть'] : ['e', 'нет'];
   else if (zl.state != null) [st, txt] = MD_ZSTATE[zl.state];
   else if (zl.bit) [st, txt] = ['m', 'движется'];
   else [st, txt] = ['i', 'стоит'];
@@ -1760,7 +1849,7 @@ function mdPaintZoneRow(k, zc, zl, alive) {
   }
   const gf = mdEl('md-gf-' + k);
   if (gf && zl.tex !== undefined) {
-    const m = zc.fill_metric, v = Number(m === 'lum' ? zl.lum : m === 'rel' ? zl.rel : zl.tex) || 0;
+    const m = zc.fill_metric, v = Number(zl[m]) || 0;
     const [lo, hi] = m === 'rel' ? [0.4, 1.0] : m === 'lum' ? [0, 255] : [0, Math.max(zc.fill_on * 1.6, v * 1.2, 1)];
     gf.innerHTML = mdGauge(v, zc.fill_off, zc.fill_on, lo, hi, zl.fill ? (bright ? 'var(--success)' : 'var(--warning)') : bright && zl.fill == null ? 'var(--muted)' : 'var(--danger)');
     const gv = mdEl('md-gfv-' + k);
@@ -1800,6 +1889,7 @@ function paintMotionDockLive() {
     const res = st && st.result;
     mdLearnTick(c, res);
     mdBrightTick(c, res);
+    mdColorLearnTick(c, res);
     if (MD.tab === 'zones') mdSndPaint(c);
     ((res && res.zones) || []).forEach((z) => {
       const bit = mdEl('md-zb-' + c.id + '-' + z.id);
@@ -2085,313 +2175,6 @@ async function mdOnRecZip() {
   } catch (e) { alert('Архив записей: ' + e); }
 }
 
-// ---------- окно разметки зоны ----------
-async function mdLoadMarkFrame() {
-  const m = MD.mark;
-  if (!m || m.busy || m.pts.length) return;       // пока не поставлена первая точка, кадр живой; потом замирает
-  m.busy = true;
-  try {
-    const r = await fetch('/api/motion/snapshot?camera=' + encodeURIComponent(m.cam) + '&w=1280&t=' + Date.now());
-    if (!r.ok) { m.noFrame = true; mdEl('mmHint').textContent = 'Кадра ещё нет — камера не подключилась. Подождите или проверьте адрес потока.'; return; }
-    if (m.noFrame) { m.noFrame = false; mdEl('mmHint').textContent = m.hint; }      // кадр пришёл — убрать устаревшее «кадра нет»
-    m.fw = Number(r.headers.get('X-Frame-W')) || m.fw;
-    m.fh = Number(r.headers.get('X-Frame-H')) || m.fh;
-    const blob = await r.blob();
-    const img = mdEl('mmImg');
-    const old = img.src;
-    img.src = URL.createObjectURL(blob);
-    if (old.startsWith('blob:')) URL.revokeObjectURL(old);
-  } catch (e) { /* ждём следующий кадр */ } finally { m.busy = false; }
-}
-
-// вкладки окна разметки: одна кнопка «Разметить», внутри — что размечаем
-function mdMarkKindOf(kind) { return kind === true || kind === 'rods' ? 'rods' : kind === 'glass' || kind === 'juice' || kind === 'gauge' || kind === 'belt' ? kind : 'zone'; }   // false/событие click → зона
-
-function openMarkModal(kind, opts) {                      // opts: { camera, replace } — «разметить заново» из карточки уровнемера (в том числе из общего вида)
-  const own = opts && opts.camera ? mvCam(opts.camera) : null;
-  const { source, cam } = own ? { source: state.cameras.find((q) => q.serial === own.id) || { serial: own.id, label: own.name }, cam: own } : mdCamera();
-  if (!source || !cam || !cam.enabled) return;
-  MD.mark = { cam: cam.id, fw: 0, fh: 0, busy: false, opts: opts || null };
-  mdEl('mmCam').textContent = source.label || source.serial;
-  mdEl('mmImg').removeAttribute('src');
-  mdMarkSetKind(mdMarkKindOf(kind));
-  const modal = mdEl('motionMarkModal');
-  modal.classList.add('show');
-  modal.setAttribute('aria-hidden', 'false');
-  mdLoadMarkFrame();
-  MD.markTimer = setInterval(mdLoadMarkFrame, 1000);
-  mdMarkUi();
-}
-
-// переключить вид разметки (вкладка): точки и форма сбрасываются, кадр и камера остаются
-function mdMarkSetKind(kind) {
-  const rods = kind === 'rods', glass = kind === 'glass', juice = kind === 'juice', gauge = kind === 'gauge', belt = kind === 'belt';
-  Object.assign(MD.mark, { kind, pts: [], cursor: null, closed: false, rods, glass, juice, gauge, belt, ruler: null, polys: [] });   // тот же объект: загрузка кадра держит на него ссылку
-  if (gauge) ggMarkReset(MD.mark, MD.mark.opts);
-  document.querySelectorAll('#mmTabs [data-mm-kind]').forEach((b) => b.classList.toggle('is-active', b.dataset.mmKind === kind));
-  mdEl('mmTitle').textContent = belt ? 'Разметка ленты' : gauge ? 'Разметка уровнемера' : rods ? 'Разметка валов' : glass ? 'Разметка стёкол' : juice ? 'Разметка стаканов' : 'Разметка зоны';
-  mdEl('mmOk').textContent = rods ? 'Добавить валы' : glass ? 'Готово' : juice ? 'Добавить стаканы' : 'Добавить зону';
-  mdEl('mmClose').textContent = 'Замкнуть (Enter)';
-  mdEl('mmForm').hidden = true;
-  mdEl('mmOk').hidden = true;
-  mdEl('mmClose').hidden = rods || juice || belt;
-  mdEl('mmBelt').hidden = !belt;
-  mdEl('mmHint').textContent = juice
-    ? 'Кликайте по центру каждого стакана по порядку: первый клик — стакан 1, и так далее. ПКМ — убрать последнюю точку. Радиус кружка — ползунком ниже (кружок должен лежать внутри стакана, на соке, без стенки). Enter — готово.'
-    : rods
-    ? 'Кликните по оси левого вала (красная точка в центре палки), затем по оси правого. ПКМ — убрать точку. Радиус окружности — ползунком ниже (она должна доставать до концов палки). Enter — готово.'
-    : glass
-      ? 'Обведите НИЖНЕЕ (рабочее) стекло: клики по углам внутри стекла. ПКМ — убрать точку. Enter — замкнуть (минимум 3 точки). Потом обведите верхнее; если стекло одно — «Готово».'
-      : 'Кликайте по углам зоны. ПКМ — убрать точку. «Замкнуть» или Enter — готово (минимум 3 точки). Кадр замирает после первой точки.';
-  if (gauge) { mdEl('mmHint').textContent = ggMarkHint(MD.mark); mdEl('mmOk').textContent = 'Готово'; }
-  if (belt) { mdEl('mmHint').textContent = 'Кликните четыре угла ленты (в любом порядке) — внутри появятся клетки. Борта и ролики лучше не захватывать. ПКМ — убрать точку, Enter — готово.'; mdEl('mmOk').textContent = 'Добавить ленту'; }
-  ggMarkSetSub(MD.mark);
-  MD.mark.hint = mdEl('mmHint').textContent;
-  MD.mark.rodPct = juice ? 2 : 17;                 // стакан — маленький кружок (2 % ширины кадра: ролик 19.11, 1920 px — стакан ≈ 40 px), вал — большая окружность
-  mdEl('mmRodR').min = juice ? 1 : 3;
-  mdEl('mmRodR').step = juice ? 0.5 : 1;
-  mdEl('mmRodR').value = MD.mark.rodPct; mdEl('mmRodRv').textContent = MD.mark.rodPct + ' %';
-  mdEl('mmRodBox').hidden = !(rods || juice);
-  mdMarkUi();
-}
-
-function closeMarkModal() {
-  clearInterval(MD.markTimer);
-  const modal = mdEl('motionMarkModal');
-  modal.classList.remove('show');
-  modal.setAttribute('aria-hidden', 'true');
-  const old = mdEl('mmImg').src;
-  if (old.startsWith('blob:')) URL.revokeObjectURL(old);
-  MD.mark = null;
-}
-
-function mdMarkUi() {
-  const m = MD.mark;
-  if (!m) return;
-  if (m.belt) {
-    mdEl('mmOk').hidden = m.pts.length !== 4;
-    mdEl('mmUndo').disabled = !m.pts.length;
-  } else if (m.gauge) {
-    ggMarkUi(m);
-  } else if (m.rods) {
-    mdEl('mmOk').hidden = m.pts.length < 2;
-    mdEl('mmUndo').disabled = !m.pts.length;
-  } else if (m.juice) {
-    mdEl('mmOk').hidden = !m.pts.length;
-    mdEl('mmOk').textContent = m.pts.length ? 'Добавить стаканы: ' + m.pts.length : 'Добавить стаканы';
-    mdEl('mmUndo').disabled = !m.pts.length;
-  } else if (m.glass) {
-    mdEl('mmClose').textContent = m.polys.length ? 'Замкнуть верхнее (Enter)' : 'Замкнуть нижнее (Enter)';
-    mdEl('mmClose').disabled = m.pts.length < 3;
-    mdEl('mmOk').hidden = !m.polys.length;
-    mdEl('mmUndo').disabled = !m.pts.length && !m.polys.length;
-  } else {
-    mdEl('mmClose').disabled = m.closed || m.pts.length < 3;
-    mdEl('mmUndo').disabled = m.closed || !m.pts.length;
-  }
-  mdDrawMark();
-}
-
-// радиус поиска палки по умолчанию, пикселей кадра разметки: 17 % ширины (на 1920 — 326; достаёт до концов палки у ступицы)
-const mdRodRadius = (fs, pct) => Math.round(fs[0] * (pct || 17) / 100);
-
-function mdDrawMark() {
-  const m = MD.mark, img = mdEl('mmImg'), cv = mdEl('mmCanvas');
-  if (!m || !img.clientWidth) return;
-  const w = img.clientWidth, h = img.clientHeight;
-  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-  const g = cv.getContext('2d');
-  g.clearRect(0, 0, w, h);
-  mdPaintMark(g, 1);
-  mdDrawLoupe();
-}
-
-// метки разметки (зоны-ориентиры, точки, окружности) в координатах отображаемого кадра; u — толщина «единицы» (1/увеличение в лупе)
-function mdPaintMark(g, u) {
-  const m = MD.mark, img = mdEl('mmImg');
-  const w = img.clientWidth, h = img.clientHeight;
-  const cam = mvCam(m.cam);
-  const fw = m.fw || img.naturalWidth, fh = m.fh || img.naturalHeight;
-  if (!fw || !fh) return;
-  const sx = w / fw, sy = h / fh;
-  const rs = (cam && cam.frame_size) || [fw, fh];
-  g.lineWidth = 2 * u; g.font = 'bold ' + 14 * u + 'px sans-serif';
-  ((cam && cam.zones) || []).forEach((z) => {      // уже размеченные зоны — для ориентира
-    g.strokeStyle = '#9ca3af'; g.fillStyle = 'rgba(156,163,175,.14)';
-    g.beginPath();
-    if (z.type === 'cycle' || z.type === 'clarity') {
-      g.arc(z.center[0] * (fw / rs[0]) * sx, z.center[1] * (fh / rs[1]) * sy, z.radius * (fw / rs[0]) * sx, 0, 7); g.stroke();
-      return;
-    }
-    z.points.forEach((p, i) => { const x = p[0] * (fw / rs[0]) * sx, y = p[1] * (fh / rs[1]) * sy; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
-    g.closePath(); g.fill(); g.stroke();
-    if (z.type === 'gate' && z.ruler) {
-      g.beginPath();
-      z.ruler.forEach((p, i) => { const x = p[0] * (fw / rs[0]) * sx, y = p[1] * (fh / rs[1]) * sy; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
-      g.closePath(); g.stroke();
-    }
-  });
-  if (m.juice) {                                   // стаканы: номер и кружок выбранного радиуса у каждой точки
-    const n0 = jcNextNumber(cam);
-    g.strokeStyle = '#34d399'; g.fillStyle = '#34d399'; g.textAlign = 'center';
-    m.pts.forEach((p, i) => {
-      const x = p[0] * sx, y = p[1] * sy;
-      g.beginPath(); g.arc(x, y, 3 * u, 0, 7); g.fill();
-      g.beginPath(); g.arc(x, y, mdRodRadius(rs, m.rodPct) * (fw / rs[0]) * sx, 0, 7); g.stroke();
-      g.fillText(String(n0 + i), x, y - mdRodRadius(rs, m.rodPct) * (fw / rs[0]) * sx - 5 * u);
-    });
-    g.textAlign = 'left';
-    return;
-  }
-  if (m.rods) {                                    // валы: точка оси и окружность поиска стандартного радиуса
-    g.strokeStyle = '#38bdf8'; g.fillStyle = '#38bdf8';
-    m.pts.forEach((p) => {
-      g.beginPath(); g.arc(p[0] * sx, p[1] * sy, 4 * u, 0, 7); g.fill();
-      g.beginPath(); g.arc(p[0] * sx, p[1] * sy, mdRodRadius(rs, m.rodPct) * (fw / rs[0]) * sx, 0, 7); g.stroke();
-    });
-    return;
-  }
-  (m.polys || []).forEach((poly, k) => {              // стёкла, которые уже обведены: нижнее — голубое, верхнее — жёлтое
-    g.strokeStyle = k ? '#fbbf24' : '#38bdf8'; g.fillStyle = k ? 'rgba(251,191,36,.18)' : 'rgba(56,189,248,.18)';
-    g.beginPath();
-    poly.forEach((p, i) => (i ? g.lineTo(p[0] * sx, p[1] * sy) : g.moveTo(p[0] * sx, p[1] * sy)));
-    g.closePath(); g.fill(); g.stroke();
-  });
-  if (m.gauge) { ggPaintMark(g, u, m, sx, sy); return; }
-  if (m.belt) { blMarkPaint(g, m, sx, sy); return; }
-  g.strokeStyle = m.glass && m.polys.length ? '#fbbf24' : '#38bdf8'; g.fillStyle = g.strokeStyle;
-  g.beginPath();
-  m.pts.forEach((p, i) => (i ? g.lineTo(p[0] * sx, p[1] * sy) : g.moveTo(p[0] * sx, p[1] * sy)));
-  if (m.closed) g.closePath();
-  else if (m.cursor) g.lineTo(m.cursor[0] * sx, m.cursor[1] * sy);
-  g.stroke();
-  m.pts.forEach((p) => { g.beginPath(); g.arc(p[0] * sx, p[1] * sy, 4 * u, 0, 7); g.fill(); });
-}
-
-// лупа справа сверху: кусок кадра вокруг курсора в MD_LOUPE_K раз крупнее, с метками и прицелом — чтобы ставить точки точно
-const MD_LOUPE = 220, MD_LOUPE_K = 4;
-function mdDrawLoupe() {
-  const m = MD.mark, lp = mdEl('mmLoupe'), img = mdEl('mmImg');
-  if (!lp) return;
-  if (!m || m.closed || !m.mouse || !img.clientWidth || !img.naturalWidth) { lp.hidden = true; return; }
-  const w = img.clientWidth, h = img.clientHeight;
-  const fw = m.fw || img.naturalWidth, fh = m.fh || img.naturalHeight;
-  const sx = w / fw, sy = h / fh;
-  const cx = m.mouse[0] * sx, cy = m.mouse[1] * sy;            // центр лупы в отображаемых пикселях
-  const dpr = window.devicePixelRatio || 1, L = Math.round(MD_LOUPE * dpr);
-  if (lp.width !== L) { lp.width = L; lp.height = L; }
-  lp.hidden = false;
-  const side = img.parentElement.offsetLeft;                    // поле сбоку от кадра: лупа стоит в углу рамки, а не кадра
-  lp.classList.toggle('left', cx > w + side - MD_LOUPE - 40 && cy < MD_LOUPE + 40);      // курсор подошёл к лупе — она уходит влево
-  const g = lp.getContext('2d');
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = '#000'; g.fillRect(0, 0, L, L);
-  const hx = MD_LOUPE / (2 * MD_LOUPE_K) / sx, hy = MD_LOUPE / (2 * MD_LOUPE_K) / sy;   // полуразмер области в пикселях кадра
-  const kx = img.naturalWidth / fw, ky = img.naturalHeight / fh;
-  g.imageSmoothingEnabled = true;
-  g.drawImage(img, (m.mouse[0] - hx) * kx, (m.mouse[1] - hy) * ky, 2 * hx * kx, 2 * hy * ky, 0, 0, L, L);
-  const k = MD_LOUPE_K * dpr;                                   // метки: из отображаемых пикселей в пиксели лупы
-  g.setTransform(k, 0, 0, k, L / 2 - cx * k, L / 2 - cy * k);
-  mdPaintMark(g, 1 / MD_LOUPE_K);
-  g.setTransform(1, 0, 0, 1, 0, 0);                             // прицел по центру: тёмная подложка + белая линия, с зазором вокруг точки
-  const c = L / 2, gap = 7 * dpr, len = 22 * dpr;
-  [['#000', 3 * dpr], ['#fff', 1.2 * dpr]].forEach(([col, lw]) => {
-    g.strokeStyle = col; g.lineWidth = lw; g.beginPath();
-    g.moveTo(c - gap - len, c); g.lineTo(c - gap, c); g.moveTo(c + gap, c); g.lineTo(c + gap + len, c);
-    g.moveTo(c, c - gap - len); g.lineTo(c, c - gap); g.moveTo(c, c + gap); g.lineTo(c, c + gap + len);
-    g.stroke();
-  });
-}
-
-function mdMarkPoint(event) {
-  const m = MD.mark, cv = mdEl('mmCanvas'), r = cv.getBoundingClientRect();
-  const fw = m.fw || mdEl('mmImg').naturalWidth, fh = m.fh || mdEl('mmImg').naturalHeight;
-  return [Math.max(0, Math.min(fw, Math.round((event.clientX - r.left) / r.width * fw))), Math.max(0, Math.min(fh, Math.round((event.clientY - r.top) / r.height * fh)))];
-}
-
-// убрать последнюю точку; у стёкол, когда точек нет, — вернуться к правке ранее замкнутого полигона
-function mdMarkUndo() {
-  const m = MD.mark;
-  if (!m || m.closed) return;
-  if (m.glass && !m.pts.length && m.polys.length) m.pts = m.polys.pop();
-  else if (m.gauge) ggMarkUndo(m);
-  else m.pts.pop();
-  mdMarkUi();
-}
-
-function mdMarkClose() {
-  const m = MD.mark;
-  if (m && m.belt) { mdMarkSave(); return; }
-  if (m && m.gauge) { ggMarkNext(m); return; }
-  if (m && m.glass) {                                  // стёкла: замкнули полигон — следующий; второй замкнут — сохраняем
-    if (m.pts.length < 3) return;
-    m.polys.push(m.pts);
-    m.pts = [];
-    m.cursor = null;
-    if (m.polys.length >= 2) { mdMarkSave(); return; }
-    mdEl('mmHint').textContent = 'Нижнее готово. Теперь обведите ВЕРХНЕЕ стекло (жёлтое) или нажмите «Готово», если стекло одно.';
-    mdMarkUi();
-    return;
-  }
-  if (!m || m.closed || m.pts.length < 3) return;
-  m.closed = true;
-  m.cursor = null;
-  mdEl('mmForm').hidden = false;
-  mdEl('mmOk').hidden = false;
-  mdEl('mmClose').hidden = true;
-  mdEl('mmName').focus();
-  mdMarkUi();
-}
-
-// два вала: две зоны-цикла и группа mirror (синхронность); центры — кликнутые точки в пикселях кадра разметки
-function mdMarkSaveRods(m, cam, fw, fh) {
-  if (m.pts.length < 2) return;
-  const pts = m.pts.slice(0, 2).sort((p, q) => p[0] - q[0]);          // левый вал — первый
-  mdEdit(() => {
-    const fs = cam.frame_size || [fw, fh];
-    cam.frame_size = fs;
-    const free = (pre) => { let n = 1; while (cam.zones.some((z) => z.id === pre + n) || (cam.groups || []).some((q) => q.id === pre + n)) n += 1; return pre + n; };
-    const ids = [free('rod'), null];
-    const mk = (id, name, p) => ({ id, name, enabled: true, type: 'cycle', metric: 'flow', points: [], on: 0, off: 0, invert: false, track_flow: false, smooth: 3,
-      frames_to_on: 1, frames_to_off: 1, blur: 0, flicker_comp: false, out: null,
-      center: [Math.round(p[0] * fs[0] / fw), Math.round(p[1] * fs[1] / fh)], radius: mdRodRadius(fs, m.rodPct) });
-    cam.zones.push(mk(ids[0], 'Вал левый', pts[0]));
-    ids[1] = free('rod');
-    cam.zones.push(mk(ids[1], 'Вал правый', pts[1]));
-    cam.groups = cam.groups || [];
-    cam.groups.push({ id: free('sync'), name: 'Синхронность валов', type: 'mirror', zones: ids, mode: 'mirror', ref: 0, tol: 10, frames_to_on: 3, frames_to_off: 5, out: null });
-  }, true);
-  log.success('КЗ: валы добавлены', { serial: cam.id });
-  closeMarkModal();
-}
-
-function mdMarkSave() {
-  const m = MD.mark, cam = m && mvCam(m.cam);
-  if (!cam) return;
-  const fw = m.fw || mdEl('mmImg').naturalWidth, fh = m.fh || mdEl('mmImg').naturalHeight;
-  if (m.rods) { mdMarkSaveRods(m, cam, fw, fh); return; }
-  if (m.gauge) { ggMarkSave(m, cam, fw, fh); return; }
-  if (m.belt) { blMarkSave(m, cam, fw, fh); return; }
-  if (m.juice) { jcMarkSave(m, cam, fw, fh); return; }
-  if (m.glass) { lvMarkSave(m, cam, fw, fh); return; }
-  const metric = mdEl('mmMetric').value, type = mdEl('mmType').value;
-  const name = mdEl('mmName').value.trim();
-  const pts = m.pts.slice();
-  mdEdit(() => {
-    const fs = cam.frame_size || [fw, fh];
-    cam.frame_size = fs;
-    let n = 1;
-    while (cam.zones.some((z) => z.id === 'z' + n)) n += 1;
-    cam.zones.push({
-      id: 'z' + n, name: name || 'Зона ' + n, enabled: true, type, metric,
-      points: pts.map((p) => [Math.round(p[0] * fs[0] / fw), Math.round(p[1] * fs[1] / fh)]),
-      on: MD_THR[metric][0], off: MD_THR[metric][1], invert: type === 'presence', smooth: 5, frames_to_on: 3, frames_to_off: 4, blur: 5, flicker_comp: true, out: null,
-    });
-  }, true);
-  log.success('КЗ: зона добавлена', { serial: cam.id });
-  closeMarkModal();
-}
-
 // ---------- инициализация ----------
 function initMotionDock() {
   const tip = document.createElement('div');
@@ -2407,10 +2190,6 @@ function initMotionDock() {
   mdEl('mdAll')?.addEventListener('click', () => setFocus(-1));   // общий вид: фокус снимаем
   mdEl('mdMark')?.addEventListener('click', () => openMarkModal('zone'));
   mdEl('mdLead')?.addEventListener('click', mdOnLead);
-  mdEl('mmTabs')?.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-mm-kind]');
-    if (b && MD.mark && MD.mark.kind !== b.dataset.mmKind) mdMarkSetKind(b.dataset.mmKind);
-  });
   mdEl('mdRec')?.addEventListener('click', mdOnRec);
   mdEl('mdRecAll')?.addEventListener('click', mdOnRecAll);
   mdEl('mdRecZip')?.addEventListener('click', mdOnRecZip);
@@ -2491,53 +2270,6 @@ function initMotionDock() {
     mdLoadStats(true);
   });
 
-  // окно разметки
-  const cv = mdEl('mmCanvas');
-  cv?.addEventListener('click', (e) => {
-    const m = MD.mark;
-    if (!m || m.closed || (m.rods && m.pts.length >= 2) || (m.belt && m.pts.length >= 4)) return;
-    m.pts.push(mdMarkPoint(e));
-    if (m.gauge) ggMarkClicked(m);
-    mdMarkUi();
-  });
-  cv?.addEventListener('mousemove', (e) => { if (MD.mark && !MD.mark.closed) { MD.mark.cursor = MD.mark.mouse = mdMarkPoint(e); mdDrawMark(); } });
-  cv?.addEventListener('mouseleave', () => { if (MD.mark) MD.mark.mouse = null; mdDrawLoupe(); });
-  cv?.addEventListener('contextmenu', (e) => { e.preventDefault(); mdMarkUndo(); });
-  mdEl('mmImg')?.addEventListener('load', (e) => {
-    const img = e.target;
-    img.parentElement.style.setProperty('--mm-ar', img.naturalWidth / img.naturalHeight);   // пропорции кадра — для высоты обёртки (style.css)
-    mdDrawMark();
-  });
-  mdEl('mmUndo')?.addEventListener('click', mdMarkUndo);
-  mdEl('mmRodR')?.addEventListener('input', (e) => {
-    if (!MD.mark) return;
-    MD.mark.rodPct = Number(e.target.value) || 17;
-    mdEl('mmRodRv').textContent = MD.mark.rodPct + ' %';
-    mdDrawMark();
-  });
-  mdEl('mmGauge')?.addEventListener('click', (e) => {              // вид уровнемера: смена начинает разметку заново
-    const b = e.target.closest('[data-ggk]');
-    const m = MD.mark;
-    if (!b || b.disabled || !m || m.gk === b.dataset.ggk) return;
-    Object.assign(m, { gk: b.dataset.ggk, pts: [], ruler: null, cursor: null, dirTouched: false, dir: 'up' });
-    mdMarkUi();
-  });
-  mdEl('mmDir')?.addEventListener('change', (e) => { const m = MD.mark; if (!m) return; m.dir = e.target.value; m.dirTouched = true; e.target.blur(); mdMarkUi(); });
-  mdEl('mmCancel')?.addEventListener('click', closeMarkModal);
-  mdEl('mmX')?.addEventListener('click', closeMarkModal);
-  mdEl('mmClose')?.addEventListener('click', mdMarkClose);
-  mdEl('mmOk')?.addEventListener('click', mdMarkSave);
-  document.addEventListener('keydown', (e) => {
-    if (!MD.mark) return;
-    if (e.key === 'Escape') closeMarkModal();
-    else if (MD.mark.glass) { if (e.key === 'Enter') { if (MD.mark.pts.length >= 3) mdMarkClose(); else if (MD.mark.polys.length) mdMarkSave(); } }
-    else if (MD.mark.rods) { if (e.key === 'Enter' && MD.mark.pts.length >= 2) mdMarkSave(); }
-    else if (MD.mark.gauge) { if (e.key === 'Enter') { e.preventDefault(); ggMarkEnter(MD.mark); } }
-    else if (MD.mark.juice) { if (e.key === 'Enter' && MD.mark.pts.length) mdMarkSave(); }
-    else if (MD.mark.belt) { if (e.key === 'Enter' && MD.mark.pts.length === 4) { e.preventDefault(); mdMarkSave(); } }
-    else if (e.key === 'Enter' && !MD.mark.closed && !/INPUT|SELECT|TEXTAREA/.test((e.target || {}).tagName || '')) mdMarkClose();
-    else if (e.key === 'Enter' && MD.mark.closed) mdMarkSave();
-  });
-  window.addEventListener('resize', mdDrawMark);
+  mkInit();                                       // окно разметки (28-mark.js)
   window.addEventListener('beforeunload', (e) => { if (MV.dirty) { e.preventDefault(); e.returnValue = ''; } });
 }

@@ -172,7 +172,7 @@ def test_lesson_page_loads_sandbox_first_and_targets_exist():
     assert {"mdMark", "mmOk", "mmName", "mmClose", "mmCancel", "multiMotionBtn"} <= ids
     for el in ids:
         assert 'id="%s"' % el in html, el
-    for piece in ("md-lb-", "md-lr-", "data-zt=", "data-tile-screen", "const mdLearnDone", "function mdLearnCalc", "const MDL", "MD.openAll", "mmForm"):
+    for piece in ("md-lb-", "md-lr-", "data-zt=", "data-tile-screen", "const mdLearnDone", "function mdLearnCalc", "const MDL", "MD.openAll", "mk-side", "data-mm-m=", "data-mm-shape=", "data-mm-edit", "mmEmpty", "mmPip", "mmResult"):
         assert piece in scripts + html, piece
 
 

@@ -60,7 +60,8 @@ function drawBeltOnTile(ctx, z, cam, g, lz, st, problem) {
   const cols = blVal(z, 'cols'), rows = blVal(z, 'rows');
   const live = lz && !problem && lz.cells;
   const off = new Set(z.off_cells || []);
-  blPaintCells(ctx, pts, cols, rows, live ? lz.cells : Array.from({ length: cols * rows }, (_, i) => (off.has(i) ? 'x' : '0')).join(''), null);
+  const cells = live ? lz.cells : Array.from({ length: cols * rows }, (_, i) => (off.has(i) ? 'x' : '0')).join('');
+  blPaintCells(ctx, pts, cols, rows, z.outline ? cells.replace(/x/g, '0') : cells, null);
   const q = blOrder(pts);
   ctx.strokeStyle = MV_COLORS[mvZoneMode(st, lz)][0];
   ctx.lineWidth = 2; ctx.beginPath();
@@ -94,7 +95,7 @@ function blCardHtml(cam, z, i) {
     <div class="md-zr__head" data-zt="${k}" title="Нажмите, чтобы раскрыть настройки ленты">
       <span class="md-zr__bar"></span>
       <div class="md-zr__nm"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span></div>
-      <div class="md-zr__gz"><div class="md-gl"><span>занято</span><i id="md-gm-${k}"></i><em id="md-zv-${k}">–</em></div>${sec ? `<div class="md-gl"><span>с/мин</span><i id="bl-sg-${k}"></i><em id="bl-sv-${k}">–</em></div>` : ''}</div>
+      <div class="md-zr__gz">${z.color ? mdColorGlHtml(k) : ''}<div class="md-gl"><span>занято</span><i id="md-gm-${k}"></i><em id="md-zv-${k}">–</em></div>${sec ? `<div class="md-gl"><span>с/мин</span><i id="bl-sg-${k}"></i><em id="bl-sv-${k}">–</em></div>` : ''}</div>
       <div class="md-zone__chart"><canvas id="md-ch-${k}" data-mini="1" height="40"></canvas></div>
       <span class="md-zr__chev">⌄</span>
     </div>
@@ -122,9 +123,10 @@ function blCardHtml(cam, z, i) {
         ${row('яркости верить', `<select ${a} data-f="bl:white_mode">${mdSel(BL_WHITE, blVal(z, 'white_mode'))}</select>`, 'Белая клетка на тёмной ленте — жом. Днём пустая лента бликует, поэтому по умолчанию только в темноте и в ч/б')}
         ${row('белое от: цвет / ч/б', num('white', 'min="0" max="255" step="1"') + num('white_ir', 'min="0" max="255" step="1"'))}
         ${row('темно, если ниже', num('dark_level', 'min="0" max="255" step="1"'), 'Медиана яркости всего кадра, ниже которой считается темно')}
+        ${mdColorHtml(cam, z, a)}
         <div class="md-zr__del"><button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить зону">удалить ленту</button></div>
       </div>
-      <div class="md-zr__charts">${mdBigChartHtml('motion', 'md-mch-' + k, 'занято, %')}</div>
+      <div class="md-zr__charts">${mdBigChartHtml('motion', 'md-mch-' + k, 'занято, %')}${z.color ? mdBigChartHtml('fill', 'md-cch-' + k, 'цвет, %') : ''}</div>
     </div>
   </div>`;
 }
@@ -204,6 +206,7 @@ function blPaintLive(cam, z, lz, alive) {
   if (!row) return;
   const [st, txt] = !alive ? ['i', 'нет данных'] : BL_STATE[lz.state || 0];
   row.dataset.st = st;
+  mdPaintColor(k, z, lz, alive);
   const pill = mdEl('md-zp-' + k);
   if (pill) pill.textContent = txt;
   const val = mdEl('md-zv-' + k);
@@ -253,40 +256,3 @@ function blDrawChart(cam, z, d, t, ok, end) {
     if (cv._hv) cv._hv.tip = (i) => 'занято <b>' + Math.round(d.diff[i]) + ' %</b> · ' + (d.bit[i] ? 'жом идёт' : 'не идёт');
   });
 }
-
-// ---------- разметка ----------
-function blMarkSave(m, cam, fw, fh) {
-  if (m.pts.length !== 4) return;
-  const num = (id, def) => Math.max(2, Math.min(40, parseInt(mdEl(id).value, 10) || def));
-  const cols = num('mmBeltCols', 12), rows = num('mmBeltRows', 16);
-  const pts = m.pts.slice();
-  mdEdit(() => {
-    const fs = cam.frame_size || [fw, fh];
-    cam.frame_size = fs;
-    let n = 1;
-    while (cam.zones.some((z) => z.id === 'belt' + n)) n += 1;
-    const z = { id: 'belt' + n, name: 'Лента' + (n > 1 ? ' ' + n : ''), enabled: true, type: 'belt', metric: 'flow', cols, rows, off_cells: [], base: {},
-      points: blOrder(pts).map((p) => [Math.round(p[0] * fs[0] / fw), Math.round(p[1] * fs[1] / fh)]), out: null };
-    cam.zones.push(z);
-    blAddSeconds(cam, z);
-  }, true);
-  log.success('КЗ: лента добавлена', { serial: cam.id });
-  closeMarkModal();
-}
-
-function blMarkPaint(g, m, sx, sy) {
-  const pts = m.pts.map((p) => [p[0] * sx, p[1] * sy]);
-  if (pts.length === 4) {
-    const cols = Math.max(2, Math.min(40, parseInt(mdEl('mmBeltCols').value, 10) || 12));
-    const rows = Math.max(2, Math.min(40, parseInt(mdEl('mmBeltRows').value, 10) || 16));
-    blPaintCells(g, pts, cols, rows, null, 'rgba(56,189,248,.65)');
-  }
-  g.strokeStyle = '#38bdf8'; g.fillStyle = '#38bdf8'; g.lineWidth = 2;
-  const line = pts.length === 4 ? blOrder(pts) : pts.concat(m.cursor ? [[m.cursor[0] * sx, m.cursor[1] * sy]] : []);
-  g.beginPath(); line.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
-  if (pts.length === 4) g.closePath();
-  g.stroke();
-  pts.forEach((p) => { g.beginPath(); g.arc(p[0], p[1], 4, 0, 7); g.fill(); });
-}
-
-['mmBeltCols', 'mmBeltRows'].forEach((id) => document.getElementById(id)?.addEventListener('input', () => mdDrawMark()));

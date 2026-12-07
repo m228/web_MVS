@@ -124,7 +124,7 @@ def _mb_conn(mb: Optional[dict]) -> Optional[dict]:
     return {k: v for k, v in mb.items() if k not in ("multi_write", "name")} if mb else mb
 
 
-OUT_KEYS = ("out", "rpm_out")      # выходы в ПЛК зоны (и вычисления): переносятся на ходу, поток камеры из-за них не рвётся
+OUT_KEYS = ("out", "rpm_out", "color_out")      # выходы в ПЛК зоны (и вычисления): переносятся на ходу, поток камеры из-за них не рвётся
 
 
 def _strip_hot(cam: dict) -> dict:
@@ -780,6 +780,25 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
             raise HTTPException(404, "у камеры нет включённых кругов прозрачности")
         return {"zones": res}
 
+    @app.post("/cameras/{cid}/window_sample")
+    def window_sample(cid: str, req: dict = Body(...)):
+        """Замер по последнему кадру для окна разметки: цвет пипеткой (what = color), снимок пустого окна (empty) или что окно
+        показывает сейчас (preview, с color и empty из окна)."""
+        if not any(c["id"] == cid for c in mgr.cfg["cameras"]):
+            raise HTTPException(404, "нет такой камеры")
+        pts = req.get("points") or []
+        what = str(req.get("what") or "")
+        try:
+            if len(pts) < 3 or what not in ("color", "empty", "preview"):
+                raise ValueError("нужны what = color | empty | preview и не меньше трёх точек")
+            res = mgr.worker(cid).window_sample([[float(p[0]), float(p[1])] for p in pts], req.get("frame_size"), what,
+                                                **engine.preview_args(req))
+        except (ValueError, TypeError, IndexError) as e:
+            raise HTTPException(400, str(e))
+        if not res:
+            raise HTTPException(409, "кадра ещё нет (камера не подключилась)")
+        return res
+
     @app.post("/cameras/{cid}/belt_sample")
     def belt_sample(cid: str, req: dict = Body(...)):
         """Клетки ленты `zone` за последние `seconds` секунд (по умолчанию 20) — эталон «пустая лента» нынешнего режима камеры
@@ -894,6 +913,10 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     @app.post("/trainer/clarity_sample")
     def trainer_clarity_sample(req: dict = Body(...)):
         return _train(lambda: trainer.clarity_sample(req.get("zones") or [], float(req.get("seconds") or 30)))
+
+    @app.post("/trainer/window_sample")
+    def trainer_window_sample(req: dict = Body(...)):
+        return _train(lambda: trainer.window_sample(req.get("points") or [], req.get("frame_size"), str(req.get("what") or ""), **engine.preview_args(req)))
 
     @app.get("/trainer/config")
     def trainer_get_config():

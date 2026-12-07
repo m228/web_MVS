@@ -26,6 +26,8 @@ LESSONS = {
     "juice": {"clips": {"main": "juice.mp4"}, "start": "main", "zones": ("clarity",), "camera": ("clarity_refs", "clarity_clean", "clarity_shift")},
     "gauge": {"clips": {"main": "gauge.mp4"}, "start": "main", "zones": ("gate", "tube"), "camera": ()},
     "kiln": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "yes", "zones": ("motion", "presence"), "camera": ()},
+    "shapes": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "no", "zones": ("motion", "presence"), "camera": ()},
+    "forms": {"clips": {"yes": "kiln_still.mp4", "no": "kiln_empty.mp4"}, "start": "yes", "zones": ("motion", "presence"), "camera": ()},
     "shafts": {"clips": {"main": "shafts.mp4"}, "start": "main", "zones": ("cycle",), "camera": (), "groups": ("mirror",)},
     # лента по клеткам; «секунды в минуте» — группа worktimer, которую заводит сама разметка ленты
     "belt": {"clips": {"empty": "belt_empty.mp4", "still": "belt_still.mp4", "move": "belt_move.mp4"}, "start": "move", "zones": ("belt",), "camera": (),
@@ -55,6 +57,7 @@ def clean_zones(cfg, lesson: str) -> tuple:
         z = copy.deepcopy(z)
         z["out"] = None
         z.pop("rpm_out", None)
+        z.pop("color_out", None)
         zones.append(z)
     zones = zones[:MAX_ZONES]
     extra = {k: copy.deepcopy(cam[k]) for k in ("frame_size",) + spec["camera"] if k in cam}
@@ -184,6 +187,15 @@ class Trainer:
         if not res:
             raise ValueError("на учебной камере нет кругов прозрачности")
         return {"zones": res}
+
+    def window_sample(self, points: list, frame_size, what: str, **extra) -> dict:
+        """Пипетка, «сейчас пусто» и предпросмотр окна разметки — по кадру учебного ролика."""
+        if what not in ("color", "empty", "preview") or len(points or []) < 3:
+            raise ValueError("замер: нужны точки окна и вид color, empty или preview")
+        res = self.worker().window_sample([[float(p[0]), float(p[1])] for p in points], frame_size, what, **extra)
+        if not res:
+            raise ValueError("кадра ещё нет")
+        return res
 
     def set_clip(self, clip: str) -> dict:
         with self._lock:

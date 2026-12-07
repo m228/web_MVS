@@ -84,9 +84,9 @@
       target: () => [[byId('multiMotionBtn'), 'кнопка КЗ']], point: () => byId('multiMotionBtn'), done: () => MV.dockOpen,
     },
     {
-      title: 'Откройте разметку стаканов', text: 'Нажмите «Разметить», потом вкладку «Стаканы».',
-      why: 'У стаканов своя разметка: не многоугольник, а кружок на каждом.',
-      target: () => (!MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), 'вкладка «Стаканы»']]),
+      title: 'Откройте разметку стаканов', text: 'Нажмите «Разметить», потом слева вверху «Цветомер».',
+      why: 'У цветомера своя разметка: не многоугольник, а кружок на каждом стакане.',
+      target: () => (!MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), '«Цветомер»']]),
       point: () => (!MD.mark ? byId('mdMark') : kindTab()), done: () => marking() || cups().length > 0,
     },
     {
@@ -96,7 +96,7 @@
       example: { dots: REF, r: 28 },
       target: () => {
         if (cups().length) return [[tile(), 'стаканы добавлены']];
-        if (!marking()) return !MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), 'вкладка «Стаканы»']];
+        if (!marking()) return !MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), '«Цветомер»']];
         const n = MD.mark.pts.length;
         return n >= 7 && !markProblem() ? [[byId('mmStage'), 'все семь на месте']] : [[byId('mmStage'), n ? 'отмечено ' + n + ' из 7' : 'кликайте в середину стаканов']];
       },

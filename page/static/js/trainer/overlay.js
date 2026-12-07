@@ -28,10 +28,10 @@
   const card = el('section', 'tr-card');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', 'Тренажёр');
-  card.innerHTML = '<header><span class="tr-num"></span><b class="tr-title"></b><button type="button" data-tr="min" title="Свернуть карточку">▁</button>' +
-    '<button type="button" data-tr="exit" title="Закончить урок: учебные настройки сотрутся">Выйти</button></header>' +
-    '<div class="tr-body"><p class="tr-text"></p><p class="tr-why" hidden></p><p class="tr-clip"></p><p class="tr-status" aria-live="polite"></p>' +
-    '<footer><button type="button" data-tr="back">Назад</button><button type="button" data-tr="why">Почему так?</button>' +
+  card.innerHTML = '<header><span class="tr-num"></span><b class="tr-title"></b><span class="tr-ok" title="Шаг выполнен" hidden>✓</span><button type="button" class="tr-ico" data-tr="min" title="Свернуть карточку" aria-label="Свернуть">–</button>' +
+    '<button type="button" class="tr-ico" data-tr="exit" title="Закончить урок: учебные настройки сотрутся" aria-label="Закрыть">✕</button></header>' +
+    '<div class="tr-body"><p class="tr-text"></p><p class="tr-clip"></p><p class="tr-status" aria-live="polite"></p>' +
+    '<footer><button type="button" data-tr="back">Назад</button>' +
     '<button type="button" data-tr="example">Покажи пример</button><span class="tr-sp"></span>' +
     '<button type="button" data-tr="next" class="tr-next">Далее</button></footer></div>';
   const q = (s) => card.querySelector(s);
@@ -154,7 +154,7 @@
     const column = list.length && list[0].node.closest('.md-zr__col');    // кнопки обучения: всю колонку настроек оставляем открытой
     const keep = list.map((t) => [t.rect, 20]).concat(extra.map((r) => [r, 20]))
       .concat(foot ? [[foot.getBoundingClientRect(), 20]] : [], column ? [[column.getBoundingClientRect(), 1]] : [],
-        [...document.querySelectorAll('#motionMarkModal.show #mmForm:not([hidden])')].map((f) => [f.getBoundingClientRect(), 2]));
+        [...document.querySelectorAll('#motionMarkModal.show .mk-side')].map((f) => [f.getBoundingClientRect(), 2]));
     const anchor = list.length ? list[0].rect : { left: W, right: W, top: H, bottom: H };
     const score = (x, y) => {
       const covered = keep.reduce((sum, [r, k]) => sum + k * Math.max(0, Math.min(x + w, r.right + 14) - Math.max(x, r.left - 14)) *
@@ -215,20 +215,17 @@
     let status = '';
     if (S.dead) status = 'Тренажёр не работает: ' + S.dead;
     else if (S.busy) status = 'переключаю ролик…';
-    else if (s.done) { try { status = (S.passed.has(S.i) ? '✓ выполнено' : '') || (s.status ? s.status(c) : 'сделайте действие — урок пойдёт дальше сам'); } catch (e) { status = 'жду страницу…'; } }
+    else if (s.done) { try { status = S.passed.has(S.i) ? '' : (s.status ? s.status(c) : ''); } catch (e) { status = 'жду страницу…'; } }
     set(q('.tr-num'), (S.i + 1) + ' / ' + lesson.steps.length);
     set(q('.tr-title'), s.title);
     set(q('.tr-text'), s.text);
-    set(q('.tr-why'), s.why || '');
-    q('.tr-why').hidden = !S.why;
     set(q('.tr-clip'), lesson.clips[S.clip] || '');
     q('.tr-clip').dataset.clip = S.clip;
     set(q('.tr-status'), status);
-    q('.tr-status').classList.toggle('is-ok', !!s.done && S.passed.has(S.i));
+    q('.tr-ok').hidden = !(s.done && S.passed.has(S.i));       // галочка вверху справа вместо надписи «выполнено»
     q('.tr-status').classList.toggle('is-bad', !!S.dead);
     q('.tr-body').hidden = S.min;
     btn('back').disabled = S.i === 0;
-    btn('why').hidden = !s.why;
     btn('example').hidden = !s.example;
     btn('next').hidden = !!s.done && !(ok && !selfGo(s));       // шаг с действием переключается сам — кнопка только когда нужна
     btn('next').disabled = !ok || S.busy;
@@ -236,24 +233,8 @@
     paintScreen();
   }
 
-  // настоящая мышка пользователя: от неё рисуется маршрут к цели
-  let cur = null;
-  document.addEventListener('mousemove', (e) => { cur = { x: e.clientX, y: e.clientY }; }, true);
-  const FAR = 70;                                 // ближе этого маршрут не рисуем: мышка уже у цели
-  const farFrom = (p) => cur && Math.hypot(p.x - cur.x, p.y - cur.y) > FAR;
-
-  // куда сейчас вести мышку: список точек экрана (первая — место, где сейчас настоящая мышка)
+  // куда сейчас вести мышку: список точек экрана
   function mousePlan() {
-    const plan = mousePlanRaw();
-    if (!plan.length || !cur) return plan;
-    const aim = plan.length > 1 ? plan[plan.length - 1] : plan[0];
-    const first = plan.find((q) => q.click) || aim;
-    if (!farFrom(first)) return plan;
-    const from = { x: cur.x, y: cur.y, route: true };
-    return plan[0].click === undefined && plan.length === 2 ? [from, plan[1]] : [from].concat(plan);
-  }
-
-  function mousePlanRaw() {
     const s = step();
     if (!s || S.min || S.busy || S.dead) return [];
     let p = null;
@@ -271,10 +252,15 @@
       S.pointed = p;
       if (r.top < 0 || r.bottom > window.innerHeight) { p.scrollIntoView({ block: 'nearest' }); r = p.getBoundingClientRect(); }
     }
-    const x = r.left + Math.min(r.width / 2, 120), y = r.top + r.height / 2;
-    // подводим снизу справа; у самого края экрана — с другой стороны
-    return [{ x: x + (x > window.innerWidth - 200 ? -140 : 140), y: y + (y > window.innerHeight - 160 ? -110 : 110) }, { x, y, click: true }];
+    return [{ x: r.left + Math.min(r.width / 2, 120), y: r.top + r.height / 2, click: true }];
   }
+
+  // настоящая мышка: учебная стрелка выезжает из того места, где она сейчас, а не из случайной точки рядом с целью
+  let pointer = null;
+  ['mousemove', 'pointerdown'].forEach((ev) => document.addEventListener(ev, (e) => { pointer = { x: e.clientX, y: e.clientY }; }, true));
+  const M = { key: '', t0: 0, cycle: -1, start: null, prevEnd: null, end: null };
+  // нет данных о мышке (ещё не двигали, сенсорный экран) — подводим снизу справа, у края экрана с другой стороны
+  const fallbackStart = (p) => ({ x: p.x + (p.x > window.innerWidth - 200 ? -140 : 140), y: p.y + (p.y > window.innerHeight - 160 ? -110 : 110) });
 
   const mouse = el('div', 'tr-mouse');
   mouse.setAttribute('aria-hidden', 'true');
@@ -288,18 +274,26 @@
   const routeLine = route.querySelector('line');
 
   function animateMouse(now) {
-    const plan = mousePlan();
-    mouse.hidden = !plan.length;
-    const r = plan.length > 1 && plan[0].route;
-    route.style.display = r ? 'block' : 'none';
-    if (r) {
-      const a = plan[0], b = plan[1], d = Math.hypot(b.x - a.x, b.y - a.y) || 1, cut = 22;          // стрелка не доходит до цели
-      routeLine.setAttribute('x1', a.x + (b.x - a.x) * 14 / d); routeLine.setAttribute('y1', a.y + (b.y - a.y) * 14 / d);
-      routeLine.setAttribute('x2', b.x - (b.x - a.x) * cut / d); routeLine.setAttribute('y2', b.y - (b.y - a.y) * cut / d);
-    }
-    if (plan.length) {
-      const leg = MOVE + HOLD;
-      const t = calm ? (plan.length - 1) * leg - HOLD : now % ((plan.length - 1) * leg + REST);
+    const aim = mousePlan();
+    mouse.hidden = !aim.length;
+    if (!aim.length) route.style.display = 'none';
+    if (aim.length) {
+      const leg = MOVE + HOLD, moves = aim.length, period = moves * leg + REST;
+      // новая цель (следующий шаг) — показ начинается сначала, откуда мышка стоит сейчас
+      const key = S.i + '|' + aim.map((p) => Math.round(p.x / 30) + ',' + Math.round(p.y / 30)).join(';');
+      if (key !== M.key) { M.prevEnd = M.end; M.key = key; M.t0 = now; M.cycle = -1; }
+      M.end = aim[aim.length - 1];
+      const local = calm ? moves * leg - HOLD : now - M.t0, cycle = Math.floor(local / period);
+      if (cycle !== M.cycle) { M.cycle = cycle; M.start = pointer ? { x: pointer.x, y: pointer.y } : cycle === 0 && M.prevEnd ? { x: M.prevEnd.x, y: M.prevEnd.y } : fallbackStart(aim[0]); }
+      const plan = [M.start].concat(aim);
+      const far = plan.length > 1 && Math.hypot(aim[0].x - M.start.x, aim[0].y - M.start.y) > 70;     // мышка уже у цели — линия не нужна
+      route.style.display = far ? 'block' : 'none';
+      if (far) {
+        const a0 = M.start, b0 = aim[0], d = Math.hypot(b0.x - a0.x, b0.y - a0.y) || 1;
+        routeLine.setAttribute('x1', a0.x + (b0.x - a0.x) * 14 / d); routeLine.setAttribute('y1', a0.y + (b0.y - a0.y) * 14 / d);
+        routeLine.setAttribute('x2', b0.x - (b0.x - a0.x) * 22 / d); routeLine.setAttribute('y2', b0.y - (b0.y - a0.y) * 22 / d);
+      }
+      const t = calm ? local : local % period;
       const k = Math.min(plan.length - 2, Math.floor(t / leg));
       const a = plan[Math.max(0, k)], b = plan[Math.max(0, k) + 1] || a;
       const into = Math.min(leg, t - Math.max(0, k) * leg);
@@ -333,7 +327,7 @@
   async function watch() {
     const st = await fetch('/api/trainer/status').then((x) => x.json()).catch(() => null);
     if (!st) return;
-    if (!st.active) S.dead = st.online ? 'учебный движок остановлен. Нажмите «Выйти» и начните урок заново' : st.error;
+    if (!st.active) S.dead = st.online ? 'учебный движок остановлен. Закройте урок крестиком и начните урок заново' : st.error;
     else if (st.run && S.run && st.run !== S.run) { S.dead = 'урок запустили в другом окне. Закройте лишнее и начните заново'; S.taken = true; }
   }
 

@@ -35,7 +35,7 @@
 
   const zone = () => { const c = cam(); return c ? c.zones.find((z) => z.type === 'belt') || null : null; };
   const key = () => (zone() ? UI.CAM + '-' + zone().id : '');
-  const mark = () => (MD.mark && MD.mark.kind === 'belt' ? MD.mark : null);
+  const mark = () => (MD.mark && MD.mark.kind === 'zone' && MD.mark.preset === 'belt' ? MD.mark : null);      // «Лента» — заготовка во вкладке «Зона»: 4 угла, по клеткам
   const zoneProblem = () => { const z = zone(), c = cam(); return z ? quadProblem(toRef(z.points, c.frame_size || [FW, FH])) : 'лента ещё не добавлена'; };
   const markProblem = () => { const m = mark(); return !m ? 'окно разметки закрыто' : m.pts.length < 4 ? 'углов: ' + m.pts.length + ' из 4' : quadProblem(toRef(m.pts, [m.fw || FW, m.fh || FH])); };
 
@@ -79,7 +79,14 @@
   const steps = [
     UI.intro('Лента с жомом. Программа должна знать, есть ли на ленте жом и идёт ли он. Научим её это решать.', 'учебная камера: лента'),
     UI.openPanel(),
-    UI.openMark('belt', 'Лента', 'Лента размечается четырьмя углами: программа делит её на клетки, и каждая клетка решает за себя.', () => !!zone()),
+    UI.openMark('zone', 'Зона', 'Лента размечается во вкладке «Зона»: это самый общий вид разметки.', () => !!zone()),
+    {
+      title: 'Заготовка «Лента»', text: 'Слева внизу нажмите заготовку «Лента».',
+      why: 'Заготовка сама ставит нужное: «Наличие» и «Движение», форма «4 угла», счёт «по клеткам». Программа делит ленту на клетки, и каждая решает за себя.',
+      target: () => (zone() ? [[tile(), 'лента добавлена']] : !MD.mark ? [[byId('mdMark'), 'снова откройте разметку']] : [[document.querySelector('[data-mm-preset="belt"]'), 'нажмите']]),
+      point: () => (zone() ? null : !MD.mark ? byId('mdMark') : mark() ? null : document.querySelector('[data-mm-preset="belt"]')),
+      done: () => !!zone() || !!mark(),
+    },
     {
       title: 'Отметьте углы ленты', clip: 'move',
       text: 'Кликните четыре угла ленты, в любом порядке. Борт слева и стенку не захватывайте. Мышка показывает углы.',
@@ -88,7 +95,7 @@
       target: () => {
         if (zone()) return [[tile(), 'лента добавлена']];
         const m = mark();
-        if (!m) return [[byId('mdMark'), 'нажмите']];
+        if (!m) return [[byId('mdMark'), 'снова откройте разметку и выберите «Ленту»']];
         if (m.pts.length < 4) return [[byId('mmStage'), m.pts.length ? 'ещё ' + (4 - m.pts.length) + ' угла' : 'кликните угол ленты']];
         return markProblem() ? [[byId('mmUndo'), 'уберите точку и поставьте заново']] : [[byId('mmStage'), 'углы годятся']];
       },
@@ -96,14 +103,14 @@
         if (zone()) return null;
         const m = mark();
         if (!m) return byId('mdMark');
-        if (m.pts.length < 4) return { path: REF };
+        if (m.pts.length < 4) return { path: REF };       // четвёртый клик замыкает ленту сам
         return markProblem() ? byId('mmUndo') : null;
       },
       done: () => (zone() ? !zoneProblem() : !!(mark() && mark().pts.length === 4 && !markProblem())),
       status: () => (zone() ? zoneProblem() || 'лента годится' : markProblem() || 'углы годятся'),
     },
     {
-      title: 'Добавьте ленту', text: 'Нажмите «Добавить ленту».',
+      title: 'Добавьте ленту', text: 'Нажмите «Добавить зону». Название «Лента» менять не надо.',
       why: 'Пока не нажато, лента не сохранена. Вместе с лентой программа заводит «секунды в минуте».',
       target: () => (zone() ? [[tile(), 'лента на камере']] : [[byId('mmOk'), 'нажмите']]), point: () => (zone() ? null : byId('mmOk')),
       done: () => !!zone() && !zoneProblem() && saved(), status: () => (zone() ? zoneProblem() || 'сохраняется…' : 'ещё не добавлена'),

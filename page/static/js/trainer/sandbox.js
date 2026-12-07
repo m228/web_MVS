@@ -25,7 +25,7 @@
     .catch((e) => ({ ok: false, error: String(e) }));
 
   const json = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
-  const MOTION = ['health', 'config', 'state', 'camera_state', 'snapshot', 'history', 'stats', 'visibility', 'clarity_sample'];
+  const MOTION = ['health', 'config', 'state', 'camera_state', 'snapshot', 'history', 'stats', 'visibility', 'clarity_sample', 'window_sample'];
   const FAKE = {
     '/api/rtsp/saved': () => ({ items: [{ url: 'training://lesson', label: 'Учебная камера', serial: 'rtsp_train', autostart: true }] }),
     '/api/multi/config': () => ({ autostart: true, layout: { layout: 1, tiles: ['rtsp_train'] } }),

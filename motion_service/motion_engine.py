@@ -10,7 +10,8 @@
 Зона type=motion активна при ВЫСОКОЙ метрике (движется), type=presence — при НИЗКОЙ (густой ровный жом гасит поток).
 
 Группы зон (groups): level — уровень жидкости по маске YOLO-модели и зонам-стёклам (motion_level.py, декантатор); sum — сколько зон активно; monotonic — уровень снизу вверх (верхнее окно полное → нижние тоже, шахта);
-worktimer — сколько секунд (в % окна) за последнее окно были активны зоны (лента жома).
+worktimer — сколько секунд (в % окна) за последнее окно были активны зоны (лента жома); agg=fill (только зоны-ленты) — секунды по наполнению:
+полсекунды за секунду, в которую жом занимал половину ленты.
 Зона type=belt — лента по клеткам (motion_belt.py): бит «жом идёт», занято %, состояние пусто / стоит / идёт.
 
 Выход в ПЛК описывается полями out у зоны / группы / камеры (status_out), compute_writes() превращает состояние в список записей.
@@ -79,17 +80,15 @@ CLARITY_HOLD_S = 20.0                     # новое состояние дол
 CLARITY_DEAD_DE = 2.0                     # отклонение цвета от сглаженного меньше этого (ΔE по Lab) — шум, на разгон не работает
 CLARITY_LEVELS = ("clear", "turbid", "dirty")   # прозрачный / мутный / грязный
 CLARITY_KEEP_S = 600                    # сколько секунд сырых цветов храним для калибровки («чистый»/«грязный» по последним N секундам)
-# «Есть ли сок» по движению (22.11): в кружке сок течёт — картинка шевелится; стакан пуст — стоит. Подобрано на роликах пустых стаканов (22.11) и полных (19.11):
-# у пустых шум после размытия и усреднения ≈ 0,6–1,0, у стаканов с соком 1,1–4 и выше. Пороги у каждого стакана свои (кнопка «пусто» снимает шум).
-CLARITY_MV_HI = 1.1                     # движение от этого — сок есть
-CLARITY_MV_LO = 0.9                     # ниже этого — стакан пуст (между порогами состояние не меняется — гистерезис)
-CLARITY_MV_WIN_S = 10.0                 # окно кадров, с: делится пополам по числу кадров, сравниваются средние половин
-CLARITY_MV_SMOOTH_S = 20.0              # медиана значения движения за столько секунд (против одиночных всплесков)
-CLARITY_MV_HOLD_S = 30.0                # новое состояние «сок / пусто» должно продержаться столько секунд
-CLARITY_MV_N = 48                       # круг приводится к N×N, чтобы метрика не зависела от разрешения камеры
-CLARITY_MV_SIGMA = 2.5                  # размытие (в точках N×N): шум сжатия мелкий, течение сока — крупнее
-CLARITY_MV_MIN_FRAMES = 4               # меньше стольких разных кадров в окне — движение не считаем (по два в каждой половине)
-CLARITY_MV_DUP_EPS = 0.05               # кадр, отличающийся от прежнего меньше этого (средний |Δ| серого), — дубль потока, в окно не берём
+# «Есть ли сок» по неоднородности (05.12): в пустом стакане видно сухое дно — шершавый осадок и тень, соседние точки круга сильно различаются; сок ровный.
+# Мерка — медиана модуля градиента (не сумма и не разброс: блик или край стакана занимают мало точек и медиану не двигают). Подобрано на роликах
+# пустых стаканов (22.11, 04.12) и полных (19.11, 05.12): у полных по стаканам 1–9, у пустых 15–100. Прежнее определение по движению не разделяло.
+CLARITY_ROUGH_HI = 10.0                 # неоднородность от этого — стакан пуст
+CLARITY_ROUGH_LO = 7.0                  # ниже этого — сок есть (между порогами состояние не меняется — гистерезис)
+CLARITY_ROUGH_SMOOTH_S = 20.0           # медиана неоднородности за столько секунд (против всплесков: рука, фонарь)
+CLARITY_ROUGH_HOLD_S = 30.0             # новое состояние «сок / пусто» должно продержаться столько секунд
+CLARITY_ROUGH_N = 96                    # круг приводится к N×N, чтобы мерка не зависела от разрешения камеры
+CLARITY_ROUGH_SIGMA = 1.0               # размытие перед градиентом (в точках N×N): гасит шум матрицы и сжатия
 METRICS = ("flow", "diff")
 GROUP_TYPES = ("sum", "monotonic", "worktimer", "mirror", "level", "kiln", "kiln_sound")
 MIRROR_MODES = ("mirror", "same")
@@ -119,6 +118,7 @@ FILL_RING_MARGIN = 1.0                 # «металл вокруг окна» 
 FILL_RING_GAP = 0.25                   # рамка окна (доля высоты), которая в металл не входит
 GROUP_OUT_KINDS = ("holding", "bits", "coils")
 AGGS = ("any", "majority", "all")
+AGG_FILL = "fill"                      # наработка по наполнению ленты: секунда весит долю занятых клеток
 CAMERA_ROWS = ("", "lower", "upper")           # ряд валов камеры: не задан / нижний (Н) / верхний (В) — для разностей валов (motion_shafts.py)
 SHAFT_IDS = ("nl", "np", "vl", "vp")           # НЛВ, НПВ, ВЛВ, ВПВ
 PAIR_IDS = ("nlr", "vlr", "lnv", "rnv")        # НЛВ–НПВ, ВЛВ–ВПВ, НЛВ–ВЛВ, НПВ–ВПВ
@@ -494,7 +494,7 @@ def _clarity_refs(v) -> str:
 def _norm_clarity(z: dict, zid: str, where: str) -> dict:
     """Зона-«прозрачность»: круг на стакане с соком (центр + радиус, как у палки). Результат — мутность turb 0..100: эталон «чистый» стоит на 10,
     «грязный» на 90 (оба задаёт оператор; чище — ниже 10, грязнее — выше 90), между ними — по линейке в цветовом пространстве Lab. Полигона и метрик потока нет (points = [],
-    flow = turb, diff = движение в кружке (mv_*, «сок есть / пусто»; до 22.11 тут была яркость L) — так они попадают в истории, тренды и CSV). Вывод в ПЛК — только holding."""
+    flow = turb, diff = неоднородность в кружке (rough_*, «сок есть / пусто») — так они попадают в истории, тренды и CSV). Вывод в ПЛК — только holding."""
     c = z.get("center")
     if not c or len(c) != 2:
         raise ValueError("%s: нужен центр круга [x, y]" % where)
@@ -514,10 +514,10 @@ def _norm_clarity(z: dict, zid: str, where: str) -> dict:
             hyst = round(hyst * k, 1)
     if t_turb >= t_dirty:
         raise ValueError("%s: порог «мутный» должен быть меньше порога «грязный»" % where)
-    mv_hi = _num(z.get("mv_hi", CLARITY_MV_HI), where + ".mv_hi", 0.01, 1000)
-    mv_lo = _num(z.get("mv_lo", CLARITY_MV_LO), where + ".mv_lo", 0, 1000)
-    if mv_lo >= mv_hi:
-        raise ValueError("%s: порог «нет сока ниже» должен быть меньше порога «сок есть от»" % where)
+    rough_hi = _num(z.get("rough_hi", CLARITY_ROUGH_HI), where + ".rough_hi", 0.01, 1000)
+    rough_lo = _num(z.get("rough_lo", CLARITY_ROUGH_LO), where + ".rough_lo", 0, 1000)
+    if rough_lo >= rough_hi:
+        raise ValueError("%s: порог «сок есть ниже» должен быть меньше порога «пусто от»" % where)
     return {
         "id": zid,
         "name": str(z.get("name") or zid),
@@ -544,12 +544,13 @@ def _norm_clarity(z: dict, zid: str, where: str) -> dict:
         "hold_s": _num(z.get("hold_s", CLARITY_HOLD_S), where + ".hold_s", 0, 3600),          # выдержка смены состояния, с
         "hyst": hyst,                                                                     # гистерезис порогов, пункты мутности: против дрожания границы
         "label": _label(z.get("label"), where + ".label"),                                # ручная метка оператора для базы: "" / clear / turbid / dirty
-        "mv_on": bool(z.get("mv_on", False)),                                             # определять «сок есть / пусто» по движению (нет движения → мутность 0, кружок серый)
-        "mv_hi": mv_hi,                                                                   # движение от этого — сок есть
-        "mv_lo": mv_lo,                                                                   # ниже этого — пусто
-        "mv_win_s": _num(z.get("mv_win_s", CLARITY_MV_WIN_S), where + ".mv_win_s", 2, 120),
-        "mv_smooth_s": _num(z.get("mv_smooth_s", CLARITY_MV_SMOOTH_S), where + ".mv_smooth_s", 0, 600),
-        "mv_hold_s": _num(z.get("mv_hold_s", CLARITY_MV_HOLD_S), where + ".mv_hold_s", 0, 3600),
+        # определять «сок есть / пусто» по неоднородности (пусто → мутность 0, кружок серый). mv_on — прежнее определение по движению: включённость
+        # переносим, а его пороги и окна отбрасываем (другая шкала)
+        "rough_on": bool(z.get("rough_on", z.get("mv_on", False))),
+        "rough_hi": rough_hi,                                                             # неоднородность от этого — пусто
+        "rough_lo": rough_lo,                                                             # ниже этого — сок есть
+        "rough_smooth_s": _num(z.get("rough_smooth_s", CLARITY_ROUGH_SMOOTH_S), where + ".rough_smooth_s", 0, 600),
+        "rough_hold_s": _num(z.get("rough_hold_s", CLARITY_ROUGH_HOLD_S), where + ".rough_hold_s", 0, 3600),
     }
 
 
@@ -680,7 +681,7 @@ def _norm_cycle(z: dict, zid: str, where: str) -> dict:
     }
 
 
-def _norm_group(g: dict, cam_id: str, zone_ids: list, cycle_ids=(), level_ids=(), kiln_zones=None) -> dict:
+def _norm_group(g: dict, cam_id: str, zone_ids: list, cycle_ids=(), level_ids=(), kiln_zones=None, belt_ids=()) -> dict:
     gid = str(g.get("id") or "")
     if not ID_RE.match(gid):
         raise ValueError("камера %s: id группы %r — только латиница, цифры, _ и -" % (cam_id, gid))
@@ -774,8 +775,10 @@ def _norm_group(g: dict, cam_id: str, zone_ids: list, cycle_ids=(), level_ids=()
         out["order"] = order
     if gtype == "worktimer":
         agg = g.get("agg", "any")
-        if agg not in AGGS:
-            raise ValueError("%s: agg %r не из %s" % (where, agg, list(AGGS)))
+        if agg not in AGGS + (AGG_FILL,):
+            raise ValueError("%s: agg %r не из %s" % (where, agg, list(AGGS + (AGG_FILL,))))
+        if agg == AGG_FILL and any(x not in belt_ids for x in zs):
+            raise ValueError("%s: «по наполнению» считается только по зонам-лентам" % where)
         out.update(window_s=_num(g.get("window_s", 60), where + ".window_s", 1, 86400, True),
                    min_active=_num(g.get("min_active", 1), where + ".min_active", 1, len(zs), True),
                    agg=agg,
@@ -921,7 +924,8 @@ def normalize_camera(c: dict) -> dict:
     cycle_ids = [z["id"] for z in zones if z["type"] == "cycle"]
     level_ids = [z["id"] for z in zones if z["type"] == "level"]
     kiln_zones = {z["id"]: z for z in zones if z["type"] == "motion" and z.get("motion", True)}
-    groups = [_norm_group(g, cid, ids, cycle_ids, level_ids, kiln_zones) for g in (c.get("groups") or [])]
+    belt_ids = [z["id"] for z in zones if z["type"] == "belt"]
+    groups = [_norm_group(g, cid, ids, cycle_ids, level_ids, kiln_zones, belt_ids) for g in (c.get("groups") or [])]
     gids = [g["id"] for g in groups]
     if len(set(gids)) != len(gids):
         raise ValueError("камера %s: id групп повторяются" % cid)
@@ -1268,13 +1272,13 @@ class ClarityRT:
         self._y: Optional[np.ndarray] = None                # сглаженный цвет (подтягивается к медиане с разгоном)
         self._samples: deque = deque()                      # (время, L, a, b) сырые, за последние CLARITY_KEEP_S секунд — для калибровки
         self._lock = threading.Lock()
-        # движение: квадрат по полному радиусу (не по «ядру») → серый N×N; маска круга «ядра» на этой сетке
-        N = CLARITY_MV_N
-        rf = max(2.0, zcfg["radius"] * (sx + sy) / 2.0)
-        self.mbox = (max(0, int(cx - rf)), max(0, int(cy - rf)), min(W, int(cx + rf) + 1), min(H, int(cy + rf) + 1))
-        self.mv_geom_ok = bool(self.mbox[2] - self.mbox[0] >= 6 and self.mbox[3] - self.mbox[1] >= 6)
+        # неоднородность: квадрат по полному радиусу (не по «ядру») → серый N×N; маска круга «ядра» на этой сетке
+        N = CLARITY_ROUGH_N
+        cxi, cyi, rf = int(cx), int(cy), max(2, int(zcfg["radius"] * (sx + sy) / 2.0))
+        self.rbox = (max(0, cxi - rf), max(0, cyi - rf), min(W, cxi + rf + 1), min(H, cyi + rf + 1))
+        self.rough_geom_ok = bool(self.rbox[2] - self.rbox[0] >= 6 and self.rbox[3] - self.rbox[1] >= 6)
         yy2, xx2 = np.ogrid[:N, :N]
-        self._mmask = ((xx2 - (N - 1) / 2.0) ** 2 + (yy2 - (N - 1) / 2.0) ** 2) <= (N / 2.0 * zcfg["core"]) ** 2
+        self._rmask = ((xx2 - (N - 1) / 2.0) ** 2 + (yy2 - (N - 1) / 2.0) ** 2) <= (N / 2.0 * zcfg["core"]) ** 2
         self.reset()
 
     def reset(self):
@@ -1294,19 +1298,17 @@ class ClarityRT:
         self.valid = False
         self.reason = "нет кадров"
         self.level = 0                                      # 0 прозрачный, 1 мутный, 2 грязный (по порогам t_turb / t_dirty с гистерезисом)
-        self._mf: deque = deque()                           # (время, размытый серый круг) разных кадров за mv_win_s
-        self._mlast: Optional[np.ndarray] = None            # прежний кадр круга — чтобы отличить дубль потока
-        self._mraw: deque = deque()                         # (время, движение) за mv_smooth_s — для медианы
-        self._mhist: deque = deque()                        # (время, сглаженное движение) за CLARITY_KEEP_S — для кнопки «пусто»
-        self.move: Optional[float] = None                   # сглаженное движение; None — ещё не посчитано (мало кадров) или выключено
+        self._rraw: deque = deque()                         # (время, неоднородность кадра) за rough_smooth_s — для медианы
+        self._r0: Optional[float] = None                    # когда пришёл первый кадр: до половины окна сглаживания значение не выдаём
+        self.rough: Optional[float] = None                  # сглаженная неоднородность; None — ещё не посчитана или выключена
         self.juice: Optional[bool] = None                   # True — сок есть, False — пусто, None — не знаем
         self._jcand: Optional[bool] = None
         self._jcand_t = 0.0
 
     @property
     def empty(self) -> bool:
-        """Стакан пуст: определение по движению включено, движения нет (с выдержкой). Тогда мутность — 0, кружок серый."""
-        return bool(self.cfg["mv_on"] and self.juice is False)
+        """Стакан пуст: определение включено, дно видно (неоднородность высокая, с выдержкой). Тогда мутность — 0, кружок серый."""
+        return bool(self.cfg["rough_on"] and self.juice is False)
 
     def _reset_color(self):
         """Цвет «забываем», пока стакан пуст: когда сок вернётся, мутность считается с нуля, а не подтягивается от цвета осадка."""
@@ -1320,74 +1322,50 @@ class ClarityRT:
         self.turb = self.raw = self.off = 0.0
         self.level = 0
 
-    def step_move(self, frame: Optional[np.ndarray], now: float) -> None:
-        """Следующий кадр → движение в кружке и состояние «сок / пусто». Движение = насколько отличаются средние старой и новой половин окна кадров
-        (размытие гасит шум сжатия, усреднение — шум матрицы; общая яркость снята, блики отброшены). Дубли кадров потока в окно не берём."""
+    def step_rough(self, frame: Optional[np.ndarray], now: float) -> None:
+        """Следующий кадр → неоднородность в кружке и состояние «сок / пусто». Неоднородность — типичный (медианный) перепад яркости между соседними
+        точками круга, затем медиана за rough_smooth_s секунд."""
         cfg = self.cfg
-        if not cfg["mv_on"]:
-            if self.juice is not None or self.move is not None:
-                self._mf.clear(); self._mraw.clear(); self._mhist.clear(); self._mlast = None
-                self.move = self.juice = None
+        if not cfg["rough_on"]:
+            if self.juice is not None or self.rough is not None:
+                self._rraw.clear()
+                self._r0 = self.rough = self.juice = self._jcand = None
             return
-        if frame is None or not self.mv_geom_ok:
+        if frame is None or not self.rough_geom_ok:
             return
-        x0, y0, x1, y1 = self.mbox
+        x0, y0, x1, y1 = self.rbox
         sq = frame[y0:y1, x0:x1]
         g = cv2.cvtColor(sq, cv2.COLOR_BGR2GRAY) if sq.ndim == 3 else sq
-        N = CLARITY_MV_N
-        g = cv2.resize(g, (N, N), interpolation=cv2.INTER_AREA).astype(np.float32)
-        dup = self._mlast is not None and float(np.abs(g - self._mlast).mean()) < CLARITY_MV_DUP_EPS
-        if not dup:
-            self._mlast = g
-            self._mf.append((now, cv2.GaussianBlur(g, (0, 0), CLARITY_MV_SIGMA)[self._mmask]))
-            while self._mf and now - self._mf[0][0] > cfg["mv_win_s"]:
-                self._mf.popleft()
-            if len(self._mf) >= CLARITY_MV_MIN_FRAMES:
-                arr = np.stack([v for _, v in self._mf])
-                k = len(arr) // 2
-                ma, mb = arr[:k].mean(0), arr[k:].mean(0)
-                keep = ma <= np.percentile(ma, 100.0 - cfg["glare_pct"]) if cfg["glare_pct"] > 0 else np.ones(len(ma), bool)
-                raw = float(np.abs((ma - ma.mean()) - (mb - mb.mean()))[keep].mean())
-                self._mraw.append((now, raw))
-                S = cfg["mv_smooth_s"]
-                while len(self._mraw) > 1 and now - self._mraw[0][0] > S:
-                    self._mraw.popleft()
-                if S <= 0 or now - self._mraw[0][0] >= 0.5 * S:       # набрали хотя бы полокна сглаживания — иначе первое же значение решало бы всё
-                    self.move = float(np.median([v for _, v in self._mraw]))
-                    with self._lock:
-                        self._mhist.append((now, self.move))
-                        while self._mhist and now - self._mhist[0][0] > CLARITY_KEEP_S:
-                            self._mhist.popleft()
+        N = CLARITY_ROUGH_N
+        g = cv2.GaussianBlur(cv2.resize(g, (N, N), interpolation=cv2.INTER_AREA).astype(np.float32), (0, 0), CLARITY_ROUGH_SIGMA)
+        mag = cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
+        S = cfg["rough_smooth_s"]
+        if self._r0 is None or (self._rraw and now - self._rraw[-1][0] > max(S, 5.0)):     # первый кадр или долгий перерыв — копим заново
+            self._rraw.clear()
+            self._r0 = now
+        self._rraw.append((now, float(np.median(mag[self._rmask]))))
+        while len(self._rraw) > 1 and now - self._rraw[0][0] > S:
+            self._rraw.popleft()
+        if S > 0 and now - self._r0 < 0.5 * S:                # набрали хотя бы полокна сглаживания — иначе первый же кадр решал бы всё
+            return
+        self.rough = float(np.median([v for _, v in self._rraw]))
         self._set_juice(now)
 
     def _set_juice(self, now: float) -> None:
-        """Состояние по порогам с гистерезисом и выдержкой mv_hold_s (первое значение берём сразу)."""
-        if self.move is None:
-            return
+        """Состояние по порогам с гистерезисом и выдержкой rough_hold_s (первое значение берём сразу)."""
         cfg = self.cfg
         cur = self.juice
-        new = self.move >= cfg["mv_hi"] or (cur is True and self.move >= cfg["mv_lo"])
-        if cur is None or cfg["mv_hold_s"] <= 0 or new == cur:
+        empty = self.rough >= cfg["rough_hi"] or (cur is False and self.rough >= cfg["rough_lo"])
+        new = not empty
+        if cur is None or cfg["rough_hold_s"] <= 0 or new == cur:
             self.juice, self._jcand = new, None
         else:
             if self._jcand != new:
                 self._jcand, self._jcand_t = new, now
-            if now - self._jcand_t >= cfg["mv_hold_s"]:
+            if now - self._jcand_t >= cfg["rough_hold_s"]:
                 self.juice, self._jcand = new, None
         if self.empty:
             self._reset_color()
-
-    def move_sample(self, seconds: float) -> dict:
-        """Шум пустого стакана по последним `seconds` секундам: floor — почти максимум сглаженного движения (p95), median. Для кнопки «пусто»."""
-        with self._lock:
-            rows = list(self._mhist)
-        if not rows:
-            raise ValueError("зона %s: движение ещё не посчитано (нужно %.0f с кадров или определение выключено)" % (self.name, self.cfg["mv_win_s"] + 0.5 * self.cfg["mv_smooth_s"]))
-        edge = rows[-1][0] - float(seconds)
-        a = np.array([v for t, v in rows if t >= edge], np.float64)
-        if len(a) < 3:
-            raise ValueError("зона %s: за последние %.0f с набрано %d значений движения, мало" % (self.name, seconds, len(a)))
-        return {"floor": round(float(np.percentile(a, 95)), 3), "median": round(float(np.median(a)), 3), "n": int(len(a))}
 
     def _smooth(self, med: np.ndarray, now: float) -> np.ndarray:
         """Цвет кадра → сглаженный. smooth_s = S > 0: медиана за S/3 секунд (отсекает короткие выбросы), затем цвет подтягивается к ней
@@ -1460,10 +1438,10 @@ class ClarityRT:
                 self._samples.popleft()
         if self.empty:                                      # стакан пуст (нет движения): мутности нет, цвет осадка в неё не идёт — показываем только сырой цвет
             self.lab = med
-            return self._fail("нет сока: нет движения в кружке")
-        if self.cfg["mv_on"] and self.juice is None:        # сок есть или пусто — ещё не знаем (после старта нужно набрать кадры): мутность по цвету осадка выдавать нельзя
+            return self._fail("нет сока: в кружке видно дно")
+        if self.cfg["rough_on"] and self.juice is None:     # сок есть или пусто — ещё не знаем (после старта нужно набрать кадры): мутность по цвету осадка выдавать нельзя
             self.lab = med
-            return self._fail("считаю движение: нужно %.0f с разных кадров" % (self.cfg["mv_win_s"] + 0.5 * self.cfg["mv_smooth_s"]))
+            return self._fail("проверяю, есть ли сок: нужно %.0f с кадров" % (0.5 * self.cfg["rough_smooth_s"]))
         proj = self._project(med)
         if isinstance(proj, str):                           # эталонов нет — цвет всё равно копим и показываем (для калибровки)
             self.lab = self._smooth(med, now)
@@ -1507,13 +1485,8 @@ class ClarityRT:
         a = np.array([r[1:] for r in rows if r[0] >= edge], np.float64)
         if len(a) < 3:
             raise ValueError("зона %s: за последние %.0f с набрано %d кадров, мало" % (self.name, seconds, len(a)))
-        res = {"lab": [round(float(x), 2) for x in np.median(a, axis=0)], "n": int(len(a)),
-               "spread": round(float(np.max(np.percentile(a, 90, axis=0) - np.percentile(a, 10, axis=0))), 2)}
-        try:                                                # шум движения для кнопки «пусто»; нет его (определение выключено, рано) — просто без ключа
-            res["move"] = self.move_sample(seconds)
-        except ValueError:
-            res["move"] = None
-        return res
+        return {"lab": [round(float(x), 2) for x in np.median(a, axis=0)], "n": int(len(a)),
+                "spread": round(float(np.max(np.percentile(a, 90, axis=0) - np.percentile(a, 10, axis=0))), 2)}
 
 
 MIRROR_BINS = 36         # таблица поправки зеркальности: 36 ячеек по 10° по углу первой палки
@@ -2491,18 +2464,21 @@ class Hysteresis:
 
 class WorkTimer:
     """Наработка: сколько секунд из последнего окна зона была активна (посекундная сетка). agg решает, считать ли
-    секунду рабочей по кадрам внутри неё: any — хватает одного кадра, majority — не меньше половины, all — все."""
+    секунду рабочей по кадрам внутри неё: any — хватает одного кадра, majority — не меньше половины, all — все.
+    fill — на вход идёт доля 0..1, секунда весит среднее по своим кадрам; в сумму идут только законченные секунды."""
 
     def __init__(self, window: int, agg: str = "any"):
         self.window = max(1, int(window))
         self.slots = deque(maxlen=self.window)
         self.cur_sec = None
         self.act = self.tot = 0
-        self.agg = agg if agg in AGGS else "any"
+        self.agg = agg if agg in AGGS + (AGG_FILL,) else "any"
 
     def _worked(self, act, tot):
         if tot == 0:
-            return False
+            return 0
+        if self.agg == AGG_FILL:
+            return act / tot
         if self.agg == "all":
             return act == tot
         if self.agg == "majority":
@@ -2514,7 +2490,7 @@ class WorkTimer:
         self.cur_sec = None
         self.act = self.tot = 0
 
-    def update(self, now: float, active: bool) -> int:
+    def update(self, now: float, active) -> float:
         sec = int(now)
         if self.cur_sec is None:
             self.cur_sec = sec
@@ -2526,8 +2502,9 @@ class WorkTimer:
             self.cur_sec = sec
             self.act = self.tot = 0
         self.tot += 1
-        if active:
-            self.act += 1
+        self.act += active if self.agg == AGG_FILL else bool(active)
+        if self.agg == AGG_FILL:                       # незаконченную секунду не добавляем: на полном окне она была бы лишней
+            return min(self.window, sum(self.slots))
         total = sum(1 for s in self.slots if s) + (1 if self._worked(self.act, self.tot) else 0)
         return min(self.window, total)
 
@@ -2671,7 +2648,7 @@ class CameraEngine:
             bits[c.id] = int(c.step(frame, now))
         t2 = time.perf_counter()
         for c in self.clarity.values():
-            c.step_move(frame, now)                         # сначала движение: пустой стакан цвет в мутность не пускает
+            c.step_rough(frame, now)                        # сначала «есть ли сок»: пустой стакан цвет в мутность не пускает
             bits[c.id] = int(c.step(frame, now))
         t3 = time.perf_counter()
         for c in self.gauges.values():
@@ -2777,7 +2754,10 @@ class CameraEngine:
             elif g["type"] == "sum":
                 value = sum(gb.values())
             else:
-                active = sum(gb.values()) >= g["min_active"]
+                if g["agg"] == AGG_FILL:
+                    active = sum(self._belt_load(zid) for zid in g["zones"]) / len(g["zones"])
+                else:
+                    active = sum(gb.values()) >= g["min_active"]
                 if alive and update_timers:
                     sec = self.timers[g["id"]].update(now, active)
                 else:
@@ -2787,6 +2767,11 @@ class CameraEngine:
                            "bits": [int(gb[zid]) for zid in g["zones"]]})
         return {"ts": now, "alive": alive, "reason": reason, "frame_wh": list(self.frame_wh) if self.frame_wh else None,
                 "zones": zones, "groups": groups}
+
+    def _belt_load(self, zid: str) -> float:
+        """Наполнение ленты идущим жомом, 0..1: доля занятых клеток; лента не движется (порог «идёт от») — 0."""
+        b = self.belts.get(zid)
+        return b.fill_pct / 100.0 if b and b.ready and b.move_bit else 0.0
 
     def _kiln_group(self, g: dict, bits: dict, zones: dict, now: float, alive: bool) -> dict:
         """Этапы печи: «движется» — хоть одна зона группы, вид окна — у зон с этим признаком. value — код этапа для ПЛК,
@@ -2821,23 +2806,23 @@ class CameraEngine:
                 "lead": c.lead if ok else "color"}                               # угол на этом кадре: по отражателям (tip) или по цвету (color)
 
     def _clarity_zone(self, zc: dict, alive: bool) -> dict:
-        """Зона-прозрачность → запись состояния. turb — мутность 0..100 (flow = turb, diff = движение в кружке — для историй, трендов и CSV; раньше тут
-        была яркость L, она осталась в lab), bit/valid — значение достоверно (есть кадр и оба эталона, цвет на шкале, стакан не пуст). lab — сглаженный
-        цвет, calibrated — оба эталона заданы (для интерфейса). empty — нет движения, стакан пуст: turb = 0, valid = False; move / juice — движение и «сок есть»."""
+        """Зона-прозрачность → запись состояния. turb — мутность 0..100 (flow = turb, diff = неоднородность в кружке — для историй, трендов и CSV;
+        яркость L — в lab), bit/valid — значение достоверно (есть кадр и оба эталона, цвет на шкале, стакан не пуст). lab — сглаженный
+        цвет, calibrated — оба эталона заданы (для интерфейса). empty — видно дно, стакан пуст: turb = 0, valid = False; rough / juice — неоднородность и «сок есть»."""
         c = self.clarity.get(zc["id"])
         ok = bool(alive and c and c.valid)
         empty = bool(alive and c and c.empty)
         turb = round(c.turb, 1) if (c and alive and not empty) else 0.0
         lab = [round(float(x), 2) for x in c.lab] if (c is not None and c.lab is not None) else None
-        move = round(c.move, 3) if (c and alive and c.move is not None) else 0.0
+        rough = round(c.rough, 2) if (c and alive and c.rough is not None) else 0.0
         reason = "" if ok else ("нет кадров" if not alive else (c.reason if c else "зона выключена"))
         return {"id": zc["id"], "name": zc["name"], "type": "clarity", "metric": "flow", "enabled": zc["enabled"],
-                "bit": int(ok), "flow": turb, "diff": move, "value": turb, "on": 0.0, "off": 0.0,
+                "bit": int(ok), "flow": turb, "diff": rough, "value": turb, "on": 0.0, "off": 0.0,
                 "turb": turb, "level": (c.level if c else 0), "level_name": ("empty" if empty else CLARITY_LEVELS[c.level] if c else "clear"),
                 "raw": round(c.raw, 1) if c else 0.0, "off_axis": round(c.off, 2) if c else 0.0, "lab": lab,
                 "valid": ok, "reason": reason, "calibrated": bool(c and c.clean is not None and c.dirty is not None),
                 "ref_default": bool(c and c.clean_default),
-                "move": move, "juice": (None if (c is None or c.juice is None or not c.cfg["mv_on"]) else int(c.juice)), "empty": empty}
+                "rough": rough, "juice": (None if (c is None or c.juice is None or not c.cfg["rough_on"]) else int(c.juice)), "empty": empty}
 
     def _gauge_zone(self, zc: dict, now: float, alive: bool) -> dict:
         """Уровнемер → запись состояния. pct — 0..100 % (flow = pct — для историй, трендов и CSV), bit/valid — значение есть (в том числе

@@ -31,6 +31,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 import audio
+import kilns
 import overlap
 import rhythm
 import shift
@@ -61,6 +62,9 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
     mdir = Path(model_dir or (BASE_DIR / "model"))
     mdir.mkdir(parents=True, exist_ok=True)
     store = Store(Path(data_dir or (BASE_DIR / "data")) / "voice.db")
+    kilns_file = Path(data_dir or (BASE_DIR / "data")) / "kilns.json"
+    joiner = kilns.Joiner(kilns.load_config(kilns_file))
+    join_lock = threading.RLock()                # события приходят из потока модели, отметки микрофонов — из потока присмотра
     last_file = mdir / "last_model.json"
     motion_url = os.environ.get("MOTION_URL", "").strip() or "http://127.0.0.1:8768"
     version = _read_version()
@@ -109,20 +113,47 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
             name = m.info()["name"]
             cls = max(probs, key=probs.get)
             extra = overlap.refine(event, cls, lambda clip: m.predict(audio.picture(clip)))      # звук соседа мог накрыть свой
-        store.add(event["ts"], event["camera"], event["camera_name"], cls, probs[cls], probs, event["peak_db"], event["dur_s"], name)
-        log.info("[%s] %s %.0f%% (+%.0f дБ, %.1f с)", event["camera"], cls, probs[cls] * 100, event["peak_db"], event["dur_s"])
+        base = {"camera": event["camera"], "camera_name": event["camera_name"], "model": name}
+        put({**base, "ts": event["ts"], "cls": cls, "conf": probs[cls], "probs": probs, "peak_db": event["peak_db"], "dur_s": event["dur_s"],
+             "abs_db": event.get("abs_db")})
         for x in extra:
-            store.add(x["ts"], event["camera"], event["camera_name"], x["cls"], x["conf"], x["probs"], x["peak_db"], x["dur_s"], name)
-            log.info("[%s] %s %.0f%% под звуком соседа (+%.0f дБ, %.1f с)", event["camera"], x["cls"], x["conf"] * 100, x["peak_db"], x["dur_s"])
+            put({**base, "ts": x["ts"], "cls": x["cls"], "conf": x["conf"], "probs": x["probs"], "peak_db": x["peak_db"], "dur_s": x["dur_s"],
+                 "abs_db": x.get("abs_db"), "under_neighbor": True})
+
+    def apply(res: kilns.Result):
+        """Что решил kilns.Joiner: записать события (класс мог смениться на «сосед») и дописать подтверждения уже записанным."""
+        for ev in res.write:
+            ev["row"] = store.add(ev["ts"], ev["camera"], ev["camera_name"], ev["cls"], ev["conf"], ev["probs"], ev["peak_db"], ev["dur_s"], ev["model"], ev["info"])
+            if ev["info"].get("was"):
+                log.info("[%s] %s — это печь соседа, записано «сосед»: %s", ev["camera"], ev["info"]["was"], ev["info"]["reason"])
+            log.info("[%s] %s %.0f%% (+%.0f дБ, %.1f с)%s%s", ev["camera"], ev["cls"], ev["conf"] * 100, ev["peak_db"], ev["dur_s"],
+                     " под звуком соседа" if ev.get("under_neighbor") else "", " · подтверждён вторым микрофоном" if ev["info"].get("confirmed") else "")
+        for ev, patch in res.update:
+            if ev.get("row"):
+                store.add_info(ev["row"], patch)
+
+    def put(ev: dict):
+        with join_lock:
+            apply(joiner.add(ev, time.time()))
+
+    def idle_all():
+        with join_lock:
+            apply(joiner.flush(time.time(), everything=True))
+
+    def idle():
+        with join_lock:
+            apply(joiner.flush(time.time()))
 
     def beat(states: list):
+        with join_lock:
+            joiner.tick(states, time.time())
         if state["model"] is None:
             return
         for c in states:
             if c.get("ok"):
                 store.beat(c["id"], time.time())
 
-    hub = Hub(cameras or (lambda: motion_cameras(motion_url)), classify, beat=beat)
+    hub = Hub(cameras or (lambda: motion_cameras(motion_url)), classify, beat=beat, idle=idle)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -132,11 +163,13 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
             yield
         finally:
             hub.shutdown()
+            idle_all()
             store.close()
 
     boot()
     app = FastAPI(title="web_MVS voice service", version=version, lifespan=lifespan)
-    app.state.hub, app.state.classify, app.state.store, app.state.beat = hub, classify, store, beat
+    app.state.hub, app.state.classify, app.state.store, app.state.beat, app.state.joiner = hub, classify, store, beat, joiner
+    app.state.flush = idle_all                   # для проверок: решить про все ждущие события немедленно
 
     def info() -> Optional[dict]:
         m = state["model"]
@@ -145,14 +178,37 @@ def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None
     @app.get("/health")
     def health():
         return {"ok": True, "service": "voice", "version": version, "uptime_s": round(time.time() - started, 1),
-                "model": info(), "load_error": state["error"]}
+                "model": info(), "load_error": state["error"], **joiner.status()}
+
+    @app.get("/kilns")
+    def get_kilns():
+        """Печи и их микрофоны: какая камера главная, кто подтверждает, не молчит ли микрофон (mic_fail — причина, пусто — слышит)."""
+        return {**joiner.status(), "config": joiner.cfg.as_dict()}
+
+    @app.post("/kilns/config")
+    async def set_kilns(request: Request):
+        """Выбор печей в панели: {"cameras": {"<камера>": {"kiln": 1|2|null, "hears": 1|2|null}}}. Камера без печи — как раньше (насквозь)."""
+        body = (await request.json()) or {}
+        cams = body.get("cameras")
+        if not isinstance(cams, dict):
+            return JSONResponse({"error": "нужно поле cameras"}, status_code=400)
+        old = joiner.cfg
+        cfg = kilns.Config({c: v for c, v in cams.items() if isinstance(v, dict) and (v.get("kiln") or v.get("hears"))},
+                           old.window_s, old.diff_db, old.hold_s, old.dead_s)
+        cfg.save(kilns_file)
+        with join_lock:
+            apply(joiner.set_config(cfg))
+        return {"status": "ok", **joiner.status(), "config": cfg.as_dict()}
 
     @app.get("/state")
     def get_state():
         cams = hub.states()
         for c in cams:
             c["last"] = next(iter(store.last(1, c["id"])), None)
-        return {"model": info(), "load_error": state["error"], "error": hub.error, "cameras": cams}
+            c["kiln"] = (joiner.cfg.cameras.get(c["id"]) or {}).get("kiln")
+            c["hears"] = (joiner.cfg.cameras.get(c["id"]) or {}).get("hears")
+            c["mic_fail"] = joiner.status()["mic_fail"].get(c["id"], "")
+        return {"model": info(), "load_error": state["error"], "error": hub.error, "cameras": cams, **joiner.status()}
 
     @app.get("/events")
     def events(limit: int = 50, camera: str = ""):

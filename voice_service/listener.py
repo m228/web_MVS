@@ -27,6 +27,9 @@ log = logging.getLogger("voice")
 STALL_S = 20.0                   # звука нет дольше — ffmpeg перезапускается
 RETRY_MIN_S, RETRY_MAX_S = 5.0, 60.0
 DEAF_S = 30.0                    # звука не было дольше — «слушаю с такого-то времени» начинается заново
+# Модели учились на звуке камер с 16 кГц (выше 8 кГц ничего нет). Камера с 32 кГц (ИОП) сначала режется до 16 кГц, потом возвращается к audio.SR:
+# картинка выходит такой же, как при обучении. Для камер с 16 кГц это то же, что было.
+MODEL_SR = 16000
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))       # localhost — без системного прокси
 
 
@@ -73,7 +76,7 @@ def build_cmd(ffmpeg: str, url: str) -> list:
     else:
         src = ["-re"]            # файл читаем в реальном времени, как живой источник
     return [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", *src, "-i", url, "-map", "0:a:0", "-vn",
-            "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(audio.SR), "-c:a", "pcm_s16le",
+            "-af", "aresample=async=1:first_pts=0,aresample=%d" % MODEL_SR, "-ac", "1", "-ar", str(audio.SR), "-c:a", "pcm_s16le",
             "-flush_packets", "1", "-f", "s16le", "pipe:1"]
 
 
@@ -222,16 +225,17 @@ class Listener(threading.Thread):
         d, ok = self.detector, self.alive_sound
         state = "нет звука" if not ok else "копится фон" if d.listening else "слушаю"
         return {"id": self.cid, "name": self.title, "ok": ok, "state": state, "threshold_db": d.threshold, "heard_since": round(self.heard_since, 1) if ok else None,
-                "level_db": round(d.rel, 1) if ok and d.rel is not None else None, "error": "" if ok else (self.error or "подключаюсь")}
+                "level_db": round(d.rel, 1) if ok and d.rel is not None else None, "silent_s": round(d.silent_s, 1) if ok else 0.0, "error": "" if ok else (self.error or "подключаюсь")}
 
 
 class Hub:
     """Слушатели камер и разбор событий моделью (в одном потоке: модель считает по одной картинке)."""
 
     def __init__(self, cameras: Callable[[], list], classify: Callable[[dict], None], ffmpeg: Callable[[], Optional[str]] = find_ffmpeg,
-                 tick_s: float = 5.0, beat: Optional[Callable[[list], None]] = None):
+                 tick_s: float = 5.0, beat: Optional[Callable[[list], None]] = None, idle: Optional[Callable[[], None]] = None):
         self.cameras, self.classify, self.ffmpeg, self.tick_s = cameras, classify, ffmpeg, tick_s
         self.beat = beat                     # каждый тик: состояния камер — отметить, где звук принимается
+        self.idle = idle                     # каждые 0,5 с в потоке разбора: событиям двух микрофонов пора решиться (kilns.py)
         self.listeners: dict[str, Listener] = {}
         self.error = ""
         self._queue: queue.Queue = queue.Queue(maxsize=100)
@@ -290,12 +294,21 @@ class Hub:
                 log.warning("сбой присмотра за камерами: %s", mask(e))
             self._halt.wait(self.tick_s)
 
+    def _idle(self):
+        if self.idle:
+            try:
+                self.idle()
+            except Exception:  # noqa: BLE001
+                log.exception("сбой объединения микрофонов")
+
     def _work(self):
         while not self._halt.is_set():
             try:
                 event = self._queue.get(timeout=0.5)
             except queue.Empty:
+                self._idle()
                 continue
+            self._idle()
             try:
                 self.classify(event)
             except Exception:  # noqa: BLE001

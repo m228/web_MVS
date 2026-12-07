@@ -122,6 +122,12 @@ class Detector:
         self._skip = False                   # хвост слишком длинного звука: ждём тишины
         self._ready: list = []               # события, которым не хватает звука на картинку
         self._quiet = 0
+        self._mute = 0                       # подряд шагов с уровнем «нули» (SILENT_DB)
+
+    @property
+    def silent_s(self) -> float:
+        """Сколько секунд подряд на входе нули (микрофон выключен или отвалился)."""
+        return self._mute * STEP
 
     @property
     def seconds(self) -> float:
@@ -159,6 +165,7 @@ class Detector:
         return out
 
     def _step(self, i: int, db: float):
+        self._mute = self._mute + 1 if db <= SILENT_DB else 0
         if i % BG_EVERY == 0 and db > SILENT_DB:
             self.bg_hist.append(db)
             if len(self.bg_hist) >= self.bg_min:
@@ -196,6 +203,8 @@ class Detector:
         rel = np.asarray(ev["rel"][:n], np.float32)
         start = ev["from"] * STEP
         item = {"at_s": start, "dur_s": round(dur, 2), "peak_db": round(float(rel.max()), 1), "clip_from": max(start + main_offset(rel) - LEAD_S, 0.0), "rel": rel}
+        if self.bg is not None:
+            item["abs_db"] = round(item["peak_db"] + self.bg, 1)        # пик по абсолютной шкале: микрофоны двух камер сравниваются только так
         bounds = [0] + (split_points(rel) if self.split else []) + [n]
         parts = []                                   # куски окна, если в нём второй звук поднялся поверх первого (см. overlap.py)
         for k, (i, j) in enumerate(zip(bounds, bounds[1:])):
@@ -206,6 +215,8 @@ class Detector:
             s0 = (ev["from"] + i) * STEP
             parts.append({"at_s": s0, "dur_s": round(sdur, 2), "peak_db": round(float(seg.max()), 1), "clip_from": max(s0 + main_offset(seg) - LEAD_S, 0.0),
                           "mask_to": s0 if k else None, "mask_from": (ev["from"] + j) * STEP if j < n else None})
+            if self.bg is not None:
+                parts[-1]["abs_db"] = round(parts[-1]["peak_db"] + self.bg, 1)
         if len(parts) > 1:
             item["parts"] = parts
         self._ready.append(item)

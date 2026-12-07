@@ -97,11 +97,11 @@
     const H = window.innerHeight, TOP = 90, main = list[0];
     const top = Math.min(...list.map((t) => t.rect.top)), bottom = Math.max(...list.map((t) => t.rect.bottom));
     if (top >= TOP && bottom <= H - 20) return false;
-    if (main.node.closest('.modal-backdrop')) { main.node.scrollIntoView({ block: 'nearest' }); return true; }
+    if (main.node.closest('.modal-backdrop')) { main.node.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return true; }
     let dy;
     if (bottom - top <= H - TOP - 40) dy = top - (TOP + (H - TOP - (bottom - top)) / 2);
     else dy = main.rect.bottom >= bottom - 80 ? main.rect.bottom - (H - 90) : main.rect.top - TOP;      // всё не влезает — главное и то, что рядом
-    window.scrollBy(0, dy);
+    window.scrollBy({ top: dy, behavior: 'smooth' });      // страница плывёт к нужному месту, не прыгает
     return true;
   }
 

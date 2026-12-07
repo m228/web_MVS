@@ -121,3 +121,6 @@ body.tr-menu { min-height: 100vh; }
 .tr-extra button { text-align: left; }
 .tr-extra .tr-pick { color: #7dd3fc; font-size: 13px; }
 .tr-extra button.is-on { border-color: #38bdf8; background: #0b5d8a; }
+
+/* урок «Микроскоп»: разломы выключены, вкладки про них нет */
+.micro-ptab[data-ptab="frac"] { display: none !important; }

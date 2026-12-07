@@ -1,5 +1,5 @@
-// static/js/auth.js — режимы «Опер» и «КИП» (наладчик). Подключается на каждой странице (см. app._page).
-//   * значок человечка в правом нижнем углу: «Опер» — в костюме, «КИП» — в каске и жилетке; клик открывает окошко;
+// static/js/auth.js — режимы «Оператор» и «КИП» (наладчик). Подключается на каждой странице (см. app._page).
+//   * значок человечка в правом нижнем углу: «Оператор» — в костюме, «КИП» — в каске и жилетке; клик открывает окошко;
 //   * вход по паролю, выход, обратный отсчёт до автовыхода, настройки авторизации (только КИП);
 //   * блоки с атрибутом data-kip видны только в режиме КИП (скрывает CSS по <html data-role>, роль ставит сервер);
 //   * 403 «нужен КИП» от сервера показывается плашкой; таймер КИП продлевают только клики и ввод.
@@ -108,7 +108,7 @@
     const stub = document.body.dataset.authStub === '1';
     const onClosed = (st.closed_pages || []).includes(location.pathname);
     if (wasKip && st.role !== 'kip') {
-      toast('Режим КИП закончился, теперь Опер');
+      toast('Режим КИП закончился, теперь режим Оператора');
       if (onClosed) setTimeout(() => location.reload(), 900);
     } else if (!wasKip && st.role === 'kip' && stub) {
       location.reload();
@@ -144,7 +144,7 @@
     const kip = st.role === 'kip';
     btn.classList.toggle('kip', kip);
     btn.querySelector('.mva-i').innerHTML = kip ? ICON_KIP : ICON_OPER;
-    btn.title = kip ? 'Режим КИП' : 'Режим Опер: войти как КИП';
+    btn.title = kip ? 'Режим КИП' : 'Режим Оператора: войти как КИП';
     if (pop) { const kindNow = pop.dataset.kind; if (kindNow !== (kip ? 'kip' : 'oper')) buildPop(); }
   }
 
@@ -160,7 +160,7 @@
   }
 
   function buildLogin(box) {
-    box.appendChild(el('h4', '', 'Режим: Опер'));
+    box.appendChild(el('h4', '', 'Режим: Оператор'));
     box.appendChild(el('p', 'mva-sub', 'Настройки, моторы и камеры доступны в режиме КИП.'));
     const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Пароль КИП'; pw.autocomplete = 'off';
     const err = el('div', 'mva-err');
@@ -184,7 +184,7 @@
   function buildKip(box) {
     box.appendChild(el('h4', '', 'Режим: КИП'));
     const left = el('p', 'mva-sub'); left.dataset.left = '1'; box.appendChild(left);
-    const out = el('button', 'mva-b', 'Выйти в Опер'); out.type = 'button';
+    const out = el('button', 'mva-b', 'Выйти в режим Оператора'); out.type = 'button';
     out.addEventListener('click', async () => { await api('/api/auth/logout', 'POST'); closePop(); await refresh(); });
     const cfgBtn = el('button', 'mva-b', 'Настройки'); cfgBtn.type = 'button';
     const area = el('div');
@@ -262,7 +262,7 @@
     wrapFetch();
     if (embedded) return;                                   // вид внутри SCADA: без значка, роль — как у оператора
     const style = el('style'); style.textContent = CSS; document.head.appendChild(style);
-    btn = el('button', 'mva-btn'); btn.type = 'button'; btn.setAttribute('aria-label', 'Режим Опер / КИП');
+    btn = el('button', 'mva-btn'); btn.type = 'button'; btn.setAttribute('aria-label', 'Режим Оператора / КИП');
     btn.append(el('span', 'mva-i'));
     btn.addEventListener('click', () => { if (pop) closePop(); else buildPop(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });

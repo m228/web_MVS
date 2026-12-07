@@ -48,7 +48,7 @@
     dim = el('div', 'hint-dim', layer);
     spot = el('div', 'hint-spot', layer);
     bar = el('div', 'hint-bar', layer);
-    bar.innerHTML = '<b>Режим подсказок</b><span>наведи на блок или кружок · клик по кружку закрепляет · Esc — выход</span>';
+    bar.innerHTML = '<div><b>Режим подсказок</b><span>наведите на блок</span></div>';
     var x = el('button', null, bar); x.type = 'button'; x.textContent = 'Выйти'; x.onclick = exit;
     items.forEach(function (it) {
       var d = el('div', 'hint-dot', layer);
@@ -191,6 +191,15 @@
     document.removeEventListener('mousedown', onDown, true);
   }
   function toggle() { if (on) exit(); else enter(); }
+
+  // счётчик на кнопке: сколько подсказок есть на экране прямо сейчас (у каждой вкладки свои), чтобы о них знали
+  function badge() {
+    if (on || !items || document.hidden) return;
+    var n = 0;
+    items.forEach(function (it) { if (target(it)) n++; });
+    if (n) btn.setAttribute('data-count', n); else btn.removeAttribute('data-count');
+  }
+  load(function () { badge(); setInterval(badge, 1000); });
 
   btn.addEventListener('click', toggle);
   document.addEventListener('keydown', onKey);

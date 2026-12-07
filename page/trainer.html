@@ -21,7 +21,7 @@
       <div class="tr-pack__bar" id="packBar" hidden><i></i><span></span></div>
       <p class="tr-pack__err" id="packErr" hidden></p>
     </div>
-    <div class="tr-grid" id="lessons"></div>
+    <div id="lessons"></div>
   </main>
   <script src="/static/js/trainer/lessons.js"></script>
   <script>
@@ -29,16 +29,22 @@
       const $ = (id) => document.getElementById(id);
       let ready = {}, lessons = {}, canGet = false, busy = false, timer = 0;
       const mb = (n) => (n / 1048576 >= 10 ? Math.round(n / 1048576) : (n / 1048576).toFixed(1)) + ' МБ';
+      function card(s) {
+        const done = localStorage.getItem('mvs_trainer_done_' + s.id);
+        const L = lessons[s.id], need = L && L.need > 0;
+        // нет роликов, а скачать можно: кнопка «Скачать» только этого раздела (остальные не трогаем)
+        const get = s.ready && !ready[s.id] && canGet && need;
+        const label = !s.ready ? 'скоро' : ready[s.id] ? (done ? 'Пройти ещё раз' : 'Начать') : get ? 'Скачать · ' + mb(L.need) : 'нет роликов';
+        const act = get ? 'get' : 'start';
+        return '<section class="tr-item' + (s.ready ? '' : ' is-soon') + '"><h2>' + s.title + (done ? ' <span class="tr-done">✓ пройден</span>' : '') +
+          '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '" data-act="' + act + '"' + ((s.ready && (ready[s.id] || get) && !busy) ? '' : ' disabled') + '>' + label + '</button></section>';
+      }
       function paintList() {
-        $('lessons').innerHTML = window.TRAINER_SECTIONS.map((s) => {
-          const done = localStorage.getItem('mvs_trainer_done_' + s.id);
-          const L = lessons[s.id], need = L && L.need > 0;
-          // нет роликов, а скачать можно: кнопка «Скачать» только этого раздела (остальные не трогаем)
-          const get = s.ready && !ready[s.id] && canGet && need;
-          const label = !s.ready ? 'скоро' : ready[s.id] ? (done ? 'Пройти ещё раз' : 'Начать') : get ? 'Скачать · ' + mb(L.need) : 'нет роликов';
-          const act = get ? 'get' : 'start';
-          return '<section class="tr-item' + (s.ready ? '' : ' is-soon') + '"><h2>' + s.title + (done ? ' <span class="tr-done">✓ пройден</span>' : '') +
-            '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '" data-act="' + act + '"' + ((s.ready && (ready[s.id] || get) && !busy) ? '' : ' disabled') + '>' + label + '</button></section>';
+        $('lessons').innerHTML = window.TRAINER_CHAPTERS.map((c) => {
+          const rows = window.TRAINER_SECTIONS.filter((s) => s.chapter === c.id);
+          const passed = rows.filter((s) => s.ready && localStorage.getItem('mvs_trainer_done_' + s.id)).length, total = rows.filter((s) => s.ready).length;
+          return '<div class="tr-chapter"><h3>' + c.title + (total ? ' <span class="tr-count">' + passed + ' из ' + total + '</span>' : '') + '</h3><p>' + c.note + '</p></div>' +
+            '<div class="tr-grid">' + rows.map(card).join('') + '</div>';
         }).join('');
       }
       function paintDownload(d) {

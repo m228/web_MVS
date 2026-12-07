@@ -44,7 +44,7 @@
   const draw = (node, html) => { if (node.dataset.drawn !== html) { node.dataset.drawn = html; node.innerHTML = html; } };   // без перерисовки анимация не сбивается
 
   const step = () => lesson.steps[S.i];
-  const ctx = () => ({ sinceClip: S.clipAt ? (Date.now() - S.clipAt) / 1000 : 0 });
+  const ctx = () => ({ sinceClip: S.clipAt ? (Date.now() - S.clipAt) / 1000 : 0, sinceStep: S.stepAt ? (Date.now() - S.stepAt) / 1000 : 0 });
 
   async function setClip(name) {
     if (!name || name === S.clip) { S.clipAt = Date.now(); return; }
@@ -67,6 +67,10 @@
     S.example = !!s.example;
     S.fresh = !S.passed.has(S.i);
     S.doneAt = 0;
+    S.stepAt = Date.now();
+    // подсветка и подписи плывут с нуля: новый шаг не выскакивает резко
+    [dim, tags].forEach((n) => { n.style.transition = 'none'; n.style.opacity = '0'; });
+    requestAnimationFrame(() => requestAnimationFrame(() => [dim, tags].forEach((n) => { n.style.transition = 'opacity .7s ease'; n.style.opacity = '1'; })));
     S.scrollKey = '';
     if (s.finish && (!s.passed || s.passed())) { try { T.realStore.setItem('mvs_trainer_done_' + T.lesson, new Date().toISOString()); } catch (e) { /* отметка не критична */ } }
     setClip(s.clip);
@@ -220,6 +224,11 @@
     if (S.dead) status = 'Тренажёр не работает: ' + S.dead;
     else if (S.busy) status = 'переключаю ролик…';
     else if (s.done) { try { status = S.passed.has(S.i) ? '' : (s.status ? s.status(c) : ''); } catch (e) { status = 'жду страницу…'; } }
+    if (card.dataset.step !== String(S.i)) {                    // новый шаг: текст не подменяется рывком, а проявляется
+      card.dataset.step = String(S.i);
+      const body = q('.tr-body'), head = q('.tr-title');
+      [body, head].forEach((n) => { n.classList.remove('tr-swap'); void n.offsetWidth; n.classList.add('tr-swap'); });
+    }
     set(q('.tr-num'), (S.i + 1) + ' / ' + lesson.steps.length);
     const val = (v) => (typeof v === 'function' ? v() : v);
     set(q('.tr-title'), val(s.title));

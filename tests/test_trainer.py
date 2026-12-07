@@ -223,3 +223,20 @@ def test_belt_lesson_keeps_belt_and_seconds_group_without_plc():
 def test_lesson_files_are_the_ones_the_pack_gives():
     assert {k: sorted(v["clips"].values()) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items() if k not in ("micro", "exam")}      # у урока про микроскоп вместо роликов учебная варка
     assert json.loads((ROOT / "component_versions.json").read_text(encoding="utf-8"))["motion"]
+
+
+def test_lessons_reference_existing_page_elements_and_menu_order():
+    """Уроки ищут на странице элементы по id и data-атрибутам: переименование на странице не должно молча ломать урок."""
+    import re
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "page" / "multi.html").read_text(encoding="utf-8")
+    base = root / "page" / "static" / "js" / "trainer"
+    for name in ("lesson-shapes.js", "lesson-belt.js", "lesson-gauge.js", "lesson-juice.js"):
+        js = (base / name).read_text(encoding="utf-8")
+        for id_ in re.findall(r"byId\('([A-Za-z]+)'\)", js):
+            assert 'id="%s"' % id_ in html, (name, id_)
+        for attr in re.findall(r"\[(data-(?:mm-shape|mm-area|mm-m|ggs|ggk)=\"[a-z]+\")\]", js):
+            assert attr.replace('="', '="') in html, (name, attr)
+    sections = (base / "lessons.js").read_text(encoding="utf-8")
+    order = re.findall(r"id: '([a-z]+)'", sections.split("TRAINER_SECTIONS")[1])
+    assert order[:5] == ["shapes", "zone", "belt", "juice", "gauge"] and order[-1] == "exam"

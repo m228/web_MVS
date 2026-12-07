@@ -42,6 +42,12 @@
   border: 1px solid #38bdf8; border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); font-size: 14px; line-height: 1.45; }
 .tr-card header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #24365c; }
 .tr-card header .tr-title { flex: 1; }
+/* плавность: карточка переезжает, текст проявляется, подсветка загорается с нуля */
+.tr-card { transition: left .55s cubic-bezier(.4, 0, .2, 1), top .55s cubic-bezier(.4, 0, .2, 1); }
+.tr-swap { animation: tr-swap .45s ease both; }
+@keyframes tr-swap { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.tr-tag { transition: left .4s ease, top .4s ease; }
+.tr-frame { transition: opacity .4s ease; }
 .tr-num { color: #7dd3fc; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tr-body { padding: 10px 12px 12px; }
 .tr-body[hidden] { display: none; }

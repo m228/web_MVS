@@ -2281,7 +2281,8 @@ function mdDrawLoupe() {
   const dpr = window.devicePixelRatio || 1, L = Math.round(MD_LOUPE * dpr);
   if (lp.width !== L) { lp.width = L; lp.height = L; }
   lp.hidden = false;
-  lp.classList.toggle('left', cx > w - MD_LOUPE - 40 && cy < MD_LOUPE + 40);      // курсор подошёл к лупе — она уходит влево
+  const side = img.parentElement.offsetLeft;                    // поле сбоку от кадра: лупа стоит в углу рамки, а не кадра
+  lp.classList.toggle('left', cx > w + side - MD_LOUPE - 40 && cy < MD_LOUPE + 40);      // курсор подошёл к лупе — она уходит влево
   const g = lp.getContext('2d');
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = '#000'; g.fillRect(0, 0, L, L);
@@ -2502,7 +2503,11 @@ function initMotionDock() {
   cv?.addEventListener('mousemove', (e) => { if (MD.mark && !MD.mark.closed) { MD.mark.cursor = MD.mark.mouse = mdMarkPoint(e); mdDrawMark(); } });
   cv?.addEventListener('mouseleave', () => { if (MD.mark) MD.mark.mouse = null; mdDrawLoupe(); });
   cv?.addEventListener('contextmenu', (e) => { e.preventDefault(); mdMarkUndo(); });
-  mdEl('mmImg')?.addEventListener('load', mdDrawMark);
+  mdEl('mmImg')?.addEventListener('load', (e) => {
+    const img = e.target;
+    img.parentElement.style.setProperty('--mm-ar', img.naturalWidth / img.naturalHeight);   // пропорции кадра — для высоты обёртки (style.css)
+    mdDrawMark();
+  });
   mdEl('mmUndo')?.addEventListener('click', mdMarkUndo);
   mdEl('mmRodR')?.addEventListener('input', (e) => {
     if (!MD.mark) return;

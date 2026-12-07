@@ -24,7 +24,8 @@ import trainer_pack
 CAMERA_ID = "rtsp_train"
 # какие ролики нужны уроку (те же имена, что в motion_service/motion_trainer.py)
 PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",), "gauge": ("gauge.mp4",), "shafts": ("shafts.mp4",),
-        "kiln": ("kiln_still.mp4", "kiln_empty.mp4"), "belt": ("belt_empty.mp4", "belt_still.mp4", "belt_move.mp4")}
+        "kiln": ("kiln_still.mp4", "kiln_empty.mp4"), "belt": ("belt_empty.mp4", "belt_still.mp4", "belt_move.mp4"),
+        "shapes": ("kiln_still.mp4", "kiln_empty.mp4"), "forms": ("kiln_still.mp4", "kiln_empty.mp4")}
 PACK_FILES = tuple(dict.fromkeys(n for names in PACK.values() for n in names))     # из архива берутся только эти имена, остальное не распаковывается
 PACK_MAX = 300 * 1024 * 1024
 
@@ -74,7 +75,7 @@ def inject(html: str, version: str) -> str:
     q = "?v=" + version
     head = ('<head>\n  <script src="/static/js/trainer/sandbox.js%s"></script>\n'
             '  <link rel="stylesheet" href="/static/trainer.css%s" />' % (q, q))
-    tail = "".join('  <script src="/static/js/trainer/%s.js%s"></script>\n' % (n, q) for n in ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-kiln", "lesson-belt", "overlay")) + "</body>"
+    tail = "".join('  <script src="/static/js/trainer/%s.js%s"></script>\n' % (n, q) for n in ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-kiln", "lesson-belt", "lesson-shapes", "lesson-forms", "overlay")) + "</body>"
     if "<head>" not in html or "</body>" not in html:
         raise ValueError("multi.html: не нашёл <head> или </body>")
     return html.replace("<head>", head, 1).replace("</body>", tail, 1)
@@ -184,6 +185,10 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
     @r.post("/api/trainer/motion/clarity_sample")
     def clarity_sample(req: dict = Body(...)):
         return call("clarity_sample", {"zones": req.get("zones") or [], "seconds": req.get("seconds") or 30})
+
+    @r.post("/api/trainer/motion/window_sample")
+    def window_sample(req: dict = Body(...)):
+        return call("window_sample", {k: req.get(k) for k in ("points", "frame_size", "what", "color", "empty")})
 
     @r.get("/api/trainer/motion/history")
     def history(n: int = 300, window: float = 0, points: int = 600):

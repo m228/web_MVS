@@ -169,7 +169,7 @@ def test_belt_lesson_targets_exist():
     scripts = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "page" / "static" / "js" / "multi").glob("*.js"))
     for el in set(re.findall(r"byId\('([A-Za-z0-9_]+)'\)", lesson)):
         assert 'id="%s"' % el in html, el
-    for piece in ("data-mm-kind=\"belt\"", "const blSecGroup", "const BL_DEF", 'data-f="bl:${f}"', "md-zr-", "md-zp-", "data-zt=", "MD.openAll"):
+    for piece in ("data-mm-preset=", "belt: { label: 'Лента'","const blSecGroup", "const BL_DEF", 'data-f="bl:${f}"', "md-zr-", "md-zp-", "data-zt=", "MD.openAll"):
         assert piece in scripts + html, piece
     for f in ("fill_on_pct", "stop_s"):
         assert "'%s'" % f in scripts

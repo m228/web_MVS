@@ -12,10 +12,7 @@
 
   const row = () => document.querySelector('[data-zt="' + key() + '"]');
   const isOpen = () => !!(MD.openAll || MD.open[key()]);
-  const box = (f) => { const r = byId('md-zr-' + key()); return r ? r.querySelector('input[data-f="' + f + '"]') : null; };
-  const label = (f) => { const b = box(f); return b ? b.closest('label') || b : null; };
-  const brightOn = () => !!(zone() && zone().fill_metric && zone().fill_metric !== 'off');
-  const motionOff = () => !!(zone() && zone().motion === false);
+  const measure = (k) => document.querySelector('#motionMarkModal [data-mm-m="' + k + '"]');
   const learn = () => (zone() ? mdBrGet(cam(), zone()) : null);
   const recorded = (ph) => { const L = learn(); return !!(L && mdBrDone(L, ph)); };
   const lbtn = (ph) => byId('md-bb-' + ph + '-' + key());
@@ -60,6 +57,20 @@
     UI.openPanel(),
     UI.openMark('zone', 'Зона', 'Зона говорит программе, куда смотреть.', () => !!zone()),
     {
+      title: 'Что считать', text: 'Включите «Наличие» и выключите «Движение».',
+      why: 'Скип с камнем и пустой скип стоят одинаково — движение их не различит. Нужен ответ только «есть или нет».',
+      target: () => (zone() ? [[tile(), 'зона добавлена']] : !mark() ? [[byId('mdMark'), 'нажмите']] : [[measure('presence'), 'включите'], [measure('motion'), 'выключите']]),
+      point: () => { const m = mark(); return zone() ? null : !m ? byId('mdMark') : !m.mm.has('presence') ? measure('presence') : m.mm.has('motion') ? measure('motion') : null; },
+      done: () => !!zone() || !!(mark() && mark().mm.has('presence') && !mark().mm.has('motion')),
+    },
+    {
+      title: 'Признак — яркость', text: 'В блоке «Наличие» выберите признак «яркость».',
+      why: 'Камень светлее пустого металла. «Сравнить с пустым» тоже годится, а здесь учимся обучать пороги по двум состояниям.',
+      target: () => (zone() ? [[tile(), 'зона добавлена']] : mark() ? [[byId('mmSign'), 'выберите «яркость»']] : [[byId('mdMark'), 'снова откройте разметку']]),
+      point: () => (zone() ? null : mark() ? (mark().sign === 'lum' ? null : byId('mmSign')) : byId('mdMark')),
+      done: () => !!zone() || !!(mark() && mark().sign === 'lum'),
+    },
+    {
       title: 'Обведите место для камня', text: 'Кликайте по краям кучи камня, 4–8 точек, потом «Замкнуть». Балку не захватывайте.',
       why: 'Яркость считается по всему, что внутри зоны. Балка и блики смажут разницу между «есть» и «нет».',
       example: REF,
@@ -83,20 +94,12 @@
     {
       title: 'Добавьте зону', text: 'Нажмите «Добавить зону». Название можно не менять.', why: 'Пока не нажато, зона не сохранена.',
       target: () => (zone() ? [[tile(), 'зона на камере']] : [[byId('mmOk'), 'нажмите']]), point: () => (zone() ? null : byId('mmOk')),
-      done: () => !!zone() && !zoneProblem() && saved(), status: () => (zone() ? zoneProblem() || 'сохраняется…' : 'ещё не добавлена'),
+      done: () => !!zone() && zone().motion === false && zone().fill_metric === 'lum' && !zoneProblem() && saved(),
+      status: () => { const z = zone(); return !z ? 'ещё не добавлена' : z.motion !== false || z.fill_metric !== 'lum' ? 'нужны только «Наличие» с признаком «яркость»: удалите зону и разметьте заново' : zoneProblem() || 'сохраняется…'; },
     },
     {
-      title: 'Раскройте зону', text: 'Нажмите на строку зоны в панели.', why: 'Внутри два блока: «Движение» и «Яркость».',
+      title: 'Раскройте зону', text: 'Нажмите на строку зоны в панели.', why: 'Внутри блок «Наличие»: пороги и кнопки обучения.',
       target: () => [[row(), 'нажмите на строку зоны']], point: row, done: isOpen,
-    },
-    {
-      title: 'Включите «Яркость»', text: 'Поставьте галочку «Яркость».', why: 'Яркость отвечает на вопрос «есть материал или нет»: камень светлее пустого металла.',
-      target: () => [[label('fillon'), 'поставьте галочку']], point: () => label('fillon'), done: () => brightOn(),
-    },
-    {
-      title: 'Выключите «Движение»', text: 'Снимите галочку «Движение».',
-      why: 'Скип с камнем и пустой скип стоят одинаково — движение их не различит. Пусть зона решает только по яркости.',
-      target: () => [[label('motion'), 'снимите галочку']], point: () => label('motion'), done: () => brightOn() && motionOff() && saved(),
     },
     recStep('yes', 'Обучение: «есть»', 'Камень сейчас в скипе. Нажмите «есть ▶» и дождитесь конца записи (30 с).', 'Программа запоминает, насколько яркая зона с камнем.'),
     recStep('no', 'Обучение: «нет»', 'Теперь скип пустой. Нажмите «нет ▶» и дождитесь конца записи.', 'Второй уровень — пустой металл. Порог встанет между двумя уровнями.'),

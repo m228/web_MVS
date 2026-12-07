@@ -1877,42 +1877,67 @@
     try { const v = getComputedStyle(document.documentElement).getPropertyValue(name); return v ? v.trim() : fallback; }
     catch (e) { return fallback; }
   }
-  // тултип линии-курсора: дата и время пробы, стадия варки, число кристаллов, рассев
+  // тултип линии-курсора: компактный — заголовок, плитки значений, фракции, режим автомата. Набор плиток настраивается кнопкой ⚙ (хранится в браузере)
+  const CV_TIP_KEY = "microCvTipOff";
+  const CV_TIP_FIELDS = [
+    { k: "sv", n: "СВ" }, { k: "count", n: "кристаллов" }, { k: "mean", n: "среднее" }, { k: "median", n: "медиана" },
+    { k: "temp", n: "температура" }, { k: "vac", n: "разряжение" }, { k: "level", n: "уровень" }, { k: "current", n: "ток мешалки" },
+    { k: "cook_time", n: "время варки" }, { k: "seed_age", n: "с заводки" }, { k: "seed_qty", n: "затравка" },
+    { k: "fines_avg", n: "средняя мука" }, { k: "fines_flat", n: "мука без порога" },
+    { k: "fthr", n: "порог муки (в заголовке)" }, { k: "groups", n: "фракции: малая/средняя/большая/брак" }, { k: "mode", n: "режим автомата и события" }];
+  let cvTipOff = (() => { try { const a = JSON.parse(localStorage.getItem(CV_TIP_KEY) || "[]"); return new Set(Array.isArray(a) ? a : []); } catch (e) { return new Set(); } })();
+  let cvTrendMouseY = 40;
   function cvTrendTipShow(i, x, msg) {
     const tip = $("cvTrendTip"), cv = $("cvTrend"); if (!tip || !cv || !cvTrendData) return;
-    const d = cvTrendData, s = d.series || {};
+    const d = cvTrendData, s = d.series || {}, on = (k) => !cvTipOff.has(k);
     const val = (name) => (s[name] && s[name][i] != null ? Math.round(s[name][i] * 10) / 10 : null);
+    const rv = (k, n) => (s[k] && s[k][i] != null ? Math.round(s[k][i] * n) / n : null);
     const stage = d.stage && d.stage[i];
     const subN = substageName(d.substage && d.substage[i]);
     // порог муки этой пробы (по её подстадии: подкачка / рост 1 / рост 2 — как задано в полях «Объём и мука»), в текущей единице
     const fu = d.fines_um && d.fines_um[i];
-    const fines = fu > 0 ? " · мука &lt; " + (cvCrit === "volume" ? cvFmtNum(cvSideToVol(fu * Math.sqrt(Math.PI) / 2000)) + " мм³" : cvFmtNum(fu * Math.sqrt(Math.PI) / 2000) + " мм").replace(".", ",") : "";
-    const head = "<b>" + cvFmtT(d.t[i], true) + "</b>" + (stage != null ? " · стадия " + stage : "") + (subN ? " · " + subN : "") + fines;
-    const cnt = val("count"), mean = val("mean"), med = val("median");
-    const svv = val("sv");
-    const line2 = [svv != null ? "СВ " + svv : null, cnt != null ? Math.round(cnt) + " крист." : null, mean != null ? "среднее " + mean + " мкм" : null, med != null ? "медиана " + med + " мкм" : null].filter(Boolean).join(" · ");
-    // режим варки (ПЛК) на момент пробы — все доступные значения, независимо от выбранных серий
-    const rv = (k, n) => (s[k] && s[k][i] != null ? Math.round(s[k][i] * n) / n : null);
-    const line3 = [rv("temp", 10) != null ? "t " + rv("temp", 10) + " °C" : null, rv("vac", 1000) != null ? "разр. " + rv("vac", 1000) + " бар" : null,
-      rv("level", 10) != null ? "ур. " + rv("level", 10) + "%" : null, rv("current", 10) != null ? "ток " + rv("current", 10) + " А" : null,
-      rv("cook_time", 1) != null ? "варка " + rv("cook_time", 1) + " мин" : null, rv("seed_age", 1) != null ? "с заводки " + rv("seed_age", 1) + " мин" : null, ...Object.keys(CV_SEEDS).map((k) => (rv(k, 1000) != null ? CV_SEEDS[k] + " " + rv(k, 1000) + " " + cvSeedUnits[k] : null)), rv("fines_avg", 100) != null ? "средняя мука " + rv("fines_avg", 100) + " %" : null, rv("fines_flat", 100) != null ? "мука без порога " + rv("fines_flat", 100) + " %" : null].filter(Boolean).join(" · ");
+    const fines = on("fthr") && fu > 0 ? '<span class="tip-sub">мука &lt; ' + (cvCrit === "volume" ? cvFmtNum(cvSideToVol(fu * Math.sqrt(Math.PI) / 2000)) + " мм³" : cvFmtNum(fu * Math.sqrt(Math.PI) / 2000) + " мм").replace(".", ",") + "</span>" : "";
+    const head = '<div class="tip-hd"><b>' + cvFmtT(d.t[i], true) + "</b>" + (stage != null ? "<span>стадия " + stage + (subN ? " · " + subN : "") + "</span>" : "") + fines + "</div>";
+    // плитки: подпись мелко сверху, значение крупнее; пустые не показываем
+    const T = {
+      sv: ["СВ", val("sv"), ""], count: ["крист.", val("count") != null ? Math.round(val("count")) : null, ""], mean: ["среднее", val("mean"), "мкм"], median: ["медиана", val("median"), "мкм"],
+      temp: ["t", rv("temp", 10), "°C"], vac: ["разр.", rv("vac", 1000), "бар"], level: ["уровень", rv("level", 10), "%"], current: ["ток", rv("current", 10), "А"],
+      cook_time: ["варка", rv("cook_time", 1), "мин"], seed_age: ["с заводки", rv("seed_age", 1), "мин"], seed_qty: ["затравка", rv("seed_qty", 1000), cvSeedUnits.seed_qty],
+      fines_avg: ["ср. мука", rv("fines_avg", 100), "%"], fines_flat: ["мука б/п", rv("fines_flat", 100), "%"]
+    };
+    const tiles = CV_TIP_FIELDS.filter((f) => T[f.k] && on(f.k) && T[f.k][1] != null)
+      .map((f) => '<div class="tip-t"><i>' + T[f.k][0] + "</i><b>" + String(T[f.k][1]).replace(".", ",") + (T[f.k][2] ? "<u>" + T[f.k][2] + "</u>" : "") + "</b></div>").join("");
     const names = { small: "малая", medium: "средняя", large: "большая", reject: "брак" };
-    const groups = CV_GROUPS.map((g) => val(g) == null ? "" :
-      '<span class="dot" style="background:' + CV_SERIES_COLOR[g] + '"></span>' + names[g] + " " + val(g) + "%").filter(Boolean).join("<br>");
+    const groups = on("groups") ? CV_GROUPS.map((g) => val(g) == null ? "" :
+      '<span><span class="dot" style="background:' + CV_SERIES_COLOR[g] + '"></span>' + names[g] + " " + String(val(g)).replace(".", ",") + "%</span>").filter(Boolean).join("") : "";
     const fsv = cvTrendMode !== "sieve" ? "" : ["0–0,05", "0,05–0,10", "0,10–0,15", "0,15–0,20", "0,20–0,30", "0,30–0,40", "0,40–0,50", "0,50–0,60", "0,60–0,70", "0,70–0,80", "0,80–0,90", "0,90–1,0", "&gt; 1,0"].map((n, k) => val("fsv" + k) == null ? "" :
-      '<span class="dot" style="background:' + CV_SERIES_COLOR["fsv" + k] + '"></span>' + n + " мм " + val("fsv" + k) + "%").filter(Boolean).join("<br>");
+      '<span><span class="dot" style="background:' + CV_SERIES_COLOR["fsv" + k] + '"></span>' + n + " · " + String(val("fsv" + k)).replace(".", ",") + "%</span>").filter(Boolean).join("");
     // режим автомата на момент пробы и события рядом (±20 мин): запуск приложения, переключения, правки настроек цикла
     let modeLine = "";
-    if (d.modes) {
+    if (d.modes && on("mode")) {
       const tt = d.t[i], sg = cvModeSegments(d.modes, (cvTrendView && cvTrendView.start) || tt, tt + 1).find((x) => tt >= x.a && tt <= x.b);
       const near = (d.modes.events || []).filter((e) => Math.abs(e.t - tt) <= 1200).slice(0, 3).map((e) => cvFmtT(e.t) + " " + String(e.text).replace(/</g, "&lt;"));
-      modeLine = (sg ? '<span class="dot" style="background:' + CV_MODE_COLOR[sg.state] + '"></span>' + CV_MODE_NAME[sg.state] : "") + (near.length ? (sg ? "<br>" : "") + near.join("<br>") : "");
+      modeLine = (sg ? '<span><span class="dot" style="background:' + CV_MODE_COLOR[sg.state] + '"></span>' + CV_MODE_NAME[sg.state] + "</span>" : "") + near.map((t) => '<span class="tip-ev">' + t + "</span>").join("");
     }
-    tip.innerHTML = head + (modeLine ? "<br>" + modeLine : "") + (line2 ? "<br>" + line2 : "") + (line3 ? "<br>" + line3 : "") + (fsv ? "<br>" + fsv : (groups ? "<br>" + groups : "")) + (msg ? "<br><i>" + msg + "</i>" : "");
+    tip.innerHTML = head + (tiles ? '<div class="tip-grid">' + tiles + "</div>" : "") + (fsv ? '<div class="tip-chips tip-chips--sv">' + fsv + "</div>" : (groups ? '<div class="tip-chips">' + groups + "</div>" : ""))
+      + (modeLine ? '<div class="tip-chips tip-chips--mode">' + modeLine + "</div>" : "") + (msg ? '<div class="tip-msg">' + msg + "</div>" : "");
     tip.hidden = false;
-    const w = tip.offsetWidth, W = cv.clientWidth;
-    tip.style.left = (x + 12 + w > W ? Math.max(0, x - 12 - w) : x + 12) + "px";
-    tip.style.top = "8px";
+    const w = tip.offsetWidth, h = tip.offsetHeight, W = cv.clientWidth, H = cv.clientHeight;
+    tip.style.left = (x + 14 + w > W ? Math.max(0, x - 14 - w) : x + 14) + "px";
+    tip.style.top = Math.max(4, Math.min(cvTrendMouseY + 14, H - h - 4)) + "px";        // у курсора по высоте, у нижнего края — прижимаем
+  }
+  // ⚙ у тренда: какие поля показывать в подсказке
+  function wireTrendTipSettings() {
+    const b = $("cvTrendTipBtn"), p = $("cvTrendTipPanel"); if (!b || !p) return;
+    p.innerHTML = '<div class="micro-tstyle__hd"><span>Что показывать в подсказке</span><button type="button" id="cvTrendTipReset">все</button></div><div class="micro-tstyle__cols">'
+      + CV_TIP_FIELDS.map((f) => '<label class="micro-tipf"><input type="checkbox" value="' + f.k + '"' + (cvTipOff.has(f.k) ? "" : " checked") + " /> " + f.n + "</label>").join("") + "</div>";
+    const save = () => {
+      cvTipOff = new Set([...p.querySelectorAll("input:not(:checked)")].map((c) => c.value));
+      try { localStorage.setItem(CV_TIP_KEY, JSON.stringify([...cvTipOff])); } catch (e) { }
+    };
+    p.addEventListener("change", save);
+    $("cvTrendTipReset").addEventListener("click", () => { p.querySelectorAll("input").forEach((c) => { c.checked = true; }); save(); });
+    b.addEventListener("click", () => { p.hidden = !p.hidden; b.classList.toggle("is-on", !p.hidden); });
   }
   function wireTrend() {
     // выбранные серии запоминаем в браузере
@@ -1942,6 +1967,7 @@
       if (cand) cvTrendSetDay(cand);
     };
     // выгрузка проб в CSV (для разбора и обучения): всё, а с Shift — только выбранный день
+    wireTrendTipSettings();
     const sb = $("cvTrendStyleBtn"), sp = $("cvTrendStylePanel");
     if (sb && sp) sb.addEventListener("click", () => { sp.hidden = !sp.hidden; sb.classList.toggle("is-on", !sp.hidden); });
     const csv = $("cvTrendCsv");
@@ -1983,6 +2009,7 @@
     cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, view: Object.assign({}, cvTrendView), moved: false }; cv.setPointerCapture(e.pointerId); });
     cv.addEventListener("pointermove", (e) => {
       if (!cvTrendData || !cvTrendGeom) return;
+      cvTrendMouseY = e.clientY - cv.getBoundingClientRect().top;
       if (!drag) {                                       // наведение: линия «притягивается» к ближайшей пробе
         const i = nearest(e.clientX);
         if (i < 0) { hoverOff(); return; }

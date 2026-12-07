@@ -21,7 +21,7 @@ body.mv-home .card{background:color-mix(in srgb,var(--surface-strong) var(--glas
 .d-ripple{position:absolute;width:20px;height:20px;margin:-10px;border-radius:50%;background:var(--c);opacity:.35;pointer-events:none;
   animation:mvRipple .6s ease-out forwards}
 @keyframes mvRipple{to{transform:scale(22);opacity:0}}
-.d-tile--multi{--c:#0ea5e9}.d-tile--micro{--c:#14b8a6}.d-tile--scan{--c:#6366f1}.d-tile--net{--c:#f59e0b}.d-tile--mon{--c:#f43f5e}
+.d-tile--multi{--c:#0ea5e9}.d-tile--micro{--c:#14b8a6}.d-tile--scan{--c:#6366f1}.d-tile--net{--c:#f59e0b}.d-tile--mon{--c:#f43f5e}.d-tile--trainer{--c:#a855f7}
 .d-tile--multi:hover .a{transform:translate(-3px,-3px)}.d-tile--multi:hover .b{transform:translate(3px,-3px)}
 .d-tile--multi:hover .c{transform:translate(-3px,3px)}.d-tile--multi:hover .d{transform:translate(3px,3px);fill:var(--c)}
 .d-tile--micro:hover .lens{transform:scale(1.14)}.d-tile--micro:hover .cr{transform:scale(1.35) rotate(60deg);fill:color-mix(in srgb,var(--c) 45%,transparent)}
@@ -33,6 +33,12 @@ body.mv-home .card{background:color-mix(in srgb,var(--surface-strong) var(--glas
 @keyframes mvFlow{to{stroke-dashoffset:-20}}
 .d-tile--mon:hover .beat{stroke-dasharray:70;animation:mvBeat 1.1s linear infinite}
 @keyframes mvBeat{from{stroke-dashoffset:70}to{stroke-dashoffset:-70}}
+.d-tile--trainer .tas{transform-box:view-box;transform-origin:41px 22.5px;animation:mvSway 3.4s ease-in-out infinite}
+.d-tile--trainer .sp{opacity:0;transition:opacity .3s}
+.d-tile--trainer:hover .a{transform:translateY(-4px) rotate(-5deg)}.d-tile--trainer:hover .b{transform:translateY(1px)}
+.d-tile--trainer:hover .tas{animation-duration:.8s}.d-tile--trainer:hover .sp{opacity:1;animation:mvTwinkle .9s ease-in-out infinite}
+@keyframes mvSway{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(8deg)}}
+@keyframes mvTwinkle{0%,100%{transform:scale(.7);opacity:.35}50%{transform:scale(1.15);opacity:1}}
 
 /* маленький переключатель */
 .d-mini{position:absolute;z-index:2;top:12px;right:12px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
@@ -207,6 +213,15 @@ body.mv-home .card{backdrop-filter:none}
 body.mv-home .card.is-drag{background:color-mix(in srgb,var(--surface-strong) 92%,transparent)}
 .is-over{outline:2px dashed #0080f8;outline-offset:3px;background-image:linear-gradient(rgba(0,128,248,.16),rgba(0,128,248,.16))}
 body.mv-dragging .d-card:not(.is-drag),body.mv-dragging .d-tile:not(.is-drag){transform:none}
+
+/* плитки растягиваются на всю ширину: у оператора четыре, в режиме КИП добавляются «Поиск камер» и «Сеть камер» — остальные плавно
+   теряют ширину, и плиток шесть. Работает при любом порядке плиток (его меняют перетаскиванием), поэтому flex, а не колонки сетки. */
+@media (min-width:1251px){
+  .d-nav{display:flex;gap:0;margin:0 -8px}
+  .d-nav>.d-tile{flex:1 1 0;min-width:0;margin:0 8px;
+    transition:flex-grow .55s ease,margin .55s ease,padding .55s ease,opacity .4s ease,border-width .55s,transform .22s cubic-bezier(.34,1.5,.55,1),border-color .22s,box-shadow .22s}
+  html:not([data-role="kip"]) .d-nav>.d-tile[data-kip]{display:grid!important;flex-grow:0;margin:0;padding-left:0;padding-right:0;border-width:0;opacity:0;pointer-events:none}
+}
 
 @media (max-width:1250px){.d-nav{grid-template-columns:repeat(3,1fr)}.d-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:760px){.d-nav{grid-template-columns:1fr 1fr}.d-grid{grid-template-columns:minmax(0,1fr)}.d-cams__body{flex-wrap:wrap}}

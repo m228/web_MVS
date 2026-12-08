@@ -264,6 +264,7 @@
     let p = null;
     try { p = !s.done ? btn('next') : S.passed.has(S.i) ? (selfGo(s) ? null : btn('next')) : s.point && s.point(); } catch (e) { return []; }
     if (!p) return [];
+    if (p.screen) return p.screen.map(([x, y], i) => ({ x, y, click: i > 0 || !p.lead }));     // готовые точки экрана (например, перетаскивание на плитке камеры)
     if (p.path) {
       const cv = document.getElementById('mmCanvas');
       if (!cv || !cv.getClientRects().length) return [];

@@ -157,13 +157,13 @@
               <span class="motion-dock__save" id="mdSave"></span>
               <div class="md-markcol">
                 <button data-kip type="button" class="btn-primary" id="mdMark" title="Разметка на кадре камеры: зоны (наличие, цвет, движение), цветомер, валы, уровень. Готовое там же правится">Разметить</button>
-                <span class="sh-seg sh-seg--lead md-lead" id="mdLead" hidden>
+                <span data-kip class="sh-seg sh-seg--lead md-lead" id="mdLead" hidden>
                   <button type="button" data-v="0" title="Угол — по красной и синей половинам, отражатели уточняют (среднее)">по цвету</button><button type="button" data-v="1" title="Отражатели видны — угол только по ним (точнее, на полном радиусе); цвет нужен, чтобы знать, где красный конец. Не видны — по цвету">по отражателям</button>
                 </span>
               </div>
               <button data-kip type="button" class="btn-secondary md-icon" id="mdRec" title="Писать метрики каждого кадра в CSV (для калибровки порогов)">●</button>
-              <button type="button" class="btn-secondary md-icon md-wide" id="mdRecAll" hidden title="Писать метрики всех камер с КЗ в CSV сразу (по файлу на камеру) — чтобы потом разобрать, когда и какая камера пропадала">● все</button>
-              <button type="button" class="btn-secondary md-icon md-wide" id="mdRecZip" hidden title="Скачать все записи одним архивом: CSV по камерам + summary.txt (сводка: когда и на сколько камеры пропадали)">⤓ архив</button>
+              <button data-kip type="button" class="btn-secondary md-icon md-wide" id="mdRecAll" hidden title="Писать метрики всех камер с КЗ в CSV сразу (по файлу на камеру) — чтобы потом разобрать, когда и какая камера пропадала">● все</button>
+              <button data-kip type="button" class="btn-secondary md-icon md-wide" id="mdRecZip" hidden title="Скачать все записи одним архивом: CSV по камерам + summary.txt (сводка: когда и на сколько камеры пропадали)">⤓ архив</button>
               <label class="switch-toggle md-sw" id="mdSwitchWrap" title="КЗ — компьютерное зрение: включить / выключить для этой камеры">
                 <span class="switch"><input type="checkbox" id="mdSwitch" /><span class="switch-track"></span></span>
               </label>
@@ -171,7 +171,7 @@
           </div>
           <div class="motion-dock__tabs" role="tablist" aria-label="Разделы КЗ">
             <button type="button" class="md-tab is-active" role="tab" data-md-tab="zones">Зоны · тренды</button>
-            <button type="button" class="md-tab" role="tab" data-md-tab="plc">ПЛК · сценарии · группы</button>
+            <button data-kip type="button" class="md-tab" role="tab" data-md-tab="plc">ПЛК · сценарии · группы</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="level" title="Уровень жидкости по YOLO-модели: декантатор">Уровень</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="juice" title="Прозрачность сока в стаканах: мутность 0–100 по цвету">Сок</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="shafts" title="Скорости и разности четырёх валов: НЛВ, НПВ, ВЛВ, ВПВ">Валы</button>
@@ -180,7 +180,7 @@
           </div>
           <div class="md-capbar">
             <p class="cap-line" id="mdCap" data-state="unknown"><span class="cap-dot"></span><span class="cap-text">Проверяю…</span></p>
-            <button type="button" class="btn-secondary md-x" id="mdPulse" title="Отправить пульс на сервер мониторинга прямо сейчас и показать ответ сервера">Проверить связь с сервером</button>
+            <button data-kip type="button" class="btn-secondary md-x" id="mdPulse" title="Отправить пульс на сервер мониторинга прямо сейчас и показать ответ сервера">Проверить связь с сервером</button>
             <span class="net-hint" id="mdPulseMsg" aria-live="polite"></span>
           </div>
           <div class="motion-dock__body" id="mdBody"></div>

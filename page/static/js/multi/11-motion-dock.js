@@ -127,6 +127,7 @@ function mdPaintSave() {
 }
 
 function mdCommit() {
+  if (mvReadOnly()) return;        // «Оператор»: конфиг зон только читаем
   MV.dirty = true;
   MD.rev += 1;
   MD.saveLabel = 'изменено, сохраню через 3 с…';
@@ -176,11 +177,12 @@ function mdPaintLead(cam) {
 function mdOnLead(e) {
   const b = e.target.closest('button[data-v]');
   const { cam } = mdCamera();
-  if (!b || b.disabled || !cam) return;
+  if (!b || b.disabled || !cam || mvReadOnly()) return;
   mdEdit(() => { mdLeadZones(cam).forEach((z) => { z.tip_lead = b.dataset.v === '1'; }); }, true);
 }
 
 function mdEdit(mutate, rerender) {
+  if (mvReadOnly()) return;
   mutate();
   mdCommit();
   if (rerender) { MD.key = ''; renderMotionDock(); }
@@ -255,6 +257,8 @@ function renderMotionDock() {
   const { source, cam } = mdCamera();
   const all = mode === 'all';
   if (MD.tab !== 'zones' && MD.tab !== 'plc' && MD.tab !== 'cams' && MD.tab !== 'level' && MD.tab !== 'shafts' && MD.tab !== 'juice' && MD.tab !== 'config') MD.tab = 'zones';
+  const ro = mvReadOnly();
+  if (ro && (MD.tab === 'plc' || MD.tab === 'config')) MD.tab = 'zones';       // вкладки настроек оператору скрыты (data-kip)
 
   const cams = mdCfgCams();
   // вкладки «Уровень / Сок / Валы» есть, только когда это размечено (кнопки «Разметить …» в шапке); нет разметки — нет вкладки
@@ -268,7 +272,7 @@ function renderMotionDock() {
   const camKey = all
     ? cams.map((c) => c.id + (c.enabled ? '1' : '0') + c.zones.length + '/' + (c.groups || []).length + (mdSndGroup(c) ? 's' : '')).join(',')
     : (cam ? [cam.enabled ? 1 : 0, cam.zones.length, (cam.groups || []).length, mdSndGroup(cam) ? 's' : ''].join('/') : 'x');
-  const key = [mode, source ? source.serial : '', MD.tab, MV.online, camKey, MD.editGrp ? MD.editGrp.uid : 0,   // набор в редакторе панель не перерисовывает
+  const key = [mode, source ? source.serial : '', MD.tab, MV.online, ro, camKey, MD.editGrp ? MD.editGrp.uid : 0,   // набор в редакторе панель не перерисовывает
     ((MV.cfg && MV.cfg.scenarios) || []).length, state.cameras.length, cams.length,
     MD.tab === 'plc' && typeof pbKey === 'function' ? pbKey() : ''].join('|');
 
@@ -276,7 +280,7 @@ function renderMotionDock() {
   dock.classList.toggle('is-cv-off', all ? !cams.some((c) => c.enabled) : !(cam && cam.enabled));
   mdEl('mdCamName').textContent = all ? 'Все камеры' : (source.label || source.serial);
   const sw = mdEl('mdSwitch');
-  sw.disabled = !MV.online;
+  sw.disabled = !MV.online || ro;
   sw.checked = !!(cam && cam.enabled);
   mdEl('mdSwitchWrap').hidden = all;
   mdEl('mdMark').hidden = all;
@@ -322,7 +326,17 @@ function renderMotionDock() {
     mdDrawTrends();
   }
   restoreUi();
+  if (ro) mdLockBody(body);
   paintMotionDockLive();
+}
+
+// «Оператор»: поля и кнопки правки зон остаются на виду (значения видно), но не нажимаются; просмотр (окно статистики, раскрытие строк, графики) работает
+const MD_RO_VIEW = '[data-md="vis"],[data-md="shloss"],[data-f="view"]';
+function mdLockBody(body) {
+  body.querySelectorAll('[data-md],#mdGe input,#mdGe select,#mdGe textarea,#mdGe button').forEach((c) => {
+    if (c.matches(MD_RO_VIEW) || !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(c.tagName)) return;
+    c.disabled = true;
+  });
 }
 
 // Перерисовка вкладки (выбор регистра, цвета и т.п.) пересоздаёт DOM: раскрытые <details> закрывались, а страница из-за
@@ -2134,6 +2148,7 @@ function mdBindPeek(body) {
 
 // ---------- включение КЗ и запись CSV ----------
 async function mdSetEnabled(serial, want, onFail) {
+  if (mvReadOnly()) { if (onFail) onFail(); return; }
   const src = getSource(serial);
   const r = await mvJson('/api/motion/vision', { serial, enabled: want, name: src ? src.label : serial, url: (src && src.connection && src.connection.url) || '' });
   if (r && r.error) { alert('КЗ: ' + r.error); if (onFail) onFail(); return; }
@@ -2188,6 +2203,13 @@ function initMotionDock() {
     const { source } = mdCamera();
     if (source) mdSetEnabled(source.serial, e.target.checked, () => { e.target.checked = !e.target.checked; });
   });
+  // смена режима без перезагрузки (вход / выход / автовыход КИП): панель и рамки перестраиваются, окно разметки закрывается
+  window.addEventListener('mvs-role', () => {
+    if (mvReadOnly() && MD.mark && typeof closeMarkModal === 'function') closeMarkModal();
+    MD.key = '';
+    renderMotionDock();
+    drawAllMotionTiles();
+  });
   mdEl('mdAll')?.addEventListener('click', () => setFocus(-1));   // общий вид: фокус снимаем
   mdEl('mdMark')?.addEventListener('click', () => openMarkModal('zone'));
   mdEl('mdLead')?.addEventListener('click', mdOnLead);
@@ -2207,6 +2229,7 @@ function initMotionDock() {
     const t = e.target;
     const kind = t.dataset && t.dataset.md;
     if (!kind) return;
+    if (mvReadOnly() && !t.matches(MD_RO_VIEW)) return;         // «Оператор»: запасная защита, если поле как-то оказалось живым
     if (kind === 'z') { const cam = mvCam(t.dataset.cam); if (cam) mdOnZone(t, cam); }
     else if (kind === 'g') mdOnGroup(t);
     else if (kind === 'snd') { const cam = mvCam(t.dataset.cam); if (cam) mdOnSound(t, cam); }

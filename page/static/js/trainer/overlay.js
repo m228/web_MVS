@@ -253,14 +253,14 @@
     btn('example').hidden = !s.example;
     btn('next').hidden = !!s.done && !(ok && !selfGo(s));       // шаг с действием переключается сам — кнопка только когда нужна
     btn('next').disabled = !ok || S.busy;
-    set(btn('next'), s.finish ? 'К списку уроков' : 'Далее');
+    set(btn('next'), s.finish ? (lesson.backLabel || 'К списку уроков') : 'Далее');
     paintScreen();
   }
 
   // куда сейчас вести мышку: список точек экрана
   function mousePlan() {
     const s = step();
-    if (!s || S.min || S.busy || S.dead || lesson.exam) return [];
+    if (!s || S.min || S.busy || S.dead || lesson.exam || lesson.noMouse) return [];
     let p = null;
     try { p = !s.done ? btn('next') : S.passed.has(S.i) ? (selfGo(s) ? null : btn('next')) : s.point && s.point(); } catch (e) { return []; }
     if (!p) return [];
@@ -321,7 +321,7 @@
   async function exit() {
     btn('exit').disabled = true;
     if (!S.taken && !lesson.noEngine) await fetch('/api/trainer/stop', { method: 'POST' }).catch(() => {});      // чужой урок не гасим
-    location.href = '/trainer';
+    location.href = lesson.back || '/trainer';       // обзорный тур «Подсказка» возвращает на страницу, откуда пришли
   }
 
   card.addEventListener('click', (e) => {

@@ -29,7 +29,7 @@
   // урок «Микроскоп» без учебной камеры: страница спрашивает учебную варку из набора (сервер переводит адреса, см. trainer_micro.py)
   const MICRO = lesson === 'micro' || lesson === 'exam';
   const MICRO_GET = /^\/api\/(cv\/(last|prev|samples|result|probe_sieve|thumb|overlay|objects|trend|trend\/days|boils|report|others\/report|health|settings|fracture\/settings|recompute_state|model|model_check|anomaly\/live)|micro\/telemetry|camera\/stream)$/;
-  const ready = MICRO ? Promise.resolve({ ok: true, run: 'micro' }) : realFetch('/api/trainer/start?lesson=' + encodeURIComponent(lesson), { method: 'POST' })
+  const ready = MICRO ? Promise.resolve({ ok: true, run: 'micro' }) : realFetch('/api/trainer/start?lesson=' + encodeURIComponent(lesson === 'tour' ? 'zone' : lesson), { method: 'POST' })
     .then(async (r) => { const j = await r.json().catch(() => ({})); return r.ok && !j.error ? { ok: true, run: j.run } : { ok: false, error: j.error || 'HTTP ' + r.status }; })
     .catch((e) => ({ ok: false, error: String(e) }));
 

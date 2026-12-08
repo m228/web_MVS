@@ -216,7 +216,24 @@ def test_broken_settings_file_falls_back(tmp_path, clock):
     ("GET", "/api/micro/settings", "dwell_sec=5", False),   # GET с параметрами МЕНЯЕТ настройки
     ("GET", "/api/force_ip", "", False), ("GET", "/api/update/apply", "", False), ("GET", "/api/change_ip", "", False),
     ("POST", "/api/motion/autocal/apply", "", False),
-    ("PUT", "/api/ui/layout", "", False),
+    ("PUT", "/api/ui/layout", "", True), ("DELETE", "/api/ui/layout", "", False),      # раскладка главной — удобство оператора
+    ("GET", "/api/multi/layout", "layout=4&tiles=[]", True), ("GET", "/api/multi/autostart", "on=1", True),
+    ("GET", "/api/multi/config", "", True), ("GET", "/api/multi/config", "x=1", False),
+    ("GET", "/api/multi/config_export", "", False), ("POST", "/api/multi/config_import", "", False),
+    ("GET", "/api/camera/stream", "serial_number=1", True),
+    ("GET", "/api/camera/stream", "serial_number=1&width=640&fps=5&exposure_time=1000&_=abc", True),
+    ("GET", "/api/camera/stream", "serial_number=1&save=0", True),
+    ("GET", "/api/camera/stream", "serial_number=1&save=1", False),                    # «сохранить параметры камеры» только КИП
+    ("GET", "/api/camera/stream", "save=1&serial_number=1", False), ("GET", "/api/camera/stream", "save=true", False),
+    ("GET", "/api/camera/stream_state", "serial_number=1", True), ("GET", "/api/camera/metrics", "serial_number=1", True),
+    ("GET", "/api/camera/status_video_photo", "serial_number=1", True),
+    ("GET", "/api/camera/close_stream_force", "serial_number=1", True),
+    ("GET", "/api/camera/color", "serial_number=1", False), ("GET", "/api/camera/on_save_photo", "", False),
+    ("GET", "/api/cv/export_frame", "", False),
+    ("GET", "/api/update/auto_cancel", "", False),
+    ("GET", "/api/rtsp/saved", "", True), ("GET", "/api/rtsp/close_stream", "", True),
+    ("GET", "/api/trainer/status", "", True), ("POST", "/api/trainer/anything", "", True),
+    ("PUT", "/api/trainer/motion/config", "", True), ("PUT", "/api/trainer/other", "", False),
     ("GET", "/api/rtsp/zoom", "", False),
     ("GET", "/api/rtsp/stream", "serial=1", True),
     ("POST", "/api/cv/trend", "", False),                   # метод не тот
@@ -366,11 +383,66 @@ def test_enforce_first_visit_to_closed_page_is_stub(au):
     assert tok_of(c)                               # cookie выдана: на заглушке можно войти
 
 
-def test_enforce_service_without_cookie_not_restricted(au):
+LOCAL = ("127.0.0.1", 50000)
+
+
+def test_enforce_service_on_localhost_without_cookie_not_restricted(au):
+    """Служба: петля и без заголовков браузера (crash_guard, update.ps1, UpdateDiag, самопроверка)."""
     au.save_settings({"mode": "enforce"})
-    c = TestClient(make_app(au))
-    assert c.get("/api/micro/move").status_code == 200       # без cookie: служба / curl
+    c = TestClient(make_app(au), client=LOCAL)
+    assert c.get("/api/micro/move").status_code == 200
     assert tok_of(c) is None
+    c6 = TestClient(make_app(au), client=("::1", 50000))
+    assert c6.get("/api/micro/move").status_code == 200
+    assert au.denied() == []
+
+
+def test_enforce_other_host_without_cookie_is_operator(au):
+    """Дыра закрыта: curl / чужой ПК без cookie больше не «служба»."""
+    au.save_settings({"mode": "enforce"})
+    c = TestClient(make_app(au), client=("192.168.1.50", 50000))
+    r = c.get("/api/micro/move")
+    assert r.status_code == 403 and r.headers["x-need-role"] == "kip"
+    assert c.get("/api/cv/trend").status_code == 200           # разрешённое проходит
+    assert {d["call"] for d in au.denied()} == {"GET /api/micro/move"}
+
+
+@pytest.mark.parametrize("headers", [
+    {"Origin": "http://x"}, {"Referer": "http://x/"}, {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Mode": "cors"},
+])
+def test_enforce_localhost_with_browser_headers_is_operator(au, headers):
+    au.save_settings({"mode": "enforce"})
+    c = TestClient(make_app(au), client=LOCAL)
+    assert c.get("/api/micro/move", headers=headers).status_code == 403
+
+
+def test_enforce_forwarded_for_does_not_make_service(au):
+    """Адрес берём из сокета: X-Forwarded-For: 127.0.0.1 с чужого адреса службой не делает."""
+    au.save_settings({"mode": "enforce"})
+    c = TestClient(make_app(au), client=("10.0.0.7", 50000))
+    assert c.get("/api/micro/move", headers={"X-Forwarded-For": "127.0.0.1"}).status_code == 403
+
+
+def test_log_mode_other_host_records_but_passes(au):
+    c = TestClient(make_app(au), client=("192.168.1.50", 50000))
+    assert c.get("/api/micro/move").status_code == 200
+    assert {d["call"] for d in au.denied()} == {"GET /api/micro/move"}
+
+
+def test_service_probe_paths_are_allowed_or_service(au):
+    """/api/alive, /api/version, /api/debug/info: и как оператору (разрешено), и как службе с localhost; неизвестный адрес службе — 404."""
+    for p in ("/api/alive", "/api/version", "/api/debug/info"):
+        assert A.oper_allowed("GET", p, "") is True, p
+    au.save_settings({"mode": "enforce"})
+    app = make_app(au)
+
+    @app.get("/api/version")
+    def ver():
+        return {"app": "x"}
+
+    c = TestClient(app, client=LOCAL)
+    assert c.get("/api/version").status_code == 200
+    assert c.get("/api/selfcheck/nope").status_code == 404      # самопроверка ждёт именно 404
 
 
 def test_kip_expires_back_to_blocked(au, clock):

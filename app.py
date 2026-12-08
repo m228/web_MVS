@@ -166,7 +166,7 @@ async def lifespan(app: FastAPI):
 PAGE_DIR = BUNDLE_DIR / "page"
 
 app = FastAPI(lifespan=lifespan)
-app.add_middleware(mvs_auth.AuthMiddleware)       # режимы «Опер» / «КИП», см. auth.py
+app.add_middleware(mvs_auth.AuthMiddleware)       # режимы «Оператор» / «КИП», см. auth.py
 # Страницы и скрипты не кэшируем «вслепую»: после обновления приложения браузер обязан сверить файл (304, если не менялся) —
 # иначе новая страница с СТАРЫМ скриптом из кэша ломает поля и кнопки (мелочь не ломалась бы, но сохранение/применение отваливалось).
 _NOCACHE = {"Cache-Control": "no-cache"}
@@ -199,7 +199,7 @@ def _page(name: str) -> HTMLResponse:
     return HTMLResponse(_STATIC_REF.sub(lambda m: m.group(1) + "?v=" + ver + '"', html), headers=_NOCACHE)
 
 
-# ---------- Режимы «Опер» / «КИП» (см. auth.py) ----------
+# ---------- Режимы «Оператор» / «КИП» (см. auth.py) ----------
 
 def _auth_token(request: Request, response: Response) -> str:
     """Токен браузера из cookie; нет — выдаём."""

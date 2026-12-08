@@ -32,7 +32,7 @@ async function mvApi(path, opts) {
   }
 }
 
-// режим «Опер» (роль в <html data-role>, ставит сервер и auth.js): рамки зон видно, но не двигать, не менять и не создавать
+// режим «Оператор» (роль в <html data-role>, ставит сервер и auth.js): рамки зон видно, но не двигать, не менять и не создавать
 const mvReadOnly = () => document.documentElement.dataset.role !== 'kip';
 
 function mvJson(path, body, method) {

@@ -21,6 +21,8 @@
   // fresh — шаг ещё не был выполнен, когда на него пришли: только такой переключается сам (после «Назад» — кнопкой «Далее»)
   const S = { i: -1, passed: new Set(), fresh: true, doneAt: 0, scrollKey: '', clip: '', clipAt: 0, busy: false, dead: '', why: false, example: false, min: false, polls: 0 };
   const PAUSE = 1200;       // сколько видно «✓ выполнено» перед переходом, мс
+  // hold — секунд держать выполненный шаг на экране (чтобы успеть прочитать текст и увидеть галочку): у шага или у всего урока; без него PAUSE (или pause, мс)
+  const holdMs = (s) => { const h = s.hold !== undefined ? s.hold : lesson.hold; return h > 0 ? h * 1000 : (s.pause || PAUSE); };
 
   const el = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; (parent || document.body).appendChild(e); return e; };
   const svg = (cls) => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); e.setAttribute('class', cls); document.body.appendChild(e); return e; };
@@ -219,7 +221,7 @@
     const ok = !s.done || S.passed.has(S.i);
     if (ok && !S.busy && !S.dead && selfGo(s) && S.i < lesson.steps.length - 1) {
       if (!S.doneAt) S.doneAt = Date.now();
-      else if (Date.now() - S.doneAt >= (s.pause || PAUSE)) { go(S.i + 1); return; }
+      else if (Date.now() - S.doneAt >= holdMs(s)) { go(S.i + 1); return; }
     }
     let status = '';
     if (S.dead) status = 'Тренажёр не работает: ' + S.dead;

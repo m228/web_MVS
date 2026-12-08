@@ -32,6 +32,9 @@ async function mvApi(path, opts) {
   }
 }
 
+// режим «Опер» (роль в <html data-role>, ставит сервер и auth.js): рамки зон видно, но не двигать, не менять и не создавать
+const mvReadOnly = () => document.documentElement.dataset.role !== 'kip';
+
 function mvJson(path, body, method) {
   return mvApi(path, { method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
@@ -413,6 +416,7 @@ function initClarityRename() {
     if (!hit) return;
     e.preventDefault();
     e.stopPropagation();
+    if (mvReadOnly()) return;
     const name = prompt('Название сборника', hit.z.name);
     if (name === null || !name.trim()) return;
     mdEdit(() => { hit.z.name = name.trim(); }, true);
@@ -564,14 +568,14 @@ function initRodRadiusDrag() {
   let drag = null;
 
   grid.addEventListener('mousemove', (e) => {
-    if (drag) return;
+    if (drag || mvReadOnly()) return;
     const hit = rodHit(e);
     const screen = e.target.closest && e.target.closest('[data-tile-screen]');
     if (screen) screen.style.cursor = hit ? 'nwse-resize' : '';
   });
 
   grid.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || mvReadOnly()) return;
     const hit = rodHit(e);
     if (!hit) return;
     e.preventDefault();
@@ -604,10 +608,10 @@ function initClarityDrag() {
   if (!grid) return;
   grid.addEventListener('mousemove', (e) => {
     const screen = e.target.closest && e.target.closest('[data-tile-screen]');
-    if (screen && !e.buttons) screen.style.cursor = clarityHit(e) ? 'move' : (screen.style.cursor === 'move' ? '' : screen.style.cursor);
+    if (screen && !e.buttons && !mvReadOnly()) screen.style.cursor = clarityHit(e) ? 'move' : (screen.style.cursor === 'move' ? '' : screen.style.cursor);
   });
   grid.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || mvReadOnly()) return;
     const hit = clarityHit(e);
     if (!hit) return;
     e.preventDefault();

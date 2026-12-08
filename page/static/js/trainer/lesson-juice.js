@@ -26,16 +26,61 @@
   };
 
   // центры (в пикселях кадра fs) -> что не так; пусто — все семь на месте
-  function problem(centers, fs) {
-    const pts = centers.map((p) => [p[0] * 1200 / fs[0], p[1] * 440 / fs[1]]);
-    const near = (p, r) => Math.hypot(p[0] - r[0], p[1] - r[1]) <= NEAR;
-    const bad = pts.findIndex((p) => !REF.some((r) => near(p, r)));
-    if (bad >= 0) return 'кружок ' + (bad + 1) + ' мимо центра стакана';
-    if (REF.some((r) => pts.filter((p) => near(p, r)).length > 1)) return 'на одном стакане два кружка';
-    return pts.length < REF.length ? 'отмечено стаканов: ' + pts.length + ' из ' + REF.length : '';
+  // лишние кружки по порядку отметки: { i — индекс, dup — на стакане уже есть другой кружок, иначе мимо всех центров }
+  function extras(centers, fs) {
+    const taken = new Set(), out = [];
+    centers.forEach((c, i) => {
+      const p = [c[0] * 1200 / fs[0], c[1] * 440 / fs[1]];
+      const d = REF.map((r) => Math.hypot(p[0] - r[0], p[1] - r[1])), k = d.indexOf(Math.min(...d));
+      if (d[k] > NEAR) out.push({ i, dup: false });
+      else if (taken.has(k)) out.push({ i, dup: true });
+      else taken.add(k);
+    });
+    return out;
   }
-  const markProblem = () => { const m = MD.mark; return m ? problem(m.pts, [m.fw || 1200, m.fh || 440]) : 'окно разметки закрыто'; };
-  const cupsProblem = () => problem(cups().map((z) => z.center), (cam() && cam().frame_size) || [1200, 440]);
+  const why = (e) => (e.dup ? 'на этом стакане уже есть кружок' : 'он не попал в центр стакана');
+  function problem(centers, fs) {
+    const ex = extras(centers, fs)[0];
+    if (ex) return 'лишний кружок ' + (ex.i + 1) + ': ' + why(ex);
+    return centers.length < REF.length ? 'отмечено стаканов: ' + centers.length + ' из ' + REF.length : '';
+  }
+  const markFs = () => { const m = MD.mark; return [m.fw || 1200, m.fh || 440]; };
+  const markProblem = () => { const m = MD.mark; return m ? problem(m.pts, markFs()) : 'окно разметки закрыто'; };
+  const cupsFs = () => (cam() && cam().frame_size) || [1200, 440];
+  const cupsProblem = () => problem(cups().map((z) => z.center), cupsFs());
+  // лишний кружок в окне разметки и после добавления (на вкладке «Сок»)
+  const markExtra = () => (marking() ? extras(MD.mark.pts, markFs())[0] || null : null);
+  const cupsExtra = () => extras(cups().map((z) => z.center), cupsFs())[0] || null;
+  const markHint = (e) => 'Вы отметили лишний кружок ' + (e.i + 1) + ': ' + why(e) + '. ' + (e.i === MD.mark.pts.length - 1
+    ? 'Уберите его правой кнопкой или кнопкой «Отменить»'
+    : 'Правой кнопкой или «Отменить» убирайте последние кружки до кружка ' + (e.i + 1) + ' включительно и поставьте заново');
+  const cupsHint = (e) => 'Вы отметили лишний кружок ' + (e.i + 1) + ': ' + why(e) + '. Нажмите ✕ в подсвеченной строке и оставьте семь';
+  // подсветка лишнего: в окне разметки — поле с картинкой, после добавления — строка и её ✕
+  function extraTarget() {
+    const m = markExtra(), c = cupsExtra();
+    if (m) return [[byId('mmStage'), 'лишний кружок ' + (m.i + 1) + ': уберите']];
+    if (!c) return null;
+    if (MD.tab !== 'juice') return [[juiceTab(), 'вкладка «Сок»']];
+    const row = byId('jc-r-' + CAM + '-' + cups()[c.i].id);
+    return [[row && row.querySelector('[data-f="del"]'), 'нажмите ✕: лишний кружок ' + (c.i + 1)], [row, 'строка лишнего кружка'], [tile(), '']];
+  }
+  const extraPoint = () => {
+    if (markExtra()) return byId('mmUndo');
+    const c = cupsExtra();
+    if (!c) return null;
+    if (MD.tab !== 'juice') return juiceTab();
+    const row = byId('jc-r-' + CAM + '-' + cups()[c.i].id);
+    return row && row.querySelector('[data-f="del"]');
+  };
+  // кружок «лишний» на кадре камеры (только после добавления)
+  function extraMark() {
+    const c = cam(), e = cupsExtra();
+    if (!c || !e) return [];
+    const z = cups()[e.i];
+    const ring = [...Array(20)].map((_x, k) => [z.center[0] + z.radius * 1.5 * Math.cos(k * Math.PI / 10), z.center[1] + z.radius * 1.5 * Math.sin(k * Math.PI / 10)]);
+    const pts = window.TRAINER_UI.onScreen(ring, c);
+    return pts ? [{ pts, kind: KIND[2], text: 'лишний', small: true }] : [];
+  }
   const added = () => cups().length > 0 && !cupsProblem();
   // зона стакана с номером no (слева направо), в каком бы порядке его ни отметили
   const cup = (no) => {
@@ -129,28 +174,39 @@
       why: 'Программа смотрит только на цвет внутри кружка. Борт стакана и пена исказят цвет.',
       example: { dots: REF, r: 28 },
       target: () => {
-        if (cups().length) return [[tile(), 'стаканы добавлены']];
+        if (cups().length) return extraTarget() || [[tile(), 'стаканы добавлены']];
         if (!marking()) return !MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), '«Цветомер»']];
+        const ex = extraTarget();
+        if (ex) return ex;
         const n = MD.mark.pts.length;
         return n >= 7 && !markProblem() ? [[byId('mmStage'), 'все семь на месте']] : [[byId('mmStage'), n ? 'отмечено ' + n + ' из 7' : 'кликайте в середину стаканов']];
       },
       point: () => {
-        if (cups().length) return null;
+        if (cups().length) return extraPoint();
         if (!marking()) return !MD.mark ? byId('mdMark') : kindTab();
+        if (markExtra()) return extraPoint();
         const n = MD.mark.pts.length;
         if (n >= 7) return markProblem() ? byId('mmUndo') : null;
         const [x, y] = REF[n];
         return { path: [[x + 90, y + 110], [x, y]], lead: true };
       },
       done: () => (cups().length ? !cupsProblem() : marking() && MD.mark.pts.length === 7 && !markProblem()),
-      status: () => (cups().length ? cupsProblem() || 'все семь на месте' : markProblem()),
+      watch: extraMark,
+      status: () => {
+        const c = cupsExtra(), m = markExtra();
+        return cups().length ? (c ? cupsHint(c) : cupsProblem() || 'все семь на месте') : m ? markHint(m) : markProblem();
+      },
     },
     {
       title: 'Добавьте стаканы', text: 'Нажмите «Добавить стаканы: 7».',
       why: 'Пока не нажато, кружки не сохранены.',
-      target: () => (cups().length ? [[tile(), 'на камере появились кружки']] : [[byId('mmOk'), 'нажмите']]),
-      point: () => (cups().length ? null : byId('mmOk')), done: () => { if (added() && saved()) { skew(); return true; } return false; },
-      status: () => (!cups().length ? 'стаканы ещё не добавлены' : cupsProblem() ? cupsProblem() + '. Удалите лишние на вкладке «Сок» и разметьте заново' : 'сохраняется…'),
+      target: () => (cups().length ? extraTarget() || [[tile(), 'на камере появились кружки']] : extraTarget() || [[byId('mmOk'), 'нажмите']]),
+      point: () => (cups().length ? extraPoint() : extraPoint() || byId('mmOk')), watch: extraMark, done: () => { if (added() && saved()) { skew(); return true; } return false; },
+      status: () => {
+        const c = cupsExtra(), m = markExtra();
+        if (!cups().length) return m ? markHint(m) : 'стаканы ещё не добавлены';
+        return c ? cupsHint(c) : cupsProblem() ? cupsProblem() + '. Удалите лишние на вкладке «Сок» и разметьте заново' : 'сохраняется…';
+      },
     },
     {
       title: 'Кружок съехал', text: 'Посмотрите на стакан 4: кружок стоит не по центру, а правее и ниже. При быстрой разметке так бывает. Удалять стакан не нужно: готовый кружок можно подвинуть.',
@@ -236,7 +292,7 @@
       why: 'Настройки здесь только для знакомства, менять в уроке ничего не надо. Шестерёнка открывает положение кружка и отбор точек. Запись в ПЛК настраивается не здесь, а во вкладке «ПЛК · сценарии · группы».',
       target: () => {
         const z = cup(CLEAN_NO), row = rowOf(CLEAN_NO);
-        return z && row ? [[row.querySelector('.jc-v'), 'мутность 0–100'], [buttonOf(CLEAN_NO, 'clean'), '«чистый»'], [buttonOf(CLEAN_NO, 'dirty'), '«грязный»'], [buttonOf(CLEAN_NO, 'gear'), 'настройки']] : [[juiceTab(), 'вкладка «Сок»']];
+        return z && row ? [[row.querySelector('.jc-v'), 'мутность 0–100'], [buttonOf(CLEAN_NO, 'clean'), '«чистый»', 'below'], [buttonOf(CLEAN_NO, 'dirty'), '«грязный»', 'below'], [buttonOf(CLEAN_NO, 'gear'), 'настройки', 'below']] : [[juiceTab(), 'вкладка «Сок»']];
       },
       done: (ctx) => ctx.sinceStep >= read + 4, status: (ctx) => 'наведите мышь на значки, ещё ' + Math.max(0, Math.ceil(read + 4 - ctx.sinceStep)) + ' с', pause: 500,
     },

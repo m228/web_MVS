@@ -87,7 +87,7 @@
     let list = [];
     try { list = s.target() || []; } catch (e) { return []; }
     if (!Array.isArray(list)) list = [[list, '']];
-    return list.filter(([n]) => n && n.getClientRects().length).map(([node, label]) => ({ node, label: label || '', rect: node.getBoundingClientRect() }));
+    return list.filter(([n]) => n && n.getClientRects().length).map(([node, label, side]) => ({ node, label: label || '', side, rect: node.getBoundingClientRect() }));
   }
 
   // подвезти экран, чтобы подсвеченное было видно; только когда набор подсветок сменился — не мешаем крутить самому
@@ -122,7 +122,10 @@
       const w = tag.offsetWidth, h = tag.offsetHeight, x = Math.max(6, Math.min(window.innerWidth - w - 6, t.rect.left - 6));
       const clash = (y) => y < 4 || placed.some((p) => x < p.right && x + w > p.left && y < p.bottom && y + h > p.top);
       let y = t.rect.top - h - 12;
-      if (clash(y)) y = t.rect.bottom + 12;
+      if (t.side === 'below') {                 // третий элемент пары [узел, подпись, 'below']: выноска под узлом, чтобы не закрыть то, что над ним
+        y = t.rect.bottom + 12;
+        while (clash(y) && y < window.innerHeight) y += h + 4;
+      } else if (clash(y)) y = t.rect.bottom + 12;
       tag.style.left = x + 'px';
       tag.style.top = y + 'px';
       placed.push({ left: x, right: x + w, top: y, bottom: y + h });

@@ -212,6 +212,8 @@ def test_broken_settings_file_falls_back(tmp_path, clock):
     ("POST", "/api/cv/settings", "", False),
     ("GET", "/api/micro/move", "axis=1", False),            # GET, который двигает мотор
     ("GET", "/api/micro/estop", "", False),
+    ("GET", "/api/micro/confirm_auto", "", True), ("GET", "/api/micro/decline_auto", "", True),     # подтвердить / отклонить переход в Автомат
+    ("GET", "/api/micro/confirm_auto", "x=1", False), ("GET", "/api/micro/take_sample", "", False), ("GET", "/api/micro/manual", "", False),
     ("GET", "/api/micro/settings", "", True),
     ("GET", "/api/micro/settings", "dwell_sec=5", False),   # GET с параметрами МЕНЯЕТ настройки
     ("GET", "/api/force_ip", "", False), ("GET", "/api/update/apply", "", False), ("GET", "/api/change_ip", "", False),
@@ -471,3 +473,11 @@ def test_page_gets_role_in_html():
     import app as web
     html = web._page("index.html").body.decode("utf-8")
     assert '<html data-role="oper"' in html and "/static/js/auth.js" in html and "[data-kip]" in html
+
+
+def test_micro_auto_confirm_asks_before_request():
+    """Оператору разрешён confirm_auto, поэтому интерфейс обязан спросить подтверждение до запроса."""
+    src = (MULTI_JS.parent / "microscope" / "01-core.js").read_text(encoding="utf-8")
+    i = src.index("const answer = async (yes) =>")
+    assert "Вы точно готовы сменить режим на микроскопе?" in src[i:i + 400]
+    assert src.index("window.confirm", i) < src.index('api("/api/micro/" + (yes', i)

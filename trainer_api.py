@@ -80,7 +80,7 @@ def unpack(data: bytes, pack_dir: Path) -> list:
     return sorted(found)
 
 
-LESSON_SCRIPTS = ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-shafts2", "lesson-kiln", "lesson-pulp", "lesson-belt", "lesson-shapes", "lesson-forms", "lesson-micro", "overlay")
+LESSON_SCRIPTS = ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-shafts2", "lesson-kiln", "lesson-pulp", "lesson-belt", "lesson-plc", "lesson-shapes", "lesson-forms", "lesson-micro", "overlay")
 
 
 def inject(html: str, version: str, oper: bool = False) -> str:

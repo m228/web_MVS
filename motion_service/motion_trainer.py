@@ -162,6 +162,13 @@ def clean_shafts(cfg) -> Optional[dict]:
     return out
 
 
+def clean_out(out):
+    """Выход в тестовый ПЛК (урок с plc): вид и адрес как есть, номер ПЛК отбрасываем: пишем всегда в тестовый."""
+    if not isinstance(out, dict) or out.get("kind") not in ("holding", "coil"):
+        return None
+    return {k: v for k, v in out.items() if k != "plc"}
+
+
 def clean_zones(cfg, lesson: str, cam_id: str = CAMERA_ID) -> tuple:
     """(зоны, настройки камеры урока вместе с frame_size) из конфига интерфейса: только зоны урока и без выходов в ПЛК."""
     spec = LESSONS[lesson]
@@ -174,7 +181,7 @@ def clean_zones(cfg, lesson: str, cam_id: str = CAMERA_ID) -> tuple:
         if not isinstance(z, dict) or z.get("type", "motion") not in spec["zones"]:
             continue
         z = copy.deepcopy(z)
-        z["out"] = None
+        z["out"] = clean_out(z.get("out")) if spec.get("plc") else None
         z.pop("rpm_out", None)
         z.pop("color_out", None)
         zones.append(z)
@@ -182,7 +189,7 @@ def clean_zones(cfg, lesson: str, cam_id: str = CAMERA_ID) -> tuple:
     extra = {k: copy.deepcopy(cam[k]) for k in ("frame_size",) + spec["camera"] if k in cam}
     if spec.get("groups"):
         ids = {z.get("id") for z in zones}
-        extra["groups"] = [dict(copy.deepcopy(g), out=None) for g in cam.get("groups") or []
+        extra["groups"] = [dict(copy.deepcopy(g), out=clean_out(g.get("out")) if spec.get("plc") else None) for g in cam.get("groups") or []
                            if isinstance(g, dict) and g.get("type") in spec["groups"] and set(g.get("zones") or []) <= ids][:MAX_ZONES]
     return zones, extra
 

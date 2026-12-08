@@ -136,15 +136,16 @@ def no_plc(*_a, **_k):        # прежнее имя: тесты и вызов�
 
 
 def clean_scenarios(cfg, cam_ids) -> list:
-    """Сценарии из конфига интерфейса для урока с тестовым ПЛК: только на учебные камеры, запись всегда в тестовый
+    """Сценарии из конфига интерфейса для урока с тестовым ПЛК: только на учебные камеры (новый сценарий без источников остаётся), запись всегда в тестовый
     контроллер (свой адрес сценария и номер ПЛК отбрасываются), не больше MAX_ZONES."""
     out = []
     for sc in (cfg or {}).get("scenarios") or []:
         if not isinstance(sc, dict):
             continue
         sc = copy.deepcopy(sc)
-        srcs = [x for x in sc.get("sources") or [] if isinstance(x, dict) and x.get("camera") in cam_ids]
-        if not srcs:
+        raw = [x for x in sc.get("sources") or [] if isinstance(x, dict)]
+        srcs = [x for x in raw if x.get("camera") in cam_ids]
+        if raw and not srcs:        # все источники с чужих камер: отбрасываем; пустой (только что созданный) сценарий оставляем
             continue
         sc["sources"] = srcs
         sc["modbus"] = None

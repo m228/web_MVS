@@ -366,3 +366,6 @@ def test_plc_lesson_test_controller_takes_only_its_own_host():
     sc = {"id": "s1", "sources": [{"camera": "rtsp_train", "group": "sec1"}, {"camera": "other", "zone": "z"}], "modbus": {"host": "x"}, "out": {"kind": "holding", "address": 9, "plc": 3}}
     got = mt.clean_scenarios({"scenarios": [sc, {"id": "s2", "sources": [{"camera": "other"}]}]}, ["rtsp_train"])
     assert [s["id"] for s in got] == ["s1"] and got[0]["modbus"] is None and got[0]["out"] == {"kind": "holding", "address": 9} and len(got[0]["sources"]) == 1
+    # только что созданный сценарий без источников не пропадает, пустой список источников остаётся пустым
+    got = mt.clean_scenarios({"scenarios": [{"id": "s3", "sources": []}, {"id": "s4"}]}, ["rtsp_train"])
+    assert [s["id"] for s in got] == ["s3", "s4"] and got[0]["sources"] == [] and got[1]["sources"] == []

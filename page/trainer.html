@@ -63,10 +63,13 @@
         const L = lessons[s.id], need = L && L.need > 0;
         // нет роликов, а скачать можно: кнопка «Скачать» только этого раздела (остальные не трогаем)
         const get = s.ready && !ready[s.id] && canGet && need;
-        const label = !s.ready ? 'Скоро' : ready[s.id] ? (done ? 'Пройти ещё раз' : 'Начать') : get ? 'Скачать · ' + mb(L.need) : 'нет роликов';
+        // requires: раздел закрыт замком, пока не пройден указанный
+        const need1 = s.requires ? window.TRAINER_SECTIONS.find((x) => x.id === s.requires) : null;
+        const locked = !!(s.ready && need1 && !localStorage.getItem('mvs_trainer_done_' + need1.id));
+        const label = locked ? '🔒 Сначала ' + need1.title : !s.ready ? 'Скоро' : ready[s.id] ? (done ? 'Пройти ещё раз' : 'Начать') : get ? 'Скачать · ' + mb(L.need) : 'нет роликов';
         const act = get ? 'get' : 'start';
-        return '<section class="tm-item' + (s.ready ? '' : ' is-soon') + '">' + icon(s.id) + '<h2><span class="tm-num">' + num + '</span>' + s.title + (done ? ' <span class="tm-done">✓ пройден</span>' : '') +
-          '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '" data-act="' + act + '" class="btn ' + (s.ready ? 'btn-primary' : 'btn-secondary') + '"' + ((s.ready && (ready[s.id] || get) && !busy) ? '' : ' disabled') + '>' + label + '</button></section>';
+        return '<section class="tm-item' + (s.ready && !locked ? '' : ' is-soon') + '">' + icon(s.id.replace(/\d+$/, '')) + '<h2><span class="tm-num">' + num + '</span>' + s.title + (done ? ' <span class="tm-done">✓ пройден</span>' : '') +
+          '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '" data-act="' + act + '" class="btn ' + (s.ready ? 'btn-primary' : 'btn-secondary') + '"' + ((s.ready && !locked && (ready[s.id] || get) && !busy) ? '' : ' disabled') + '>' + label + '</button></section>';
       }
       function paintList() {
         $('lessons').innerHTML = window.TRAINER_CHAPTERS.map((c) => {

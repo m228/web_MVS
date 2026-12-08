@@ -317,3 +317,20 @@ def test_glass_card_is_a_soon_stub_after_gauge():
     glass = next(l for l in sections.splitlines() if "id: 'glass'" in l)
     assert "chapter: 2" in glass and "ready" not in glass and "Скоро" in glass
     assert "!s.ready ? 'Скоро'" in (ROOT / "page" / "trainer.html").read_text(encoding="utf-8")
+
+
+def test_shafts_are_two_sections_part_two_locked_until_part_one():
+    """«Валы» — два раздела: часть 2 закрыта замком (requires), пока не пройдена часть 1; ролики и учебный стенд у них одни."""
+    base = ROOT / "page" / "static" / "js" / "trainer"
+    sections = (base / "lessons.js").read_text(encoding="utf-8").split("TRAINER_SECTIONS")[1]
+    one = next(l for l in sections.splitlines() if "id: 'shafts'" in l)
+    two = next(l for l in sections.splitlines() if "id: 'shafts2'" in l)
+    assert "Валы · часть 1" in one and "requires" not in one and "Валы · часть 2" in two and "requires: 'shafts'" in two
+    assert sections.index("id: 'shafts'") < sections.index("id: 'shafts2'") < sections.index("id: 'micro'")
+    assert trainer_api.PACK["shafts2"] == trainer_api.PACK["shafts"]
+    assert motion_trainer.LESSONS["shafts2"] == motion_trainer.LESSONS["shafts"]
+    scripts = trainer_api.LESSON_SCRIPTS
+    assert scripts.index("lesson-shafts") < scripts.index("lesson-shafts2") < scripts.index("overlay")       # часть 2 берёт помощников из первого файла
+    assert "window.TRAINER_LESSONS.shafts2" in (base / "lesson-shafts2.js").read_text(encoding="utf-8")
+    assert "requires" in (ROOT / "page" / "trainer.html").read_text(encoding="utf-8")
+    assert "lesson === 'shafts2'" in (base / "sandbox.js").read_text(encoding="utf-8")                  # у обеих частей две учебные камеры

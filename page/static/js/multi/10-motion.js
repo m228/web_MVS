@@ -284,7 +284,7 @@ function drawMotionTile(index) {
     const mirrors = ((st && st.groups) || []).filter((lg) => lg.type === 'mirror').length;
     ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
     prs.forEach((p, k) => {
-      const txt = p.short + (p.valid ? '   Δ ' + shSgn(p.angle_diff, 1) + '°   Δv ' + shSgn(p.rpm_diff, 2) : '   —');
+      const txt = shPairLabel(p) + (p.valid ? '   Δ ' + shSgn(p.angle_diff, 1) + '°   Δv ' + shSgn(p.rpm_diff, 2) : '   —');
       const y = 26 + mirrors * 24 + 16 + k * 17;
       ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(txt, g.w / 2, y);
       ctx.fillStyle = !p.valid || problem || p.stale ? '#9ca3af' : (p.alarm_angle || p.alarm_rpm) ? '#f87171' : '#e5e7eb'; ctx.fillText(txt, g.w / 2, y);       // stale — кадры камер в очереди, Δ недостоверна
@@ -455,14 +455,22 @@ function mvRodUse(lz) {
   return { red: s !== 'blue', blue: s !== 'red' };
 }
 
+// название вала на кадре: код ряда (НЛВ…) или «Вал N»; прежние имена «Вал левый / правый» не показываем
+function mvRodName(z, cam, sh) {
+  if (sh) return shLabel(sh);
+  if (!/^вал\s+(левый|правый)$/i.test(z.name || '')) return z.name;
+  const rods = cam.zones.filter((q) => q.type === 'cycle');
+  return 'Вал ' + (rods.indexOf(z) + 1);
+}
+
 // зона-цикл: окружность поиска вокруг оси вала и палка — красный конец на найденном угле, синий напротив
 function drawCycleOnTile(ctx, z, cam, g, lz, mode) {
   const fs = cam.frame_size || [g.nw, g.nh];
   const sx = (g.nw / fs[0]) * g.k, sy = (g.nh / fs[1]) * g.k;
   const cx = g.ox + z.center[0] * sx, cy = g.oy + z.center[1] * sy, r = z.radius * (sx + sy) / 2;
   if (window.TRAINER) { drawCycleTrainer(ctx, z, cam, g, lz, mode, cx, cy, r); return; }      // в тренажёре вал показан крупнее и яснее
-  ctx.lineWidth = 1.5; ctx.strokeStyle = MV_COLORS[mode][0]; ctx.setLineDash([4, 4]);
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+  ctx.lineWidth = 2; ctx.strokeStyle = MV_COLORS[mode][0]; ctx.fillStyle = MV_COLORS[mode][1];        // рамка, как у остальных зон: сплошная 2 px цветом состояния и лёгкая заливка
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill(); ctx.stroke();
   if (mode === 'dead' || !lz || !lz.valid) return;
   const a = (lz.angle * Math.PI) / 180, dx = Math.sin(a) * r, dy = -Math.cos(a) * r;
   ctx.lineWidth = 3;
@@ -475,16 +483,25 @@ function drawCycleOnTile(ctx, z, cam, g, lz, mode) {
   ctx.globalAlpha = 1; ctx.setLineDash([]);
   const tips = mvTipEnds(lz);                                // светоотражатели на концах: виден — жёлтая точка, не виден — тёмная
   if (tips) {
-    [[cx + dx, cy + dy, tips[0]], [cx - dx, cy - dy, tips[1]]].forEach(([px, py, on]) => { ctx.fillStyle = on ? MV_ROD_TIP : MV_ROD_TIP_OFF; ctx.beginPath(); ctx.arc(px, py, 4, 0, 7); ctx.fill(); });
+    [[cx + dx, cy + dy, tips[0]], [cx - dx, cy - dy, tips[1]]].forEach(([px, py, on]) => {
+      ctx.fillStyle = on ? MV_ROD_TIP : MV_ROD_TIP_OFF; ctx.lineWidth = 2; ctx.strokeStyle = '#000';       // чёрная обводка — маркер виден на любом фоне
+      ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill(); ctx.stroke();
+    });
   }
-  // подпись под окружностью: вал со значком направления, ниже значения красного и синего концов (0–360° от вертикали по часовой)
-  const x = cx - r * 0.55, y = cy + r + 16;
+  // подпись над окружностью в общем стиле: вал, значок направления и скорость
   const sh = typeof shShaftOf === 'function' ? shShaftOf(cam.id, z.id) : null;          // вал назначен рядом камеры: НЛВ… и скорость
   const rpmTxt = sh && lz.valid ? '  ' + Math.abs(lz.rpm).toFixed(1) + ' об/мин' : '';
-  [[(sh ? sh.short : z.name) + '  ' + mvDirIcon(lz.rpm) + rpmTxt + (lz.coast ? '  ~' : ''), '#fff'], ['красный ' + Number(lz.angle).toFixed(1) + '°', MV_ROD_RED], ['синий ' + mvBlueAngle(lz.angle).toFixed(1) + '°', MV_ROD_BLUE]].forEach(([txt, col], i) => {
-    ctx.globalAlpha = i === 1 && !use.red || i === 2 && !use.blue ? 0.45 : 1;      // строка половины, по которой угол не считается, бледнее
-    ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(txt, x, y + i * 17);
-    ctx.fillStyle = col; ctx.fillText(txt, x, y + i * 17);
+  ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
+  const txt = mvRodName(z, cam, sh) + '  ' + mvDirIcon(lz.rpm) + rpmTxt + (lz.coast ? '  ~' : '');
+  const ty = Math.max(14, cy - r - 8);
+  ctx.strokeText(txt, cx, ty); ctx.fillStyle = '#fff'; ctx.fillText(txt, cx, ty);
+  ctx.textAlign = 'left';
+  // под окружностью — углы красного и синего концов (0–360° от вертикали по часовой), как раньше
+  const x = cx - r * 0.55, y = cy + r + 16;
+  [['красный ' + Number(lz.angle).toFixed(1) + '°', MV_ROD_RED], ['синий ' + mvBlueAngle(lz.angle).toFixed(1) + '°', MV_ROD_BLUE]].forEach(([t, col], i) => {
+    ctx.globalAlpha = i === 0 && !use.red || i === 1 && !use.blue ? 0.45 : 1;      // строка половины, по которой угол не считается, бледнее
+    ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(t, x, y + i * 17);
+    ctx.fillStyle = col; ctx.fillText(t, x, y + i * 17);
   });
   ctx.globalAlpha = 1; ctx.lineWidth = 2;
 }

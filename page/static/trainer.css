@@ -120,6 +120,9 @@ body.tr-menu { min-height: 100vh; }
 .tr-extra { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
 .tr-extra button { text-align: left; }
 .tr-extra .tr-pick { color: #7dd3fc; font-size: 13px; }
+.tr-extra { max-height: 46vh; overflow-y: auto; }
+.tr-extra .tr-miss { font-size: 13px; line-height: 1.4; padding: 5px 8px; border-left: 3px solid #f87171; background: rgba(248, 113, 113, .08); text-align: left; }
+.tr-extra .tr-miss a { color: #7dd3fc; }
 .tr-extra button.is-on { border-color: #38bdf8; background: #0b5d8a; }
 
 /* урок «Микроскоп»: разломы выключены, вкладки про них нет */

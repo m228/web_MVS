@@ -227,7 +227,8 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
 
 // Экзамен по микроскопу: варка C, без подсказок, назад и выхода нет. Семь оценённых ответов, одна ошибка допустима.
 // Верные ответы считаются по данным самой варки (тренд, отчёт и список проб из учебного набора), а не записаны руками.
-// В варке два смазанных кадра (учебная расфокусировка, см. scripts/make_micro_pack.py) и «странный конец»: СВ почти встал.
+// В варке два смазанных кадра (учебная расфокусировка, см. scripts/make_micro_pack.py), ровный тренд (без конца «готовности», где пробы скачут)
+// и разгон СВ в последних пробах. В конце экран итога: список ошибок (что ждали, что ответили) и к какому шагу урока вернуться, пересдача.
 window.TRAINER_LESSONS.exam = (() => {
   const M = window.TRAINER_MICRO, byId = (id) => document.getElementById(id);
   const winCv = () => typeof cvWinOn !== 'undefined' && cvWinOn;
@@ -237,12 +238,28 @@ window.TRAINER_LESSONS.exam = (() => {
   const atEnd = () => M.S.n > 0 && M.S.k >= M.S.n - 1;
   const reportDone = () => { const o = byId('repOut'); return !!o && /Мука на финише/.test(o.textContent); };
   const pct = (v) => Number(v).toFixed(1).replace('.', ',') + ' %';
+  const num = (v, d) => Number(v).toFixed(d).replace('.', ',');
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const clock = (ts) => ts.slice(11).replace(/_/g, ':');
   const LIMIT = 7;
+  const TOL = 2;           // пунктов: две соседние точки тренда почти одной высоты считаются верным ответом обе
 
-  const E = { ans: {}, truth: null, q1: [] };      // ans: что ответили (true — верно); truth: верные ответы из данных
+  // ans: что ответили (true — верно); log: что ждали и что ответили, для экрана итога; truth: верные ответы из данных
+  const E = { ans: {}, log: {}, truth: null, q1: [] };
   const answered = (k) => k in E.ans;
   const errors = () => Object.values(E.ans).filter((v) => !v).length;
   const passed = () => Object.keys(E.ans).length === LIMIT && errors() <= 1;
+
+  // куда вернуться по каждому ответу: урок «Микроскоп» и его шаг (названия шагов из lesson-micro.js)
+  const LESSON = { id: 'micro', title: 'Микроскоп', href: '/trainer/microscope?lesson=micro' };
+  const BACK = {
+    worst: 'Самая неоднородная проба', small: 'Что значит точка', focus: 'Что значат контуры', trust: 'Что значат контуры',
+    svend: 'Пустите варку', fines: 'Прочитайте отчёт', size: 'Прочитайте отчёт',
+  };
+  const WHAT = {
+    worst: 'Самая неоднородная проба', small: 'Проба с наибольшей долей малых кристаллов', focus: 'Проба не в фокусе', trust: 'Верить ли смазанной пробе',
+    svend: 'СВ в последних восьми пробах', fines: 'Мука на финише', size: 'Размер на финише в цели 200–300 мкм',
+  };
 
   // «странный конец»: прирост СВ за последние 8 проб против предыдущих 8 (по данным ползунка)
   const svTail = (sv) => {
@@ -250,22 +267,33 @@ window.TRAINER_LESSONS.exam = (() => {
     return { last: gain(n - 8, n - 1), prev: gain(n - 16, n - 9), at: sv[n - 1] };
   };
 
+  // пробы, у которых значение линии не ниже максимума минус допуск
+  const nearMax = (ts, v) => {
+    let mx = -Infinity;
+    v.forEach((x) => { if (x != null && x > mx) mx = x; });
+    return { mx, set: ts.filter((t, i) => v[i] != null && v[i] >= mx - TOL) };
+  };
+
   async function loadTruth() {
     const last = M.S.n - 1, q = '&pack=c&k=' + last;
-    const tr = await fetch('/api/trainer/cv/trend?series=het_avg' + q).then((r) => r.json());
-    const h = tr.series.het_avg;
-    let w = 0;
-    h.forEach((v, i) => { if (v != null && (h[w] == null || v > h[w])) w = i; });
+    const tr = await fetch('/api/trainer/cv/trend?series=het_avg,small' + q).then((r) => r.json());
+    const worst = nearMax(tr.ts, tr.series.het_avg), small = nearMax(tr.ts, tr.series.small);
     const rep = await fetch('/api/trainer/cv/report?x=1' + q).then((r) => r.json());
     const fines = rep.totals.fines_avg.median, size = rep.totals.fin_um.median;
     const opts = [{ t: pct(fines), ok: true }, { t: pct(fines * 5) }, { t: pct(fines * 10) }];
     opts.sort(() => Math.random() - 0.5);
     E.q1 = opts;
     const t = svTail(M.S.meta.sv);
+    const falls = t.last < -0.3;
+    const stalled = !falls && t.last < 1 && t.prev > 1.5;          // СВ перестал расти в конце
+    const faster = !falls && !stalled && t.last > 1 && t.last >= 1.5 * t.prev;      // СВ разогнался в конце
     E.truth = {
-      worst: tr.ts[w], outlier: M.S.meta.probes[M.S.meta.outlier], size: size >= 200 && size <= 300,
+      worst: worst.set, worstNote: pct(worst.mx) + ' (допуск ' + TOL + ' п.п.)',
+      small: small.set, smallNote: pct(small.mx) + ' (допуск ' + TOL + ' п.п.)',
+      size: size >= 200 && size <= 300, sizeNote: 'в отчёте ' + Math.round(size) + ' мкм',
       bad: M.S.meta.bad_focus || [],
-      stalled: t.last < 1 && t.prev > 1.5,       // СВ перестал расти в конце
+      stalled, faster, falls, same: !falls && !stalled && !faster,
+      svNote: 'за последние 8 проб +' + num(t.last, 1) + ', за предыдущие 8 +' + num(t.prev, 1),
       svAt: t.at,
     };
   }
@@ -278,39 +306,75 @@ window.TRAINER_LESSONS.exam = (() => {
     if (ts && ts !== base[key]) picked[key] = true;
     return picked[key] && ts ? ts : null;
   };
-  const probeAsk = (key, right) => ({
+  const list = (set) => set.map(clock).join(', ');
+  // проба: right(ts) — верно ли; want() — что ждали (текст для итога)
+  const probeAsk = (key, right, want) => ({
     extra: () => {
       if (answered(key)) return '';
       const ts = fresh(key);
-      return '<span class="tr-pick">' + (ts ? 'выбрана проба ' + ts.slice(11).replace(/_/g, ':') : 'проба не выбрана') + '</span><button type="button" data-ex="go"' + (ts ? '' : ' disabled') + '>Это мой ответ</button>';
+      return '<span class="tr-pick">' + (ts ? 'выбрана проба ' + clock(ts) : 'проба не выбрана') + '</span><button type="button" data-ex="go"' + (ts ? '' : ' disabled') + '>Это мой ответ</button>';
     },
-    onExtra: () => { const ts = fresh(key); if (ts && !answered(key) && E.truth) E.ans[key] = !!right(ts); },
+    onExtra: () => {
+      const ts = fresh(key);
+      if (!ts || answered(key) || !E.truth) return;
+      E.ans[key] = !!right(ts);
+      E.log[key] = { given: 'проба ' + clock(ts), want: want() };
+    },
     done: () => answered(key),
   });
-  const choiceAsk = (key, opts) => ({
+  const choiceAsk = (key, opts, note) => ({
     extra: () => (answered(key) ? '' : opts().map((o, i) => '<button type="button" data-ex="' + i + '">' + o.t + '</button>').join('')),
-    onExtra: (i) => { const o = opts()[Number(i)]; if (o && !answered(key)) E.ans[key] = !!o.ok; },
+    onExtra: (i) => {
+      const o = opts()[Number(i)];
+      if (!o || answered(key)) return;
+      E.ans[key] = !!o.ok;
+      E.log[key] = { given: o.t, want: opts().filter((x) => x.ok).map((x) => x.t).join(' / ') + (note ? ' (' + note() + ')' : '') };
+    },
     done: () => answered(key),
   });
   const yesNo = (truth) => () => (E.truth ? [{ t: 'Да', ok: truth() }, { t: 'Нет', ok: !truth() }] : []);
 
+  // экран итога: все ошибки (даже если экзамен сдан), что ждали, что ответили, куда вернуться; пересдача — «Пересдать экзамен»
+  const resultHtml = () => {
+    const bad = Object.keys(E.ans).filter((k) => !E.ans[k]);
+    const rows = bad.map((k) => '<div class="tr-miss"><b>' + esc(WHAT[k]) + '</b><br>Ваш ответ: ' + esc(E.log[k].given) + '<br>Ожидалось: ' + esc(E.log[k].want) +
+      '<br>Вернитесь: <a href="' + LESSON.href + '">урок «' + LESSON.title + '», шаг «' + esc(BACK[k]) + '»</a></div>').join('');
+    return (rows || '<span class="tr-pick">Все ответы верны.</span>') + (passed() ? '' : '<button type="button" data-ex="retry">Пересдать экзамен</button>');
+  };
+
   const steps = [
     {
-      title: 'Экзамен', text: 'Это варка, которой вы не видели. Подсказок не будет, назад и выхода нет. Из семи ответов можно ошибиться один раз. Готовы? Нажмите «Далее».',
+      title: 'Экзамен', text: 'Это варка, которой вы не видели. Подсказок не будет, назад и выхода нет. Из семи ответов можно ошибиться один раз. Если не сдадите, в конце покажем ошибки и куда вернуться, и можно будет пересдать. Готовы? Нажмите «Далее».',
     },
     { title: 'Задание 1 из 6', text: 'Доведите варку до последней пробы.', done: atEnd },
     { title: 'Задание 2 из 6', text: 'Откройте окно распознавания (кнопка «Комп. зрение» над картинкой) и выберите в ленте проб любую пробу с СВ не ниже 86.', done: () => winCv() && pinned() && viewSv() >= 86 },
-    { title: 'Задание 3 из 6', text: 'Найдите самую неоднородную пробу варки: выберите её на тренде и нажмите «Это мой ответ».', ...probeAsk('worst', (ts) => ts === E.truth.worst) },
-    { title: 'Задание 4 из 6', text: 'Найдите пробу, которая резко выбивается по среднему размеру: выберите её на тренде и нажмите «Это мой ответ».', ...probeAsk('outlier', (ts) => ts === E.truth.outlier) },
-    { title: 'Задание 5 из 6', text: 'В варке есть пробы, снятые не в фокусе: кадр смазан. Найдите такую в ленте проб (с окном распознавания) и нажмите «Это мой ответ».', ...probeAsk('focus', (ts) => E.truth.bad.includes(ts)) },
+    {
+      title: 'Задание 3 из 6', text: 'Найдите самую неоднородную пробу варки: выберите её на тренде и нажмите «Это мой ответ».',
+      ...probeAsk('worst', (ts) => E.truth.worst.includes(ts), () => 'проба ' + list(E.truth.worst) + ', неоднородность ' + E.truth.worstNote),
+    },
+    {
+      title: 'Задание 4 из 6', text: 'Найдите пробу, где малых кристаллов больше всего (самая высокая точка линии «малая»): выберите её на тренде и нажмите «Это мой ответ».',
+      ...probeAsk('small', (ts) => E.truth.small.includes(ts), () => 'проба ' + list(E.truth.small) + ', малых ' + E.truth.smallNote),
+    },
+    {
+      title: 'Задание 5 из 6', text: 'В варке есть пробы, снятые не в фокусе: кадр смазан. Найдите такую в ленте проб (с окном распознавания) и нажмите «Это мой ответ».',
+      ...probeAsk('focus', (ts) => E.truth.bad.includes(ts), () => 'смазаны пробы ' + list(E.truth.bad)),
+    },
     { title: 'Вопрос 1 из 4', text: 'Можно ли верить среднему размеру и муке по такой смазанной пробе?', ...choiceAsk('trust', yesNo(() => false)) },
-    { title: 'Вопрос 2 из 4', text: 'Посмотрите на СВ в последних восьми пробах. Что с ним?', ...choiceAsk('svend', () => (E.truth ? [{ t: 'Растёт так же быстро, как раньше', ok: !E.truth.stalled }, { t: 'Почти встал на одном значении', ok: E.truth.stalled }, { t: 'Падает', ok: false }] : [])) },
+    {
+      title: 'Вопрос 2 из 4', text: 'Посмотрите на СВ в последних восьми пробах. Что с ним?',
+      ...choiceAsk('svend', () => (E.truth ? [
+        { t: 'Растёт быстрее, чем раньше', ok: E.truth.faster }, { t: 'Растёт так же, как раньше', ok: E.truth.same },
+        { t: 'Почти встал на одном значении', ok: E.truth.stalled }, { t: 'Падает', ok: E.truth.falls }] : []), () => E.truth.svNote),
+    },
     { title: 'Задание 6 из 6', text: 'Сформируйте отчёт по варке.', done: reportDone },
     { title: 'Вопрос 3 из 4', text: 'Чему равна «Мука на финише» в отчёте?', ...choiceAsk('fines', () => E.q1) },
-    { title: 'Вопрос 4 из 4', text: 'Размер на финише попал в цель 200–300 мкм?', ...choiceAsk('size', yesNo(() => E.truth.size)) },
+    { title: 'Вопрос 4 из 4', text: 'Размер на финише попал в цель 200–300 мкм?', ...choiceAsk('size', yesNo(() => E.truth.size), () => E.truth.sizeNote) },
     {
       finish: true, passed, title: () => (passed() ? 'Экзамен сдан' : 'Экзамен не сдан'),
-      text: () => 'Ошибок: ' + errors() + ' из ' + LIMIT + ' оценённых ответов (допустима одна). ' + (passed() ? 'Отметка «пройден» поставлена.' : 'Начните экзамен заново из списка уроков.'),
+      text: () => 'Ошибок: ' + errors() + ' из ' + LIMIT + ' оценённых ответов (допустима одна). ' + (passed() ? 'Отметка «пройден» поставлена.' : 'Отметка не поставлена. Разберите ошибки ниже, повторите нужные шаги урока и пересдайте.'),
+      extra: resultHtml,
+      onExtra: (i) => { if (i === 'retry') location.reload(); },
     },
   ];
   return { title: 'Экзамен', noEngine: true, exam: true, clips: {}, steps, start: async () => { if (await M.start('c')) await loadTruth(); } };

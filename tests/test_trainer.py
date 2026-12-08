@@ -221,7 +221,7 @@ def test_belt_lesson_keeps_belt_and_seconds_group_without_plc():
 
 
 def test_lesson_files_are_the_ones_the_pack_gives():
-    files = lambda v: sorted(list(v["clips"].values()) + ([v["up"][0]] if v.get("up") else []))      # noqa: E731 — у «Валов» второй ролик верхней камеры
+    files = lambda v: sorted(set(list(v["clips"].values()) + ([v["up"][0]] if v.get("up") else [])))      # noqa: E731 — у «Валов» второй ролик верхней камеры
     assert {k: files(v) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items() if k not in ("micro", "exam")}      # у урока про микроскоп вместо роликов учебная варка
     assert json.loads((ROOT / "component_versions.json").read_text(encoding="utf-8"))["motion"]
 

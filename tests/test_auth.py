@@ -1,5 +1,8 @@
 """Режимы «Опер» / «КИП»: вход, пауза после неверных вводов (+ сообщение в мониторинг), таймаут по действиям, настройки,
 список разрешённого и middleware (off / log / enforce). Пароль в тестах свой: настоящий хэш в репозитории, слова нет нигде."""
+import re
+from pathlib import Path
+
 import pytest
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
@@ -223,6 +226,73 @@ def test_broken_settings_file_falls_back(tmp_path, clock):
 ])
 def test_oper_allowed(method, path, query, ok):
     assert A.oper_allowed(method, path, query) is ok
+
+
+# ---------- рамки зон КЗ в мультипросмотре: оператору только чтение ----------
+
+APP_PY = Path(__file__).resolve().parent.parent / "app.py"
+_ROUTE = re.compile(r'@app\.(get|post|put|delete|patch)\("(/api/motion/[^"]*)"')
+
+
+def test_oper_cannot_write_motion_zones():
+    """Любая ручка /api/motion/ с записью (POST/PUT/DELETE/PATCH) для Опер закрыта; чтение конфига зон открыто."""
+    routes = _ROUTE.findall(APP_PY.read_text(encoding="utf-8"))
+    writes = [(m.upper(), p) for m, p in routes if m != "get"]
+    assert ("PUT", "/api/motion/config") in writes and ("POST", "/api/motion/vision") in writes
+    for method, path in writes:
+        assert A.oper_allowed(method, path, "") is False, (method, path)
+    assert A.oper_allowed("GET", "/api/motion/config", "") is True
+    assert A.oper_allowed("GET", "/api/motion/state", "") is True
+
+
+def test_enforce_oper_motion_zones_403_kip_ok(au):
+    """В enforce оператор получает 403 на запись зон и разметку; КИП проходит."""
+    au.save_settings({"mode": "enforce"})
+    app = make_app(au)
+
+    @app.put("/api/motion/config")
+    def put_cfg():
+        return {"ok": 1}
+
+    @app.post("/api/motion/vision")
+    def vision():
+        return {"ok": 1}
+
+    @app.get("/api/motion/config")
+    def get_cfg():
+        return {"cameras": []}
+
+    c = TestClient(app)
+    c.get("/")
+    assert c.get("/api/motion/config").status_code == 200
+    for r in (c.put("/api/motion/config", json={}), c.post("/api/motion/vision", json={})):
+        assert r.status_code == 403 and r.headers["x-need-role"] == "kip"
+    au.login(tok_of(c), TEST_PASSWORD, "ip")
+    assert c.put("/api/motion/config", json={}).status_code == 200
+    assert c.post("/api/motion/vision", json={}).status_code == 200
+
+
+# ---------- /multi: клиент знает роль и не даёт править зоны ----------
+
+MULTI_JS = Path(__file__).resolve().parent.parent / "page" / "static" / "js" / "multi"
+MULTI_HTML = Path(__file__).resolve().parent.parent / "page" / "multi.html"
+
+
+def test_multi_client_guards_zone_editing_for_oper():
+    """Страж роли стоит на всех входах правки: перетаскивание на кадре, коммит, правка, разметка, включение КЗ."""
+    motion = (MULTI_JS / "10-motion.js").read_text(encoding="utf-8")
+    dock = (MULTI_JS / "11-motion-dock.js").read_text(encoding="utf-8")
+    assert "dataset.role !== 'kip'" in motion
+    assert motion.count("mvReadOnly()") >= 5                # радиус вала, кружок: мышь, перенос, переименование
+    for sig in ("function mdCommit() {", "function mdEdit(mutate, rerender) {", "function openMarkModal(kind, opts) {",
+                "async function mdSetEnabled(serial, want, onFail) {"):
+        i = dock.index(sig)
+        assert "mvReadOnly()" in dock[i:i + 400], sig
+    assert "addEventListener('mvs-role'" in dock            # смена режима без перезагрузки
+    html = MULTI_HTML.read_text(encoding="utf-8")
+    for tag in ('id="mdMark"', 'id="mdRec"', 'id="mdLead"', 'data-md-tab="plc"', 'data-md-tab="config"'):
+        i = html.index(tag)
+        assert "data-kip" in html[html.rfind("<", 0, i):i], tag
 
 
 # ---------- middleware на мини-приложении ----------

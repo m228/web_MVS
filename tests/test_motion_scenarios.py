@@ -290,7 +290,7 @@ const ctx = {
   document: { getElementById: el, querySelectorAll: (q) => (q.includes('#geZones') ? checked : q.includes('#mdGe input') ? fields : []), querySelector: () => null },
   setTimeout: () => 0, clearTimeout() {}, confirm: () => true, alert() {},
   state: { cameras: [] }, MV: { online: true, dockOpen: true, cfg: { modbus: {}, cameras: [cam], scenarios: [] }, states: {} },
-  focusedSource: () => null, mvCam: (id) => ctx.MV.cfg.cameras.find((c) => c.id === id), escapeHtml: (s) => String(s),
+  mvReadOnly: () => false, focusedSource: () => null, mvCam: (id) => ctx.MV.cfg.cameras.find((c) => c.id === id), escapeHtml: (s) => String(s),
   ggIs: () => false, lvGroup: () => null, mdSndGroup: () => null, saveView() {}, setCapLine() {}, drawAllMotionTiles() {}, shPairsOfCamera: () => [],
 };
 vm.createContext(ctx);

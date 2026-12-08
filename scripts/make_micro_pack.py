@@ -46,6 +46,25 @@ def scale(o, f):
     return o
 
 
+BLUR_MIN = 8.0          # cv_analyzer.DEFAULTS["blur_min"]: дисперсия лапласиана ниже — кадр смазан, качество «низкое»
+
+
+def defocus(im):
+    """Учебная расфокусировка: настоящих смазанных кадров в данных нет (blur 35–84 при пороге 8), поэтому для экзамена кадр размываем,
+    пока та же мера, что у приложения (дисперсия лапласиана), не опустится ниже порога. Возвращает (картинка, её blur)."""
+    import cv2
+    import numpy as np
+    from PIL import Image
+    arr = np.asarray(im)
+    sigma = 4.0
+    while True:
+        out = cv2.GaussianBlur(arr, (0, 0), sigma)
+        score = float(cv2.Laplacian(cv2.cvtColor(out, cv2.COLOR_RGB2GRAY), cv2.CV_64F).var())
+        if score < BLUR_MIN * 0.6 or sigma > 40:
+            return Image.fromarray(out), round(score, 1)
+        sigma *= 1.3
+
+
 def anon(text: str, serial: str) -> str:
     return text.replace(serial, FAKE_SERIAL)
 
@@ -58,6 +77,7 @@ def main() -> int:
     ap.add_argument("out")
     ap.add_argument("--frames", type=int, default=2)
     ap.add_argument("--width", type=int, default=1000)
+    ap.add_argument("--blur-idx", default="", help="номера проб (с нуля) для учебной расфокусировки, через запятую; в meta.json попадают как exam.bad_focus")
     a = ap.parse_args()
     from PIL import Image
 
@@ -68,6 +88,7 @@ def main() -> int:
     if not names:
         print("проб в этом промежутке нет")
         return 1
+    blur_names = {names[int(x)] for x in a.blur_idx.split(",") if x.strip()}
     stage = Path(tempfile.mkdtemp(prefix="micro_stage_"))
     try:
         sd = stage / "cv_results" / serial
@@ -77,19 +98,27 @@ def main() -> int:
             r = json.loads((src / "result.json").read_text(encoding="utf-8"))
             r["frames"] = r.get("frames", [])[:a.frames]
             factor = 1.0
+            bad = n in blur_names
             for i in range(min(a.frames, len(r["frames"]))):
                 im = Image.open(src / ("frame_%d.png" % i)).convert("RGB")
+                if bad:
+                    im, score = defocus(im)
+                    fs = r["frames"][i].setdefault("summary", {})
+                    fs["blur"], fs["quality"] = score, "low"
                 factor = min(1.0, a.width / im.width)
                 if factor < 1.0:
                     im = im.resize((a.width, round(im.height * factor)), Image.LANCZOS)
                 im.save(dst / ("frame_%d.jpg" % i), "JPEG", quality=72, optimize=True)
                 r["frames"][i]["overlay"] = "frame_%d.jpg" % i
-                o = json.loads((src / ("objects_%d.json" % i)).read_text(encoding="utf-8")) if (src / ("objects_%d.json" % i)).is_file() else []
+                o = json.loads((src / ("objects_%d.json" % i)).read_text(encoding="utf-8")) if (src / ("objects_%d.json" % i)).is_file() and not bad else []
                 (dst / ("objects_%d.json" % i)).write_text(json.dumps(scale(o, factor), ensure_ascii=False), encoding="utf-8")
                 if i == 0:
                     t = im.copy()
                     t.thumbnail((240, 240))
                     t.save(dst / "thumb.jpg", "JPEG", quality=80)
+            if bad:         # кадры смазаны: приложение само ставит «качество: низкое» (blur ниже blur_min), контуров на смазанном кадре нет
+                r["summary"]["quality"] = "low"
+                r["summary"]["blur"] = round(sum(f["summary"]["blur"] for f in r["frames"] if f.get("summary", {}).get("blur") is not None) / max(1, sum(1 for f in r["frames"] if f.get("summary", {}).get("blur") is not None)), 1)
             r["fracture"] = scale(r.get("fracture"), factor)
             (dst / "result.json").write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
         # база: только журнал и режимы автомата за варку
@@ -98,6 +127,9 @@ def main() -> int:
         c = sqlite3.connect(db_path)
         t0 = c.execute("select min(t) from journal where serial=? and ts>=? and ts<=?", (serial, a.first, a.last)).fetchone()[0]
         t1 = c.execute("select max(t) from journal where serial=? and ts>=? and ts<=?", (serial, a.first, a.last)).fetchone()[0]
+        if t0 is None or t1 is None:        # журнал за эти пробы уже подчищен: время берём из имён папок, строки журнала приложение допишет само из кадров (cv_store._hist_backfill)
+            import cv_store as _cs
+            t0, t1 = _cs._ts_epoch(names[0]), _cs._ts_epoch(names[-1])
         c.execute("delete from journal where not (serial=? and ts>=? and ts<=?)", (serial, a.first, a.last))
         for tbl in ("fracture_edits", "changes", "model_checks", "boil_hidden"):
             try:
@@ -123,6 +155,8 @@ def main() -> int:
 
         out = {}
         out["meta.json"] = {"probes": names, "serial": FAKE_SERIAL, "t0": t0, "t1": t1}
+        if blur_names:
+            out["meta.json"]["exam"] = {"bad_focus": sorted(blur_names), "synthetic_blur": True}
         html = (ROOT / "page" / "microscope.html").read_text(encoding="utf-8")
         names_all = sorted(set(re.findall(r'<input type="checkbox" value="([a-z0-9_]+)"', html[html.index('id="cvSeries"'):])))
         out["trend.json"] = cv_store.trend_range(serial, t0 - 60, t1 + 60, series=names_all, limit=5000)

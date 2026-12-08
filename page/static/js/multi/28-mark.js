@@ -90,6 +90,7 @@ function mdMarkPoint(event) {
 function mdMarkKindOf(kind) { return kind === true || kind === 'rods' ? 'rods' : kind === 'glass' || kind === 'juice' || kind === 'gauge' || kind === 'belt' ? kind : 'zone'; }   // false/событие click → зона
 
 function openMarkModal(kind, opts) {                      // opts: { camera, replace } — «разметить заново» из карточки уровнемера (в том числе из общего вида)
+  if (mvReadOnly()) return;                               // «Оператор»: окно разметки не открывается
   const own = opts && opts.camera ? mvCam(opts.camera) : null;
   const { source, cam } = own ? { source: state.cameras.find((q) => q.serial === own.id) || { serial: own.id, label: own.name }, cam: own } : mdCamera();
   if (!source || !cam || !cam.enabled) return;

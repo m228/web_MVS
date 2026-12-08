@@ -32,6 +32,7 @@
     return '';
   }
   const toRef = (pts, fs) => pts.map((p) => [p[0] * FW / fs[0], p[1] * FH / fs[1]]);
+  UI.belt = { REF, problem: quadProblem, toRef };       // тот же эталон ленты нужен экзамену по КЗ
 
   const zone = () => { const c = cam(); return c ? c.zones.find((z) => z.type === 'belt') || null : null; };
   const key = () => (zone() ? UI.CAM + '-' + zone().id : '');

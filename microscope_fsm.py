@@ -57,6 +57,19 @@ OT_RELEASE_UM = 500         # тревога снимается, когда вс
 OT_STOP_EVERY_TICKS = 5     # пока выше порога — повтор «Стоп М1» (команда стоп в очередь прошивки не встаёт)
 OT_STOP_MAX = 40            # не больше стопов за один заход
 OT_REALERT_SEC = 300.0      # повтор тревоги, пока датчик всё ещё выше порога
+# защита от «ухода в ноль»: плата сама уводит голову М1 к стеклу при нормальной цели в 1253 (данные 07.12: 600 мкм -> 0 за 0,3 с,
+# цель в регистре не менялась). Расчётная резко упала к стеклу при цели выше ZG_TARGET_UM (или в пробе стоит у стекла ZG_HOLD_TICKS) ->
+# «Стоп М1», проба сорвана, тревога high; повтор за ZG_REPEAT_SEC -> Авария до ручного сброса. «Поиск 0» не запускаем (решение Макса 08.12).
+ZG_TARGET_UM = 300          # цель М1 выше этого — «далеко от стекла»
+ZG_GLASS_UM = 50            # расчётная не выше — у стекла
+ZG_ENC_UM = 200             # и энкодер не выше (на нуле он «пилит» до ~120)
+ZG_DROP_UM = 200            # падение расчётной за окно не меньше (ход к стеклу, а не стоянка)
+ZG_WINDOW_TICKS = 10        # окно падения (1 с при такте 100 мс)
+ZG_HOLD_TICKS = 30          # в пробе (подвод/выдержка) стоит у стекла столько тактов подряд — тоже уход (3 с)
+ZG_REARM_UM = 200           # после срабатывания ждём, пока голова отойдёт от стекла выше этого
+ZG_REPEAT_SEC = 3600.0      # второй уход за этот срок — Авария
+ZG_STOP_EVERY_TICKS = 5     # повтор «Стоп М1» (очередь прошивки может держать старый goto)
+ZG_STOP_MAX = 3
 CAL_ATTEMPTS = 3          # «Поисков 0» подряд, пока на отводе не сойдётся
 CAL_FAR_TOL_UM = 100      # на отводе: |датчик − энкодер| и |датчик − расчётная| не больше, иначе повтор «Поиска 0»
 CAL_STILL_TICKS = 15      # «мотор стоит»: расчётная и энкодер не сдвинулись больше 10 мкм за 1,5 с
@@ -268,6 +281,14 @@ class MicroscopeFSM:
         self._ot_ticks = 0
         self._ot_stops = 0
         self._ot_alert_t = 0.0
+
+        # защита от ухода в ноль (см. ZG_*): m1_zero_guard в конфиге, по умолчанию вкл.
+        self._zg_on = bool(config.get("m1_zero_guard", True))
+        self._zg_hist = deque(maxlen=ZG_WINDOW_TICKS + 1)
+        self._zg_armed = True
+        self._zg_hold = 0
+        self._zg_last_t = None
+        self._zg_stops = 0
 
         # автокалибровка нуля М1 (раз в every_n варок на пропарке — стадия 11)
         ac = config.get("autocal", {}) or {}
@@ -695,6 +716,75 @@ class MicroscopeFSM:
             with self._lock:
                 if not self.manual and not self._fault:
                     self._raise_fault("М1 ушёл за %d мкм — послан «Стоп М1»" % lim)
+
+    def _zero_guard(self, pos1, pos_enc):
+        """Голова М1 ушла к стеклу при далёкой цели -> «Стоп М1», срыв пробы, тревога (Авария при повторе за час).
+        Молчит в ручном, во время калибровки, в аварии и после своей команды «Поиск 0/Ноль/Дом» (plate.glass_expected_until).
+        Вызывается ВНЕ лока."""
+        if not self._zg_on or not isinstance(pos1, (int, float)) or isinstance(pos1, bool):
+            return
+        with self._lock:
+            skip = self.manual or self._cal_active or self._fault
+            target, mode = self.m1_sp, self.mode
+        expect = time.monotonic() < getattr(self.plate, "glass_expected_until", 0.0)
+        if skip or expect:
+            self._zg_hist.clear()
+            self._zg_hold = 0
+            return
+        hist = self._zg_hist
+        hist.append(pos1)
+        glass = pos1 <= ZG_GLASS_UM and (pos_enc is None or pos_enc <= ZG_ENC_UM)
+        if pos1 > ZG_REARM_UM:
+            self._zg_armed = True
+        if not glass or target < ZG_TARGET_UM:
+            self._zg_hold = 0
+            return
+        self._zg_hold = self._zg_hold + 1 if mode in (22, 23) else 0
+        if not self._zg_armed:
+            return
+        drop = max(hist) - pos1
+        if drop < ZG_DROP_UM and self._zg_hold < ZG_HOLD_TICKS:
+            return
+        self._zero_react(pos1, pos_enc, target, mode, drop)
+
+    def _zero_react(self, pos1, pos_enc, target, mode, drop):
+        self._zg_armed = False
+        self._zg_hold = 0
+        self._zg_hist.clear()
+        now = time.monotonic()
+        connected = self.plate.status.get("connected", False)
+        try:
+            self.plate.motor_stop(1)
+            self.plate.motor_steps(1, 0)           # снять висящий флаг «Поиска 0»
+        except Exception as e:
+            log_event("microscope_fsm", "Не удалось послать «Стоп М1» при уходе в ноль", "error", {"error": str(e)})
+        self._zg_stops = 1
+        with self._lock:
+            repeat = self._zg_last_t is not None and now - self._zg_last_t < ZG_REPEAT_SEC
+            self._zg_last_t = now
+            stage = self.stage
+            if mode in (20, 21, 22, 23, 24):         # проба на стекле негодна: срываем шаг, клапаны закрываем
+                self.mode = 0
+                self.t = 0
+                self.cw0 = False
+                self.cw1 = False
+                self._photo_request = False
+            if repeat or not connected:
+                why = "повторный уход за %d мин" % (ZG_REPEAT_SEC // 60) if repeat else "нет связи с платой"
+                self._raise_fault("М1 ушёл в ноль (%s) — автомат остановлен, нужен ручной сброс" % why)
+                action = "АВАРИЯ (%s)" % why
+            else:
+                action = "проба сорвана"
+        text = "М1 ушёл к стеклу при цели %d мкм (расчётная %d, энкодер %s, падение %d мкм, шаг %s) — «Стоп М1», %s" % (
+            target, round(pos1), "—" if pos_enc is None else round(pos_enc), round(drop), STEP_NAMES.get(mode, mode), action)
+        data = {"target_um": target, "calc": pos1, "enc": pos_enc, "drop_um": drop, "mode": mode, "stage": stage,
+                "repeat": repeat}
+        log_event("microscope_fsm", text, "error", data)
+        try:
+            import sysmon
+            sysmon.report("m1_zero", "high", text, data)
+        except Exception as e:
+            log_event("microscope_fsm", "Тревога об уходе М1 в ноль не отправлена", "warn", {"error": str(e)})
 
     def _raise_fault(self, msg):
         """Авария (вызывается ПОД локом): стоп цикла + авто-цикла + аварийный стоп моторов.
@@ -1322,6 +1412,7 @@ class MicroscopeFSM:
 
         # защита от убегания М1 — первой, до любой логики: работает всегда (авто, ручной, калибровка)
         self._overtravel_guard(pos1, pos_enc, pos1_ai)
+        self._zero_guard(pos1, pos_enc)
 
         with self._lock:
             # 0) подтверждение перехода из ручного: фронт входа стадии в рабочую зону (3..9),

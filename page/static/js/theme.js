@@ -20,7 +20,7 @@
   let running = false;
 
   function normalizeTheme(theme) {
-    return THEMES.some((item) => item.id === theme) ? theme : 'light';
+    return THEMES.some((item) => item.id === theme) ? theme : 'dark';   // тёмная — первичная, пока человек не выбрал другую
   }
 
   function isSeason(date) {
@@ -41,7 +41,7 @@
 
   function getUsualTheme() {
     const theme = normalizeTheme(read(STORAGE_KEY));
-    return theme === 'ny' ? 'light' : theme;
+    return theme === 'ny' ? 'dark' : theme;
   }
 
   function resolveTheme(date = new Date()) {

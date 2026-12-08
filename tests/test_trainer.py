@@ -288,3 +288,32 @@ def test_single_camera_lessons_have_no_second_camera(tmp_path, pack):
         c.post("/trainer/start", json={"clips_dir": str(pack), "lesson": "zone"})
         assert [x["id"] for x in app.state.trainer.mgr.cfg["cameras"]] == ["rtsp_train"]
         assert c.get("/trainer/camera_state", params={"camera": "rtsp_train_up"}).status_code == 400
+
+
+def test_belt_lesson_shows_seconds_and_percent_by_group_scale():
+    """Урок ленты: секунды (шкала 60) и проценты (шкала 100) ученик ставит сам в редакторе вычисления; нужные узлы есть на странице."""
+    base = ROOT / "page" / "static" / "js"
+    lesson = (base / "trainer" / "lesson-belt.js").read_text(encoding="utf-8")
+    scripts = "".join(p.read_text(encoding="utf-8") for p in (base / "multi").glob("*.js"))
+    assert "scaleStep(100," in lesson and "scaleStep(60," in lesson
+    for piece in ('id="geScale"', 'data-f="edit"', 'id="md-gr-${k}"', "data-zt=\"gr-${k}\"", "MD.open['gr-' + k]", 'id="mdGe"', 'data-f="ok"'):
+        assert piece in scripts, piece
+    assert "geScale" in lesson and "'gr-'" in lesson and "MD.editGrp" in lesson
+
+
+def test_belt_clip_names_agree_between_service_and_pack():
+    """Новый ролик ленты: имя файла меняют в двух местах (motion_trainer.LESSONS и trainer_api.PACK) и пересобирают манифест; здесь они не должны разойтись."""
+    in_service = set(motion_trainer.LESSONS["belt"]["clips"].values())
+    assert in_service == set(trainer_api.PACK["belt"])
+    manifest = json.loads((ROOT / "page" / "static" / "trainer-pack.json").read_text(encoding="utf-8"))
+    assert in_service <= set(manifest["files"])
+
+
+def test_glass_card_is_a_soon_stub_after_gauge():
+    src = (ROOT / "page" / "static" / "js" / "trainer" / "lessons.js").read_text(encoding="utf-8")
+    sections = src.split("TRAINER_SECTIONS")[1]
+    order = re.findall(r"id: '([a-z]+)'", sections)
+    assert order.index("glass") == order.index("gauge") + 1
+    glass = next(l for l in sections.splitlines() if "id: 'glass'" in l)
+    assert "chapter: 2" in glass and "ready" not in glass and "Скоро" in glass
+    assert "!s.ready ? 'Скоро'" in (ROOT / "page" / "trainer.html").read_text(encoding="utf-8")

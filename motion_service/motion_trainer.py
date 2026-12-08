@@ -48,6 +48,9 @@ LESSONS = {
     # урок «ПЛК и сценарии»: та же лента, но сценарии из интерфейса работают и пишут в тестовый контроллер
     "plc": {"clips": {"empty": "belt_empty.mp4", "still": "belt_still.mp4", "move": "belt_move.mp4"}, "start": "move", "zones": ("belt",), "camera": (),
             "groups": ("worktimer",), "plc": True},
+    # экзамен «КЗ и мультипросмотр»: тот же набор, что у «ПЛК и сценариев» (лента + тестовый контроллер)
+    "examkz": {"clips": {"empty": "belt_empty.mp4", "still": "belt_still.mp4", "move": "belt_move.mp4"}, "start": "move", "zones": ("belt",), "camera": (),
+               "groups": ("worktimer",), "plc": True},
 }
 
 

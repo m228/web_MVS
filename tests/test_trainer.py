@@ -338,6 +338,19 @@ def test_shafts_are_two_sections_part_two_locked_until_part_one():
     assert "lesson === 'shafts2'" in (base / "sandbox.js").read_text(encoding="utf-8")                  # у обеих частей две учебные камеры
 
 
+def test_shafts_pipette_step_follows_the_modal_and_explains_autocal():
+    """Шаг «Покажите метки»: пока открыто окно пипетки, подсказка идёт по окну (метка → «готово»), а не по кнопке под ним; шаг не засчитывается под открытым окном.
+    Окно в тренажёре само включает стоп-кадр, обводит метку и подставляет цвет второму валу; про автоподгонку сказано, что на заводе нужно ~5 минут."""
+    base = ROOT / "page" / "static" / "js"
+    one = (base / "trainer" / "lesson-shafts.js").read_text(encoding="utf-8")
+    two = (base / "trainer" / "lesson-shafts2.js").read_text(encoding="utf-8")
+    ui = (base / "multi" / "16-shafts.js").read_text(encoding="utf-8")
+    assert "pipOpen() ? pipTarget(id)" in one and "&& !pipOpen()" in one and "pipOpen() ? pipTarget(DOWN)" in two and "&& !pipOpen()" in two
+    assert "не меньше примерно 5 минут" in one and "до 30 секунд" in one
+    assert "is-trainer" in ui and "стоп-кадр включён: метка не крутится" in ui and "data-pipring" in ui and "shPipAutoTip" in ui
+    assert "sh-pipov__ring" in (ROOT / "page" / "static" / "style.css").read_text(encoding="utf-8")
+
+
 def test_plc_lesson_test_controller_takes_only_its_own_host():
     """Урок «ПЛК и сценарии»: тестовый контроллер принимает записи в память, любой другой адрес закрыт, выходы чистятся от номера ПЛК."""
     import motion_trainer as mt

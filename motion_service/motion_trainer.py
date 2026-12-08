@@ -24,6 +24,8 @@ CAMERA_UP = "rtsp_train_up"       # урок «Валы»: вторая каме
 CLIENT_URL = "training://lesson"  # что видит интерфейс вместо пути к ролику
 IDLE_S = 900.0                    # страницу закрыли и забыли — учебный движок гаснет сам
 MAX_ZONES = 12
+# подгонка валов в уроке: запись короче боевой (там 150 с), чтобы ученик не ждал; вырезы берём вдвое чаще, чтобы кадров хватило
+AUTOCAL_SECONDS, AUTOCAL_MIN_SECONDS, AUTOCAL_REC_STEP, AUTOCAL_MIN_FRAMES = 30, 10, 0.5, 25
 # урок: ролики, с какого начинать, какие зоны разрешены и какие настройки камеры (кроме зон) берутся из интерфейса
 LESSONS = {
     "zone": {"clips": {"still": "kiln_still.mp4", "move": "kiln_move.mp4"}, "start": "move", "zones": ("motion", "presence"), "camera": ()},
@@ -337,12 +339,13 @@ class Trainer:
         if LESSONS[self.lesson].get("shafts"):
             self._shafts = clean_shafts(cfg)
 
-    def autocal_start(self, cam: str, seconds: float) -> dict:
-        """Подгонка валов на учебной камере; применить результат — отдельно."""
+    def autocal_start(self, cam: str, seconds: float = AUTOCAL_SECONDS) -> dict:
+        """Подгонка валов на учебной камере; применить результат — отдельно. Запись короткая (по умолчанию 30 с, в бою 150), кадры чаще."""
         with self._lock:
             self.worker(cam)
             try:
-                return self.manager().autocal_start(cam, [], seconds)
+                return self.manager().autocal_start(cam, [], seconds or AUTOCAL_SECONDS, min_seconds=AUTOCAL_MIN_SECONDS,
+                                                    rec_step=AUTOCAL_REC_STEP, min_frames=AUTOCAL_MIN_FRAMES)
             except KeyError:
                 raise ValueError("нет такой учебной камеры: %s" % cam)
             except RuntimeError as e:

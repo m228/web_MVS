@@ -946,7 +946,8 @@ function mdDrawShaftChart(id) {
 
 // ---- автоподгонка валов: запись вращения (≈2 оборота) → подбор цветов, оси и радиуса → «было → стало» → «Применить» ----
 // Считает сервис движения (motion_autocal.py); тут кнопка, ход, результат. Результат — предложение: настройки меняются только по «Применить».
-const SHAC = { data: {}, at: {}, busy: {}, sec: 150 };
+const SHAC_MIN = window.TRAINER ? 10 : 75;                         // в тренажёре запись короче (по умолчанию 30 с), в бою 150 с
+const SHAC = { data: {}, at: {}, busy: {}, starting: {}, sec: window.TRAINER ? 30 : 150 };
 const shAcRunning = (d) => !!d && ['starting', 'recording', 'tuning'].includes(d.state);
 
 function mdAutocalHtml() {
@@ -959,7 +960,7 @@ function mdAutocalHtml() {
         <span class="md-lbl" title="Ниже этой видимости палки за 30 минут — подгонка запускается сама">порог, %</span>${mdNum(`data-md="shac" data-cam="${k}" data-f="watchpct"`, w.min_pct, 'min="50" max="100" step="1"')}
         <a class="net-hint" href="/api/motion/autocal/report?camera=${k}" target="_blank" rel="noopener" title="Видимость палок днём и ночью, проверка текущих настроек на снимках, история подгонок">отчёт день / ночь</a></div>
       <div class="md-zone__row"><b>${escapeHtml(c.name)}</b>${mdIpTag(c.url)}<span class="md-sp"></span>
-        <span class="md-lbl" title="Сколько секунд записывать вращение. Вал делает оборот примерно за 75 с; от 75 до 300 с">запись, с</span>${mdNum(`data-md="shac" data-cam="${k}" data-f="sec"`, SHAC.sec, 'min="75" max="300" step="15"')}
+        <span class="md-lbl" title="Сколько секунд записывать вращение. ${window.TRAINER ? 'В обучении хватает короткой записи: от 10 до 300 с' : 'Вал делает оборот примерно за 75 с; от 75 до 300 с'}">запись, с</span>${mdNum(`data-md="shac" data-cam="${k}" data-f="sec"`, SHAC.sec, `min="${SHAC_MIN}" max="300" step="${window.TRAINER ? 5 : 15}"`)}
         <button type="button" class="btn-secondary md-x" data-md="shac" data-cam="${k}" data-f="start" title="Записать вращение палок и подобрать цвета, центр и радиус">Подогнать валы</button></div>
       <div data-shacst="${k}"></div></div></div>`;
   }).join('');
@@ -1024,7 +1025,7 @@ function shAcPaintAll() {
 
 async function mdOnShAc(t) {
   const cam = t.dataset.cam, f = t.dataset.f;
-  if (f === 'sec') { SHAC.sec = shClamp(parseInt(t.value, 10) || 150, 75, 300); t.value = SHAC.sec; return; }
+  if (f === 'sec') { SHAC.sec = shClamp(parseInt(t.value, 10) || SHAC.sec, SHAC_MIN, 300); t.value = SHAC.sec; return; }
   if (f === 'watch' || f === 'watchpct') {                    // сторож подгонки: настройка камеры (сохраняется вместе с конфигом КЗ)
     const c = mvCam(cam);
     if (!c) return;
@@ -1037,13 +1038,24 @@ async function mdOnShAc(t) {
     return;
   }
   if (f === 'start') {
-    if (MV.dirty) { clearTimeout(MD.saveTimer); await mdFlush(); }
-    const r = await mvJson('/api/motion/autocal', { camera: cam, zones: [], seconds: SHAC.sec });
-    SHAC.data[cam] = r && r.error ? { state: 'error', error: r.error } : r;
-    SHAC.at[cam] = Date.now();
-    shAcPaint(cam);
+    if (SHAC.starting[cam] || shAcRunning(SHAC.data[cam])) return;        // двойной клик: запрос уже ушёл, идёт задание — второе не плодим
+    SHAC.starting[cam] = true;
+    try {
+      if (MV.dirty) { clearTimeout(MD.saveTimer); await mdFlush(); }
+      const r = await mvJson('/api/motion/autocal', { camera: cam, zones: [], seconds: SHAC.sec });
+      if (r && r.error) {                                                  // «уже идёт» и прочие отказы: не затираем картину ошибкой, а спрашиваем сервис, что идёт на самом деле
+        SHAC.data[cam] = { state: 'error', error: r.error };
+        shAcPaint(cam);
+        if (/уже идёт|HTTP 409/.test(r.error)) {
+          await Promise.all([...document.querySelectorAll('[data-shac]')].map((b) => shAcRefresh(b.dataset.shac, true)));
+          if (!shAcRunning(SHAC.data[cam])) { SHAC.data[cam] = { state: 'error', error: r.error }; shAcPaint(cam); }      // идёт задание другой камеры: у неё теперь видна «Отмена», а тут причина отказа
+        }
+      } else { SHAC.data[cam] = r; shAcPaint(cam); }
+      SHAC.at[cam] = Date.now();
+    } finally { SHAC.starting[cam] = false; }
   } else if (f === 'cancel') {
     await mvJson('/api/motion/autocal/cancel', { camera: cam });
+    SHAC.busy[cam] = false;                                                // опрос мог зависнуть на ответе «идёт» — отмена должна сразу показаться
     shAcRefresh(cam, true);
   } else if (f === 'apply') {
     if (!confirm('Записать найденные настройки (ось, радиус, цвета) в зоны камеры? Прежний конфиг останется в резервной копии (data\\backups).')) return;

@@ -237,3 +237,85 @@ def test_manager_camera_writes_each_plc_and_applies_plc_settings_live(tmp_path):
     again = srv.Manager(tmp_path, capture_factory=lambda *a: DeadCap(), client_factory=lambda h, p: Client(h), keep_days=0)
     again.load()
     assert again.cfg["cameras"][0]["zones"][1]["out"]["plc"] == 2
+
+
+# ───────────────────────────── несколько получателей у сценария («+») ─────────────────────────────
+def _sc(**over):
+    sc = {"id": "s1", "name": "уровень", "rule": "or", "sources": [], "out": {"kind": "holding", "address": 1}}
+    sc.update(over)
+    return sc
+
+
+def _runner(cfg, links):
+    ms = pytest.importorskip("motion_scenarios")
+
+    class Mgr:
+        workers: dict = {}
+
+    Mgr.cfg, Mgr.links = cfg, links
+    return ms.ScenarioRunner(Mgr())
+
+
+def test_scenario_without_extra_outs_is_unchanged():
+    cfg = me.normalize_config(config(scenarios=[_sc()]))
+    assert "outs_extra" not in cfg["scenarios"][0]
+    assert me.normalize_config(cfg) == cfg and me.to_disk(cfg)["scenarios"] == cfg["scenarios"]
+    cfg = me.normalize_config(config(scenarios=[_sc(outs_extra=[])]))
+    assert "outs_extra" not in cfg["scenarios"][0]
+
+
+def test_extra_outs_normalize_and_are_checked():
+    extra = [{"kind": "holding", "address": 5, "plc": 2},
+             {"kind": "holding", "address": 7, "modbus": {"host": " c ", "port": "1502", "device_id": ""}}, {"kind": ""}]
+    cfg = me.normalize_config(config(scenarios=[_sc(outs_extra=extra)]))
+    got = cfg["scenarios"][0]["outs_extra"]
+    assert got == [{"kind": "holding", "address": 5, "plc": 2}, {"kind": "holding", "address": 7, "modbus": {"host": "c", "port": 1502}}]
+    assert me.normalize_config(cfg) == cfg                       # повторная нормализация ничего не меняет
+    me.check_plc_refs(cfg)
+    with pytest.raises(ValueError, match="только в регистр"):    # уровнемер / номер уровня — только регистр, и у каждого получателя
+        me.normalize_config(config(scenarios=[_sc(rule="level", outs_extra=[{"kind": "coil", "address": 3}])]))
+    bad = me.normalize_config(config(scenarios=[_sc(outs_extra=[{"kind": "holding", "address": 5, "plc": 9}])]))
+    with pytest.raises(ValueError, match="ПЛК 9"):
+        me.check_plc_refs(bad)
+    with pytest.raises(ValueError):
+        me.normalize_config(config(scenarios=[_sc(outs_extra=[{"kind": "holding", "address": 5, "modbus": {"port": 0}}])]))
+
+
+def test_extra_outs_write_each_plc_with_own_status():
+    links = Recorder()
+    cfg = me.normalize_config(config(scenarios=[_sc(outs_extra=[
+        {"kind": "holding", "address": 5, "plc": 2},
+        {"kind": "holding", "address": 7, "modbus": {"host": "c", "port": 1502}}])]))
+    r = _runner(cfg, links)
+    r.tick(10.0)
+    assert sorted(links.log) == [("a", [(1, 0)]), ("b", [(5, 0)]), ("c", [(7, 0)])]
+    st = r.status["s1"]
+    assert st["ok"] is True and [o["ok"] for o in st["outs"]] == [True, True, True]
+    assert st["outs"][2]["target"] == "c:1502 · 1"
+    r.tick(10.01)                                               # значение то же и период не вышел — не пишем заново
+    assert len(links.log) == 3
+
+
+def test_dead_extra_plc_does_not_delay_the_others():
+    links = Recorder(dead={"c"}, delay=2.0)
+    cfg = me.normalize_config(config(scenarios=[_sc(outs_extra=[{"kind": "holding", "address": 7, "modbus": {"host": "c"}}])]))
+    r = _runner(cfg, links)
+    t = time.monotonic()
+    r.tick(10.0)
+    r.tick(11.0)
+    assert time.monotonic() - t < 1.8
+    assert links.log == [("a", [(1, 0)])] * 2                    # живой получатель тех же значений пишется каждый период
+    time.sleep(1.7)
+    st = r.status["s1"]
+    assert [o["ok"] for o in st["outs"]] == [True, False] and st["ok"] is False and st["error"] == "нет связи"
+
+
+def test_each_range_of_extra_out_must_not_overlap():
+    cams = [{"id": "c", "url": "x", "zones": [zone(0), zone(1)]}]
+    each = _sc(id="e", rule="each", sources=[{"camera": "c", "zone": "z0"}, {"camera": "c", "zone": "z1"}],
+               out={"kind": "holding", "address": 300}, outs_extra=[{"kind": "holding", "address": 100}])
+    cfg = me.normalize_config(config(cameras=cams, scenarios=[each]))
+    with pytest.raises(ValueError, match="уже пишет"):          # 100–101 занято окном z0 (адрес 100) на общем ПЛК
+        me.check_each_outputs(cfg)
+    each["outs_extra"] = [{"kind": "holding", "address": 100, "plc": 2}]
+    me.check_each_outputs(me.normalize_config(config(cameras=cams, scenarios=[each])))

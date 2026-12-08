@@ -63,6 +63,8 @@
   }
 
   function go(i) {
+    const was = lesson.steps[S.i];
+    if (was && was.leave) { try { was.leave(); } catch (e) { /* уход с шага не должен ронять урок */ } }     // leave: снять то, что шаг включил в enter
     S.i = Math.max(0, Math.min(lesson.steps.length - 1, i));
     S.why = false;
     const s = step();
@@ -230,6 +232,7 @@
     if (S.dead) status = 'Тренажёр не работает: ' + S.dead;
     else if (S.busy) status = 'переключаю ролик…';
     else if (s.done) { try { status = S.passed.has(S.i) ? '' : (s.status ? s.status(c) : ''); } catch (e) { status = 'жду страницу…'; } }
+    else if (s.status) { try { status = s.status(c); } catch (e) { status = ''; } }                       // шаг без действия: строка состояния (например, «варка на паузе»)
     if (card.dataset.step !== String(S.i)) {                    // новый шаг: текст не подменяется рывком, а проявляется
       card.dataset.step = String(S.i);
       const body = q('.tr-body'), head = q('.tr-title');

@@ -187,6 +187,8 @@ class PlateClient:
             # голова М1 законно едет к стеклу/обнуляется — чёрный ящик не должен считать это «уходом в ноль»
             if str(m) == "1" and op in ("find_zero", "set_zero", "home_start", "home_end") and self._blackbox is not None:
                 self._blackbox.expect_glass()
+            if str(m) == "1" and op in ("find_zero", "set_zero", "home_start", "home_end"):
+                self.glass_expected_until = time.monotonic() + 60.0   # то же для защиты автомата от ухода в ноль
             self._write_motor_cmd_reg(m, code)
 
     def motor_goto(self, m, micrometers):

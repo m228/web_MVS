@@ -240,7 +240,7 @@ def test_lessons_reference_existing_page_elements_and_menu_order():
             assert attr.replace('="', '="') in html, (name, attr)
     sections = (base / "lessons.js").read_text(encoding="utf-8")
     order = re.findall(r"id: '([a-z]+)'", sections.split("TRAINER_SECTIONS")[1])
-    assert order[:6] == ["shapes", "zone", "pulp", "belt", "juice", "gauge"] and order[-1] == "exam"
+    assert order[:6] == ["shapes", "zone", "pulp", "belt", "plc", "juice"] and order[-1] == "exam"
 
 
 
@@ -309,14 +309,16 @@ def test_belt_clip_names_agree_between_service_and_pack():
     assert in_service <= set(manifest["files"])
 
 
-def test_glass_card_is_a_soon_stub_after_gauge():
+def test_menu_has_no_glass_card_and_shafts_are_one_card_with_two_buttons():
+    """«Стёкла уровня» убраны из меню (вернём, когда появятся ролики); обе части «Валов» рисуются одной карточкой с двумя кнопками."""
     src = (ROOT / "page" / "static" / "js" / "trainer" / "lessons.js").read_text(encoding="utf-8")
     sections = src.split("TRAINER_SECTIONS")[1]
-    order = re.findall(r"id: '([a-z]+)'", sections)
-    assert order.index("glass") == order.index("gauge") + 1
-    glass = next(l for l in sections.splitlines() if "id: 'glass'" in l)
-    assert "chapter: 2" in glass and "ready" not in glass and "Скоро" in glass
-    assert "!s.ready ? 'Скоро'" in (ROOT / "page" / "trainer.html").read_text(encoding="utf-8")
+    order = re.findall(r"id: '([a-z0-9]+)'", sections)
+    assert "glass" not in order and order.index("shafts2") == order.index("shafts") + 1
+    shafts2 = next(l for l in sections.splitlines() if "id: 'shafts2'" in l)
+    assert "joinTo: 'shafts'" in shafts2 and "requires" in shafts2
+    html = (ROOT / "page" / "trainer.html").read_text(encoding="utf-8")
+    assert "function joined(" in html and "tm-btns" in html and "!s.ready ? 'Скоро'" in html
 
 
 def test_shafts_are_two_sections_part_two_locked_until_part_one():

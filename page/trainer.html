@@ -58,6 +58,25 @@
         exam: '<path d="M9 4h6l1 2h3v15H5V6h3z"/><path d="M8.500 13.500l2.500 2.500 4.500-5"/>'
       };
       const icon = (id) => '<span class="tm-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[id] || ICONS.exam) + '</svg></span>';
+      // кнопка раздела: подпись, замок (requires), «скачать» — всё как у обычной карточки; part — приставка у склеенных разделов («Часть 1»)
+      function button(s, part) {
+        const L = lessons[s.id], need = L && L.need > 0, done = localStorage.getItem('mvs_trainer_done_' + s.id);
+        const rd = s.id in ready ? ready[s.id] : s.joinTo ? ready[s.joinTo] : false;       // склеенная часть без своей записи в статусе берёт готовность родителя
+        const get = s.ready && !rd && canGet && need;
+        const need1 = s.requires ? window.TRAINER_SECTIONS.find((x) => x.id === s.requires) : null;
+        const locked = !!(s.ready && need1 && !localStorage.getItem('mvs_trainer_done_' + need1.id));
+        const pre = part ? part + ' · ' : '';
+        const label = locked ? '🔒 ' + (part || '') + (part ? ' · ' : '') + 'сначала ' + (part ? 'часть 1' : need1.title) : !s.ready ? 'Скоро' : rd ? pre + (done ? 'Пройти ещё раз' : 'Начать') : get ? pre + 'Скачать · ' + mb(L.need) : pre + 'нет роликов';
+        const off = !((s.ready && !locked && (rd || get) && !busy));
+        return '<button type="button" data-id="' + s.id + '" data-act="' + (get ? 'get' : 'start') + '" class="btn ' + (s.ready ? 'btn-primary' : 'btn-secondary') + '"' + (off ? ' disabled' : '') + '>' + label + '</button>';
+      }
+      // два раздела одной карточкой (joinTo): заголовок группы и две кнопки в ряд
+      function joined(s, t, num) {
+        const d1 = localStorage.getItem('mvs_trainer_done_' + s.id), d2 = localStorage.getItem('mvs_trainer_done_' + t.id);
+        const locked = !!(t.ready && s.ready && !d1);
+        return '<section class="tm-item' + (s.ready ? '' : ' is-soon') + '">' + icon(s.id.replace(/\d+$/, '')) + '<h2><span class="tm-num">' + num + '</span>' + (s.group || s.title) + (d1 && d2 ? ' <span class="tm-done">✓ пройден</span>' : '') +
+          '</h2><p>' + s.note + ' ' + t.note + '</p><div class="tm-btns">' + button(s, 'Часть 1') + button(t, 'Часть 2') + '</div></section>';
+      }
       function card(s, num) {
         const done = localStorage.getItem('mvs_trainer_done_' + s.id);
         const L = lessons[s.id], need = L && L.need > 0;
@@ -73,10 +92,10 @@
       }
       function paintList() {
         $('lessons').innerHTML = window.TRAINER_CHAPTERS.map((c) => {
-          const rows = window.TRAINER_SECTIONS.filter((s) => s.chapter === c.id);
-          const passed = rows.filter((s) => s.ready && localStorage.getItem('mvs_trainer_done_' + s.id)).length, total = rows.filter((s) => s.ready).length;
+          const all = window.TRAINER_SECTIONS.filter((s) => s.chapter === c.id), rows = all.filter((s) => !s.joinTo);
+          const passed = all.filter((s) => s.ready && localStorage.getItem('mvs_trainer_done_' + s.id)).length, total = all.filter((s) => s.ready).length;
           return '<section class="tm-col card"><div class="tm-chapter"><h3>' + c.title + (total ? ' <span class="tm-count">' + passed + ' из ' + total + '</span>' : '') + '</h3><p>' + c.note + '</p></div>' +
-            '<div class="tm-list">' + rows.map((s, i) => card(s, c.id + '-' + (i + 1))).join('') + '</div></section>';
+            '<div class="tm-list">' + rows.map((s, i) => { const t = all.find((x) => x.joinTo === s.id); return t ? joined(s, t, c.id + '-' + (i + 1)) : card(s, c.id + '-' + (i + 1)); }).join('') + '</div></section>';
         }).join('');
       }
       function paintDownload(d) {

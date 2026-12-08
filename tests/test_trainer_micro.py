@@ -33,7 +33,7 @@ def pack(tmp_path):
     trend = {"from": 0, "to": 1, "t": [1000.0 + 90 * i for i in range(4)], "ts": PROBES, "boil": [1] * 4, "fines_um": [None] * 4, "phase": [None] * 4,
              "stage": [7] * 4, "substage": [None] * 4, "series": series}
     files = {
-        "meta.json": {"probes": PROBES, "serial": "TR-0001", "t0": 1000.0, "t1": 1270.0},
+        "meta.json": {"probes": PROBES, "serial": "TR-0001", "t0": 1000.0, "t1": 1270.0, "exam": {"bad_focus": [PROBES[1]]}},
         "trend.json": trend,
         "days.json": {"days": []},
         "archive.json": {"samples": [{"ts": ts, "stage": 7} for ts in reversed(PROBES)]},
@@ -85,6 +85,7 @@ def test_answers_show_only_probes_taken_so_far(pack):
     assert ask("cv/boils", k="3", offset="1") == {"boils": []}
     assert ask("micro/telemetry", k="2")["fsm"]["sv"] == 83.0 and ask("micro/telemetry", k="2")["plc"]["connected"]
     assert ask("micro/meta")["outlier"] == 2                                                   # выскочка по среднему размеру
+    assert ask("micro/meta")["bad_focus"] == [PROBES[1]]                                       # смазанные пробы экзамена
     assert ask("cv/nothing").status_code == 404
     assert ask("cv/thumb", k="3", ts="../../etc/passwd").status_code == 404
 
@@ -138,3 +139,39 @@ def test_exam_is_registered_and_hides_hints():
     assert ".tr-exam" in css and "#hintsBtn" in css
     js = (base / "js" / "trainer" / "lesson-micro.js").read_text(encoding="utf-8")
     assert "TRAINER_LESSONS.exam" in js and "exam: true" in js
+
+
+def test_exam_has_focus_and_odd_end_tasks():
+    js = (ROOT / "page" / "static" / "js" / "trainer" / "lesson-micro.js").read_text(encoding="utf-8")
+    exam = js[js.index("TRAINER_LESSONS.exam"):]
+    for key in ("probeAsk('focus'", "choiceAsk('trust'", "choiceAsk('svend'", "bad_focus", "stalled", "LIMIT = 7"):
+        assert key in exam, key
+    assert exam.count("Вопрос ") == 4
+
+
+def test_defocus_drops_blur_below_the_app_threshold():
+    import numpy as np
+    from PIL import Image
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import make_micro_pack
+    rng = np.random.default_rng(1)
+    im = Image.fromarray((rng.random((300, 400, 3)) * 255).astype("uint8"))
+    out, score = make_micro_pack.defocus(im)
+    assert score < make_micro_pack.BLUR_MIN and out.size == im.size
+
+
+def test_real_exam_pack_if_downloaded():
+    """Если набор на месте: в варке экзамена две смазанные пробы с «качество: низкое», а СВ в конце почти встал."""
+    path = ROOT / "data" / "training_pack" / "micro_c.zip"
+    if not path.is_file():
+        pytest.skip("набор не скачан")
+    z = zipfile.ZipFile(path)
+    meta = json.loads(z.read("meta.json"))
+    bad = meta.get("exam", {}).get("bad_focus", [])
+    assert len(bad) == 2 and meta["serial"] == "TR-0001"
+    for ts in bad:
+        r = json.loads(z.read("probes/%s/result.json" % ts))
+        assert r["summary"]["quality"] == "low" and all(f["summary"]["quality"] == "low" for f in r["frames"])
+    sv = [json.loads(z.read("probes/%s/result.json" % ts))["sv"] for ts in meta["probes"]]
+    assert sv[-1] - sv[-8] < 1 < sv[-9] - sv[-16]
+    assert "DA7692824" not in z.read("trend.json").decode("utf-8")

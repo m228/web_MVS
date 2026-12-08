@@ -225,8 +225,9 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
   return { micro: { title: 'Микроскоп', noEngine: true, clips: {}, start: () => M.start('a'), steps } };
 })());
 
-// Экзамен по микроскопу: варка C, без подсказок, назад и выхода нет. Четыре оценённых ответа, одна ошибка допустима.
-// Верные ответы считаются по данным самой варки (тренд и отчёт из учебного набора), а не записаны руками.
+// Экзамен по микроскопу: варка C, без подсказок, назад и выхода нет. Семь оценённых ответов, одна ошибка допустима.
+// Верные ответы считаются по данным самой варки (тренд, отчёт и список проб из учебного набора), а не записаны руками.
+// В варке два смазанных кадра (учебная расфокусировка, см. scripts/make_micro_pack.py) и «странный конец»: СВ почти встал.
 window.TRAINER_LESSONS.exam = (() => {
   const M = window.TRAINER_MICRO, byId = (id) => document.getElementById(id);
   const winCv = () => typeof cvWinOn !== 'undefined' && cvWinOn;
@@ -236,11 +237,18 @@ window.TRAINER_LESSONS.exam = (() => {
   const atEnd = () => M.S.n > 0 && M.S.k >= M.S.n - 1;
   const reportDone = () => { const o = byId('repOut'); return !!o && /Мука на финише/.test(o.textContent); };
   const pct = (v) => Number(v).toFixed(1).replace('.', ',') + ' %';
+  const LIMIT = 7;
 
   const E = { ans: {}, truth: null, q1: [] };      // ans: что ответили (true — верно); truth: верные ответы из данных
   const answered = (k) => k in E.ans;
   const errors = () => Object.values(E.ans).filter((v) => !v).length;
-  const passed = () => Object.keys(E.ans).length === 4 && errors() <= 1;
+  const passed = () => Object.keys(E.ans).length === LIMIT && errors() <= 1;
+
+  // «странный конец»: прирост СВ за последние 8 проб против предыдущих 8 (по данным ползунка)
+  const svTail = (sv) => {
+    const n = sv.length, gain = (a, b) => sv[b] - sv[a];
+    return { last: gain(n - 8, n - 1), prev: gain(n - 16, n - 9), at: sv[n - 1] };
+  };
 
   async function loadTruth() {
     const last = M.S.n - 1, q = '&pack=c&k=' + last;
@@ -253,7 +261,13 @@ window.TRAINER_LESSONS.exam = (() => {
     const opts = [{ t: pct(fines), ok: true }, { t: pct(fines * 5) }, { t: pct(fines * 10) }];
     opts.sort(() => Math.random() - 0.5);
     E.q1 = opts;
-    E.truth = { worst: tr.ts[w], outlier: M.S.meta.probes[M.S.meta.outlier], size: size >= 200 && size <= 300 };
+    const t = svTail(M.S.meta.sv);
+    E.truth = {
+      worst: tr.ts[w], outlier: M.S.meta.probes[M.S.meta.outlier], size: size >= 200 && size <= 300,
+      bad: M.S.meta.bad_focus || [],
+      stalled: t.last < 1 && t.prev > 1.5,       // СВ перестал расти в конце
+      svAt: t.at,
+    };
   }
 
   // проба, оставшаяся выбранной с прошлого задания, не считается ответом: нужен новый выбор уже на этом шаге
@@ -270,7 +284,7 @@ window.TRAINER_LESSONS.exam = (() => {
       const ts = fresh(key);
       return '<span class="tr-pick">' + (ts ? 'выбрана проба ' + ts.slice(11).replace(/_/g, ':') : 'проба не выбрана') + '</span><button type="button" data-ex="go"' + (ts ? '' : ' disabled') + '>Это мой ответ</button>';
     },
-    onExtra: () => { const ts = fresh(key); if (ts && !answered(key) && E.truth) E.ans[key] = ts === right(); },
+    onExtra: () => { const ts = fresh(key); if (ts && !answered(key) && E.truth) E.ans[key] = !!right(ts); },
     done: () => answered(key),
   });
   const choiceAsk = (key, opts) => ({
@@ -278,21 +292,25 @@ window.TRAINER_LESSONS.exam = (() => {
     onExtra: (i) => { const o = opts()[Number(i)]; if (o && !answered(key)) E.ans[key] = !!o.ok; },
     done: () => answered(key),
   });
+  const yesNo = (truth) => () => (E.truth ? [{ t: 'Да', ok: truth() }, { t: 'Нет', ok: !truth() }] : []);
 
   const steps = [
     {
-      title: 'Экзамен', text: 'Это варка, которой вы не видели. Подсказок не будет, назад и выхода нет. Из четырёх ответов можно ошибиться один раз. Готовы? Нажмите «Далее».',
+      title: 'Экзамен', text: 'Это варка, которой вы не видели. Подсказок не будет, назад и выхода нет. Из семи ответов можно ошибиться один раз. Готовы? Нажмите «Далее».',
     },
-    { title: 'Задание 1 из 5', text: 'Доведите варку до последней пробы.', done: atEnd },
-    { title: 'Задание 2 из 5', text: 'Откройте окно распознавания (кнопка «Комп. зрение» над картинкой) и выберите в ленте проб любую пробу с СВ не ниже 86.', done: () => winCv() && pinned() && viewSv() >= 86 },
-    { title: 'Задание 3 из 5', text: 'Найдите самую неоднородную пробу варки: выберите её на тренде и нажмите «Это мой ответ».', ...probeAsk('worst', () => E.truth.worst) },
-    { title: 'Задание 4 из 5', text: 'Найдите пробу, которая резко выбивается по среднему размеру: выберите её на тренде и нажмите «Это мой ответ».', ...probeAsk('outlier', () => E.truth.outlier) },
-    { title: 'Задание 5 из 5', text: 'Сформируйте отчёт по варке.', done: reportDone },
-    { title: 'Вопрос 1 из 2', text: 'Чему равна «Мука на финише» в отчёте?', ...choiceAsk('fines', () => E.q1) },
-    { title: 'Вопрос 2 из 2', text: 'Размер на финише попал в цель 200–300 мкм?', ...choiceAsk('size', () => (E.truth ? [{ t: 'Да', ok: E.truth.size }, { t: 'Нет', ok: !E.truth.size }] : [])) },
+    { title: 'Задание 1 из 6', text: 'Доведите варку до последней пробы.', done: atEnd },
+    { title: 'Задание 2 из 6', text: 'Откройте окно распознавания (кнопка «Комп. зрение» над картинкой) и выберите в ленте проб любую пробу с СВ не ниже 86.', done: () => winCv() && pinned() && viewSv() >= 86 },
+    { title: 'Задание 3 из 6', text: 'Найдите самую неоднородную пробу варки: выберите её на тренде и нажмите «Это мой ответ».', ...probeAsk('worst', (ts) => ts === E.truth.worst) },
+    { title: 'Задание 4 из 6', text: 'Найдите пробу, которая резко выбивается по среднему размеру: выберите её на тренде и нажмите «Это мой ответ».', ...probeAsk('outlier', (ts) => ts === E.truth.outlier) },
+    { title: 'Задание 5 из 6', text: 'В варке есть пробы, снятые не в фокусе: кадр смазан. Найдите такую в ленте проб (с окном распознавания) и нажмите «Это мой ответ».', ...probeAsk('focus', (ts) => E.truth.bad.includes(ts)) },
+    { title: 'Вопрос 1 из 4', text: 'Можно ли верить среднему размеру и муке по такой смазанной пробе?', ...choiceAsk('trust', yesNo(() => false)) },
+    { title: 'Вопрос 2 из 4', text: 'Посмотрите на СВ в последних восьми пробах. Что с ним?', ...choiceAsk('svend', () => (E.truth ? [{ t: 'Растёт так же быстро, как раньше', ok: !E.truth.stalled }, { t: 'Почти встал на одном значении', ok: E.truth.stalled }, { t: 'Падает', ok: false }] : [])) },
+    { title: 'Задание 6 из 6', text: 'Сформируйте отчёт по варке.', done: reportDone },
+    { title: 'Вопрос 3 из 4', text: 'Чему равна «Мука на финише» в отчёте?', ...choiceAsk('fines', () => E.q1) },
+    { title: 'Вопрос 4 из 4', text: 'Размер на финише попал в цель 200–300 мкм?', ...choiceAsk('size', yesNo(() => E.truth.size)) },
     {
       finish: true, passed, title: () => (passed() ? 'Экзамен сдан' : 'Экзамен не сдан'),
-      text: () => 'Ошибок: ' + errors() + ' из 4 оценённых ответов (допустима одна). ' + (passed() ? 'Отметка «пройден» поставлена.' : 'Начните экзамен заново из списка уроков.'),
+      text: () => 'Ошибок: ' + errors() + ' из ' + LIMIT + ' оценённых ответов (допустима одна). ' + (passed() ? 'Отметка «пройден» поставлена.' : 'Начните экзамен заново из списка уроков.'),
     },
   ];
   return { title: 'Экзамен', noEngine: true, exam: true, clips: {}, steps, start: async () => { if (await M.start('c')) await loadTruth(); } };

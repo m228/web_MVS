@@ -73,7 +73,7 @@
 /* высокий кадр (рейка) целиком на экране: сужается сама рамка, поэтому полей по бокам по-прежнему нет */
 .is-trainer .motion-mark__stage { max-width: calc(64vh * var(--tr-ratio, 2)); margin: 0 auto; }
 .tr-wide .multi-tile__screen { aspect-ratio: var(--tr-aspect); }
-.is-trainer #trainerLink, .is-trainer #multiUpdateBtn, .is-trainer #multiAddRtspBtn { display: none !important; }
+.is-trainer #trainerLink, .is-trainer #tourLink,.is-trainer #multiUpdateBtn, .is-trainer #multiAddRtspBtn { display: none !important; }
 /* микроскоп, полоса снизу: оставляем Плату, Тренды и Отчёт; остальное (ПЛК, распознавание, настройки CV, сравнение, ролик) в уроке не нужно */
 .is-trainer #telePlcBtn, .is-trainer #teleCvBtn, .is-trainer #teleCfgBtn, .is-trainer #teleCompareBtn, .is-trainer #teleVideoBtn { display: none !important; }
 

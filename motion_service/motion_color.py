@@ -1,0 +1,202 @@
+"""motion_color — цвет в окне и признаки «вида окна», общие для окон и лент.
+
+Цвет окна (cfg["color"]): образцы в Lab (взяты пипеткой с кадра) и допуск. Точка «того цвета», если она ближе допуска хотя бы к одному
+образцу; яркость в расстоянии весит вдвое меньше оттенка (тень и свет меняют в основном её). Результат — доля таких точек в окне, 0..100 %.
+
+«Сравнить с пустым» (cfg["empty"]): маленький серый снимок окна, пока в нём пусто. Значение признака — средняя разница нынешнего окна с этим
+снимком; общий свет выравнивается по металлу вокруг окна, если он виден.
+
+«Неоднородность»: типичный (медианный) перепад яркости между соседними точками окна — гладкое мало, куски и осадок много."""
+from __future__ import annotations
+
+import base64
+from typing import Optional
+
+import cv2
+import numpy as np
+
+COLOR_TOL = 12.0            # допуск цвета: расстояние в Lab до образца
+COLOR_L_WEIGHT = 0.5        # яркость в расстоянии весит вдвое меньше оттенка
+COLOR_MAX_SAMPLES = 6
+COLOR_MAX_PIX = 20000       # окно крупнее прореживается: доля считается с той же точностью, а процессор свободнее
+EMPTY_N = 32                # снимок пустого окна приводится к N×N
+EMPTY_ON, EMPTY_OFF = 12.0, 9.0     # пороги разницы с пустым по умолчанию, градации серого
+ROUGH_SIGMA = 1.0
+IR_SPREAD = 1.5             # средняя разница между цветовыми каналами меньше — камера в чёрно-белом режиме
+THUMB_MAX = 160             # длинная сторона миниатюры пустого окна, точек
+# когда снимок пустого окна считать устаревшим (только предупреждение; пороги выбраны без замеров на заводе)
+WATCH_HOLD_S = 60.0         # режим камеры или общий свет должны держаться изменёнными столько секунд
+WATCH_LIGHT = (0.6, 1.7)    # яркость металла вокруг: во столько раз темнее / светлее, чем на снимке
+WATCH_TAU_S = 600.0         # медленное среднее разницы, пока в окне «пусто»
+WATCH_DRIFT_K = 0.75        # оно выше этой доли нижнего порога — пустое окно уползает от снимка
+WATCH_STUCK_S = 12 * 3600.0 # «есть» без перерыва дольше этого
+
+
+def crop_mask(points, wh) -> tuple:
+    """Полигон в точках кадра → (bbox (x, y, w, h), маска bbox, точки)."""
+    W, H = wh
+    pts = np.round(np.asarray(points, np.float64)).astype(np.int32)
+    pts[:, 0] = np.clip(pts[:, 0], 0, W - 1)
+    pts[:, 1] = np.clip(pts[:, 1], 0, H - 1)
+    x, y, w, h = cv2.boundingRect(pts)
+    w, h = max(1, w), max(1, h)
+    m = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(m, [pts - [x, y]], 255)
+    mask = m > 0
+    if not mask.any():
+        mask[:] = True
+    return (x, y, w, h), mask, pts
+
+
+def lab_pixels(bgr: np.ndarray) -> np.ndarray:
+    """Точки BGR (N, 3) → Lab с плавающей точкой (L 0..100)."""
+    return cv2.cvtColor(bgr.reshape(-1, 1, 3).astype(np.float32) / 255.0, cv2.COLOR_BGR2Lab).reshape(-1, 3)
+
+
+def color_share(lab: np.ndarray, samples, tol: float) -> float:
+    """Доля точек (0..100 %), близких хотя бы к одному образцу."""
+    if not len(lab) or not samples:
+        return 0.0
+    w = np.array([COLOR_L_WEIGHT, 1.0, 1.0], np.float32)
+    hit = np.zeros(len(lab), bool)
+    for s in samples:
+        hit |= (((lab - np.asarray(s, np.float32)) * w) ** 2).sum(axis=1) <= float(tol) ** 2
+    return 100.0 * float(hit.mean())
+
+
+class ColorRT:
+    """Цвет одного окна на конкретном разрешении кадра: доля нужного цвета, сглаженная за smooth кадров, и бит с гистерезисом."""
+
+    def __init__(self, color: dict, points, wh, smooth: int, hysteresis):
+        self.cfg = color
+        self.bbox, mask, _ = crop_mask(points, wh)
+        ys, xs = np.nonzero(mask)
+        step = max(1, len(ys) // COLOR_MAX_PIX)
+        self.ys, self.xs = ys[::step], xs[::step]
+        self.smooth = max(1, int(smooth))
+        self.hys = hysteresis
+        self.reset()
+
+    def reset(self):
+        self.hist: list = []
+        self.pct = 0.0
+        self.bit = 0
+        self.hys.reset()
+
+    def step(self, frame: Optional[np.ndarray], present: Optional[int] = None) -> int:
+        """Следующий цветной кадр → бит «цвет тот». present = 0 — в окне ничего нет: цвет не считается."""
+        if frame is None or frame.ndim != 3 or present == 0:
+            self.reset()
+            return 0
+        x, y, w, h = self.bbox
+        sq = frame[y:y + h, x:x + w]
+        self.hist.append(color_share(lab_pixels(sq[self.ys, self.xs]), self.cfg["samples"], self.cfg["tol"]))
+        del self.hist[:-self.smooth]
+        self.pct = sum(self.hist) / len(self.hist)
+        self.bit = int(self.hys.update(self.pct))
+        return self.bit
+
+
+def roughness(cur: np.ndarray, mask: np.ndarray) -> float:
+    g = cv2.GaussianBlur(cur.astype(np.float32), (0, 0), ROUGH_SIGMA)
+    mag = cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
+    return float(np.median(mag[mask]))
+
+
+def small_patch(cur: np.ndarray) -> np.ndarray:
+    return cv2.resize(cur, (EMPTY_N, EMPTY_N), interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def small_mask(mask: np.ndarray) -> np.ndarray:
+    m = cv2.resize(mask.astype(np.float32), (EMPTY_N, EMPTY_N), interpolation=cv2.INTER_AREA) >= 0.5
+    if not m.any():
+        m[:] = True
+    return m
+
+
+def is_ir(sq: Optional[np.ndarray]) -> Optional[bool]:
+    """Кусок цветного кадра → камера в чёрно-белом режиме? None — цвета в кадре нет, судить не по чему."""
+    if sq is None or sq.ndim != 3 or not sq.size:
+        return None
+    s = sq[::4, ::4].astype(np.int16)
+    return bool(float((s.max(axis=2) - s.min(axis=2)).mean()) < IR_SPREAD)
+
+
+def jpeg_b64(img: np.ndarray, max_side: int = THUMB_MAX, quality: int = 70) -> str:
+    h, w = img.shape[:2]
+    k = min(1.0, max_side / float(max(w, h)))
+    if k < 1.0:
+        img = cv2.resize(img, (max(1, int(round(w * k))), max(1, int(round(h * k)))), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return base64.b64encode(buf.tobytes()).decode("ascii") if ok else ""
+
+
+def match_mask(lab: np.ndarray, samples, tol: float) -> np.ndarray:
+    """Какие точки близки хотя бы к одному образцу."""
+    w = np.array([COLOR_L_WEIGHT, 1.0, 1.0], np.float32)
+    hit = np.zeros(len(lab), bool)
+    for s in samples:
+        hit |= (((lab - np.asarray(s, np.float32)) * w) ** 2).sum(axis=1) <= float(tol) ** 2
+    return hit
+
+
+def match_png(sq: np.ndarray, mask: np.ndarray, samples, tol: float, rgb=(244, 114, 182), max_side: int = 480) -> tuple:
+    """Подсветка для окна разметки: (доля 0..100, PNG base64 — точки «того цвета» залиты, остальное прозрачно)."""
+    h, w = mask.shape
+    k = min(1.0, max_side / float(max(w, h)))
+    if k < 1.0:
+        size = (max(1, int(round(w * k))), max(1, int(round(h * k))))
+        sq = cv2.resize(sq, size, interpolation=cv2.INTER_AREA)
+        mask = cv2.resize(mask.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
+    hit = np.zeros(mask.shape, bool)
+    if samples:
+        hit[mask] = match_mask(lab_pixels(sq[mask]), samples, tol)
+    out = np.zeros(mask.shape + (4,), np.uint8)
+    out[hit] = (rgb[2], rgb[1], rgb[0], 150)
+    pct = 100.0 * float(hit.sum()) / max(1, int(mask.sum()))
+    ok, buf = cv2.imencode(".png", out)
+    return pct, (base64.b64encode(buf.tobytes()).decode("ascii") if ok else "")
+
+
+class EmptyWatch:
+    """Не устарел ли снимок пустого окна. Ничего не решает и не переснимает — только строка предупреждения (warn, "" — всё в порядке)."""
+
+    def __init__(self):
+        self.t: Optional[float] = None
+        self.ir_s = self.light_s = self.stuck_s = self.seen_s = 0.0
+        self.ema: Optional[float] = None
+        self.warn = ""
+
+    def step(self, now: float, empty: dict, diff: float, fill: Optional[int], fill_off: float, ring: Optional[float], ir: Optional[bool]) -> str:
+        dt = 0.0 if self.t is None else min(5.0, max(0.0, now - self.t))     # пауза в кадрах в счёт не идёт
+        self.t = now
+        was_ir = empty.get("ir")
+        self.ir_s = self.ir_s + dt if (was_ir is not None and ir is not None and bool(was_ir) != ir) else 0.0
+        k = ring / float(empty["ring"]) if ring and empty.get("ring") else 1.0
+        self.light_s = self.light_s + dt if not WATCH_LIGHT[0] <= k <= WATCH_LIGHT[1] else 0.0
+        self.stuck_s = self.stuck_s + dt if fill == 1 else 0.0
+        if fill == 0:
+            self.seen_s += dt
+            self.ema = diff if self.ema is None else self.ema + (diff - self.ema) * min(1.0, dt / WATCH_TAU_S)
+        if self.ir_s >= WATCH_HOLD_S:
+            self.warn = "снимок сделан в %s режиме, а камера сейчас в %s" % (("чёрно-белом", "цветном") if was_ir else ("цветном", "чёрно-белом"))
+        elif self.light_s >= WATCH_HOLD_S:
+            self.warn = "общий свет сильно изменился с момента снимка (в %.1f раза %s)" % ((k, "светлее") if k > 1 else (1 / max(k, 0.01), "темнее"))
+        elif fill_off > 0 and self.seen_s >= WATCH_TAU_S and self.ema is not None and self.ema > WATCH_DRIFT_K * fill_off:
+            self.warn = "пустое окно всё дальше от снимка (%.1f при нижнем пороге %g): налёт, грязь или свет" % (self.ema, fill_off)
+        elif self.stuck_s >= WATCH_STUCK_S:
+            self.warn = "«есть» без перерыва больше %d ч: если окно пустое, снимок устарел" % int(WATCH_STUCK_S // 3600)
+        else:
+            self.warn = ""
+        return self.warn
+
+
+def empty_diff(cur: np.ndarray, mask: np.ndarray, empty: Optional[dict], ring: Optional[float]) -> float:
+    """Разница окна с его пустым снимком, градации серого. ring — медиана яркости металла вокруг окна сейчас (None — не видно)."""
+    if not empty:
+        return 0.0
+    ref = np.asarray(empty["g"], np.float32).reshape(EMPTY_N, EMPTY_N)
+    gain = 1.0
+    if ring and empty.get("ring"):
+        gain = min(2.5, max(0.4, float(empty["ring"]) / max(1.0, ring)))
+    return float(np.abs(small_patch(cur) * gain - ref)[small_mask(mask)].mean())

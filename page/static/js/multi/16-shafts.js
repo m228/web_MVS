@@ -25,6 +25,18 @@ function shShaftOf(camId, zoneId) {
   return SH_IDS.map((id) => s.shafts[id]).find((x) => x && x.camera === camId && x.zone === zoneId) || null;
 }
 
+// подпись вала с учётом «зеркально верхней»: у такой камеры её левый по кадру вал — правый у главной (верхней) камеры, и наоборот.
+// Только подпись: расчёт, пары и запись в ПЛК остаются по сторонам кадра
+function shLabel(sh) {
+  if (!sh) return null;
+  const c = typeof mvCam === 'function' ? mvCam(sh.camera) : null;
+  return c && c.row_mirror ? sh.short.replace(/[ЛП]/, (m) => (m === 'Л' ? 'П' : 'Л')) : sh.short;
+}
+const shPairLabel = (p) => {
+  const s = shSnap();
+  return s && s.shafts && s.shafts[p.a] && s.shafts[p.b] ? shLabel(s.shafts[p.a]) + '–' + shLabel(s.shafts[p.b]) : p.short;
+};
+
 // разности пар, в которых участвует вал этой камеры — для подписи на плитке
 function shPairsOfCamera(camId) {
   const s = shSnap();
@@ -46,7 +58,7 @@ function mdLossHtml() {
       const k = escapeHtml(c.id + '/' + z.id);
       blocks.push(`<div class="md-zone sh-loss" data-shloss="${k}" data-cam="${escapeHtml(c.id)}" data-zone="${escapeHtml(z.id)}">
         <div class="md-zone__ctl">
-          <div class="md-zone__row"><b>${escapeHtml(sh ? sh.short : z.name)}</b><span class="net-hint">${escapeHtml(c.name)}</span></div>
+          <div class="md-zone__row"><b>${escapeHtml(sh ? shLabel(sh) : z.name)}</b><span class="net-hint">${escapeHtml(c.name)}</span></div>
           <div class="md-zstat" data-shlosst="${k}">загружаю…</div>
         </div>
         <div class="md-zone__chart sh-loss__ch"><canvas width="170" height="170" data-shlossring="${k}"></canvas><canvas width="360" height="84" data-shlosshour="${k}"></canvas></div>
@@ -222,7 +234,7 @@ function mdRodColorsHtml() {
       const head = SH_HSV_COLS.red.map(([lbl, , , tip]) => `<div class="sh-th" title="${escapeHtml(tip)}">${lbl}</div>`).join('');
       const more = (w) => (z[w + '_more'] || []).map((_, n) => shExtraRowHtml(w, z, a, n)).join('') + (z[w + '_not'] || []).map((_, n) => shNotRowHtml(w, z, a, n)).join('');
       blocks.push(`<div class="sh-col" data-shcol="${k}" data-cam="${escapeHtml(c.id)}" data-zone="${escapeHtml(z.id)}">
-        <div class="sh-col__head"><b>${escapeHtml(sh ? sh.short : z.name)}</b><span class="net-hint">${escapeHtml(c.name)} · ${escapeHtml(z.name)}</span><span class="md-sp"></span>
+        <div class="sh-col__head"><b>${escapeHtml(sh ? shLabel(sh) : z.name)}</b><span class="net-hint">${escapeHtml(c.name)} · ${escapeHtml(z.name)}</span><span class="md-sp"></span>
           <button type="button" class="btn-secondary md-x" ${a} data-f="hsvreset" title="Вернуть пороги цвета этого вала к значениям по умолчанию">по умолчанию</button></div>
         <div class="sh-col__body">
           <div class="sh-prev"><img alt="" width="${SH_PREV_W}" data-shprev="${k}" />
@@ -426,7 +438,8 @@ function shPipOpen(key, w, mode) {
       <label class="sh-chk"><input type="checkbox" data-piptint /> показать, что ловится</label>
       <button type="button" class="btn-secondary md-x" data-pipnow>обновить кадр</button>
       <button type="button" class="btn-secondary md-x" data-pipdone>готово</button></div>
-    <div class="sh-pipov__stage"><canvas data-pipcv></canvas><canvas data-piptc class="sh-pipov__tint"></canvas>
+    <div class="net-hint sh-pipov__note" data-pipnote hidden></div>
+    <div class="sh-pipov__stage"><canvas data-pipcv></canvas><canvas data-piptc class="sh-pipov__tint"></canvas><div class="sh-pipov__ring" data-pipring hidden></div>
       <div class="sh-loupe" data-piploupe hidden><canvas width="120" height="120"></canvas><div class="sh-loupe__tag" data-piptag></div></div>
       <div class="sh-pipov__msg" data-pipmsg>загружаю кадр…</div></div>
     <div class="sh-pipov__foot" data-pipfoot></div></div>`;
@@ -448,8 +461,16 @@ function shPipOpen(key, w, mode) {
   shPip.cv.addEventListener('click', shPipClick);
   document.addEventListener('keydown', shPipKey);
   shPipEnd();
+  shPip.mark = null;
+  if (shTrainerTip()) {                                     // тренажёр: кадр стоит сразу (метка не крутится), а рамка покажет метку, когда кадр загрузится
+    shPip.freeze = true;
+    el.querySelector('[data-pipfreeze]').checked = true;
+    shPipClock();
+    shPipNote('Стоп-кадр включён: метка не крутится. Рамка на кадре: самая яркая компактная точка, похожая на метку на конце палки. Кликните по ней (или по метке, если рамка встала не туда).');
+    shPipAutoTip();
+  }
   shPipLoad();
-  shPip.timer = setInterval(() => { if (!shPip.freeze && --shPip.left <= 0) { shPip.left = SH_PIP_EVERY; shPipLoad(); } shPipClock(); }, 1000);
+  shPip.timer = setInterval(() => { if (!shPip.freeze && --shPip.left <= 0) { shPip.left = SH_PIP_EVERY; shPipLoad(); } shPipClock(); shPipRingPlace(); }, 1000);
 }
 function shPipKey(e) { if (e.key === 'Escape') shPipClose(); }
 function shPipClose() {
@@ -461,7 +482,78 @@ function shPipClose() {
 }
 function shPipClock() {
   const c = shPip.el && shPip.el.querySelector('[data-pipclock]');
-  if (c) c.textContent = shPip.freeze ? 'кадр стоит' : 'кадр обновится через ' + shPip.left + ' с';
+  if (c) c.textContent = shPip.freeze ? (shTrainerTip() ? 'стоп-кадр включён: метка не крутится' : 'кадр стоит') : 'кадр обновится через ' + shPip.left + ' с';
+}
+
+// ---- режим тренажёра (html.is-trainer), окно «светоотражатель»: стоп-кадр сразу, рамка вокруг метки, цвет для второго вала подставляется сам ----
+const shTrainerTip = () => document.documentElement.classList.contains('is-trainer') && shPip.mode === 'tip';
+function shPipNote(text) {
+  const n = shPip.el && shPip.el.querySelector('[data-pipnote]');
+  if (n) { n.textContent = text; n.hidden = !text; }
+}
+// метка — компактное яркое пятно (белое или жёлтое, как на врезке урока) не у самого центра кадра (там ось), а ближе к концу палки;
+// кадр делим на клетки 10×10 px и считаем яркие пиксели; берём клетку с самым плотным соседством 3×3, у которой ободок 5×5 почти пуст (блик-«лужа» отпадает)
+function shPipFindMark() {
+  const W = shPip.cv.width, H = shPip.cv.height, C = 10, gw = Math.ceil(W / C), gh = Math.ceil(H / C), cnt = new Uint16Array(gw * gh);
+  const d = shPip.ctx.getImageData(0, 0, W, H).data;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4, R = d[i], G = d[i + 1], B = d[i + 2], mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+      if ((mx >= 235 && mx - mn <= 0.27 * mx) || (mx >= 230 && R >= B + 70 && G >= 0.55 * R)) cnt[Math.floor(y / C) * gw + Math.floor(x / C)]++;
+    }
+  }
+  const sum = (cx, cy, r) => { let t = 0; for (let j = cy - r; j <= cy + r; j++) for (let i = cx - r; i <= cx + r; i++) if (i >= 0 && j >= 0 && i < gw && j < gh) t += cnt[j * gw + i]; return t; };
+  let best = null;
+  for (let cy = 0; cy < gh; cy++) {
+    for (let cx = 0; cx < gw; cx++) {
+      const s3 = sum(cx, cy, 1);
+      if (s3 < 6 || Math.hypot((cx + 0.5) * C - W / 2, (cy + 0.5) * C - H / 2) < 0.15 * Math.min(W, H)) continue;
+      if (sum(cx, cy, 2) - s3 > 0.5 * s3) continue;
+      if (!best || s3 > best.s) best = { s: s3, cx, cy };
+    }
+  }
+  if (!best) return null;
+  let sx = 0, sy = 0, st = 0;                               // центр тяжести ярких пикселей вокруг найденной клетки
+  for (let j = best.cy - 1; j <= best.cy + 1; j++) {
+    for (let i = best.cx - 1; i <= best.cx + 1; i++) {
+      if (i < 0 || j < 0 || i >= gw || j >= gh) continue;
+      const n = cnt[j * gw + i];
+      sx += (i + 0.5) * C * n; sy += (j + 0.5) * C * n; st += n;
+    }
+  }
+  return st ? { x: sx / st, y: sy / st } : null;
+}
+function shPipRingPlace() {
+  const ring = shPip.el && shPip.el.querySelector('[data-pipring]');
+  if (!ring) return;
+  if (!shPip.mark || !shPip.loaded) { ring.hidden = true; return; }
+  const r = shPip.cv.getBoundingClientRect(), st = shPip.el.querySelector('.sh-pipov__stage').getBoundingClientRect();
+  const k = r.width / shPip.cv.width, size = Math.max(36, 88 * k);
+  ring.style.width = ring.style.height = size + 'px';
+  ring.style.left = (r.left - st.left + shPip.mark.x * k - size / 2) + 'px';
+  ring.style.top = (r.top - st.top + shPip.mark.y * k - size / 2) + 'px';
+  ring.hidden = false;
+}
+function shPipAssist() {                                    // после загрузки кадра: найти метку и обвести
+  if (!shTrainerTip()) return;
+  shPip.mark = shPipTipBoxes(shPip.key).length ? null : shPipFindMark();     // метка уже взята: рамка не нужна
+  shPipRingPlace();
+  if (!shPip.mark && !shPipTipBoxes(shPip.key).length) shPipNote('Стоп-кадр включён: метка не крутится. Рамку программа не поставила: найдите самую яркую точку на конце палки и кликните по ней.');
+}
+// у обоих валов камеры метки одни и те же: если у соседнего вала цвет метки уже задан, программа подставляет его сама, ученику остаётся проверить и нажать «готово»
+function shPipAutoTip() {
+  const block = document.querySelector(`[data-shcol="${shPip.key}"]`);
+  const cam = block && mvCam(block.dataset.cam), z = cam && cam.zones.find((q) => q.id === block.dataset.zone);
+  if (!z || (z.tip_hsv || []).length) return;
+  const src = cam.zones.find((q) => q !== z && q.type === 'cycle' && (q.tip_hsv || []).length);
+  if (!src) return;
+  const sb = document.querySelector(`[data-shcol="${cam.id}/${src.id}"] .sh-col__head b`), name = (sb && sb.textContent) || 'первого вала';
+  mdEdit(() => { z.tip_hsv = src.tip_hsv.map((r) => r.slice()); }, true);
+  shPip.tint = true;
+  const ck = shPip.el && shPip.el.querySelector('[data-piptint]');
+  if (ck) ck.checked = true;
+  shPipNote('Программа уже нашла метку: цвет такой же, как у «' + name + '» (метки у валов одинаковые). Жёлтым подсвечено то, что она ловит. Проверьте и нажмите «готово».');
+  shPipEnd();
 }
 // какой конец сейчас берём и что в его списке цветов
 function shPipEnd() {
@@ -503,6 +595,7 @@ async function shPipLoad() {
     shPip.loaded = true;
     msg.hidden = true;
     shPipTint();
+    shPipAssist();
   } catch (e) {
     if (!shPip.loaded) { msg.hidden = false; msg.textContent = 'Кадра нет: камера не подключена или сервис движения старой версии.'; }
   } finally { shPip.busy = false; }
@@ -581,6 +674,7 @@ function shPipClick(e) {
     const box = shTipBox(smp);
     mdEdit(() => { z.tip_hsv = (z.tip_hsv || []).concat([box]); }, true);
     msg('Добавлен цвет отражателя: H ' + smp.h + ', S ' + smp.s + ', V ' + smp.v);
+    if (shTrainerTip()) { shPip.mark = null; shPipRingPlace(); shPipNote('Метка взята: цвет добавлен строкой «отражатель». «Показать, что ловится» подсветит всё, что программа примет за метку. Нажмите «готово».'); }
     shPipEnd();
     shPipTint();
     const nb = document.querySelector(`[data-shcol="${key}"]`);
@@ -635,7 +729,8 @@ function mdShaftsTabHtml() {
   const cams = mdCfgCams();
   const rows = cams.map((c) => `<label class="md-camrow"><span>${escapeHtml(c.name)}${mdIpTag(c.url)}</span>` +
     `<select data-md="c" data-cam="${escapeHtml(c.id)}" data-f="row" title="Какой ряд валов видит камера. Левый и правый вал определяются по положению осей в кадре (нужны две зоны-цикла «Разметить валы»)">` +
-    mdSel([['', 'не задан'], ['lower', 'нижний (Н)'], ['upper', 'верхний (В)']], c.row || '') + '</select></label>').join('');
+    mdSel([['', 'не задан'], ['lower', 'нижний (Н)'], ['upper', 'верхний (В)']], c.row || '') + '</select>' +
+    `<span class="md-camrow" title="Камера видит те же валы зеркально главной (верхней): её левый вал в кадре — правый у верхней. В подписях левый и правый меняются местами, расчёт не меняется"><input type="checkbox" data-md="c" data-cam="${escapeHtml(c.id)}" data-f="row_mirror"${c.row_mirror ? ' checked' : ''} /> зеркально верхней</span></label>`).join('');
   const shafts = SH_IDS.map((id) => {
     const o = sc.shafts[id].out_rpm;
     return `<tr><td><b>${SH_NAME[id]}</b> <span class="net-hint">${SH_FULL[id]}</span></td><td id="md-shs-${id}" class="net-hint">–</td>` +
@@ -933,7 +1028,8 @@ function mdDrawShaftChart(id) {
 
 // ---- автоподгонка валов: запись вращения (≈2 оборота) → подбор цветов, оси и радиуса → «было → стало» → «Применить» ----
 // Считает сервис движения (motion_autocal.py); тут кнопка, ход, результат. Результат — предложение: настройки меняются только по «Применить».
-const SHAC = { data: {}, at: {}, busy: {}, sec: 150 };
+const SHAC_MIN = window.TRAINER ? 10 : 75;                         // в тренажёре запись короче (по умолчанию 30 с), в бою 150 с
+const SHAC = { data: {}, at: {}, busy: {}, starting: {}, sec: window.TRAINER ? 30 : 150 };
 const shAcRunning = (d) => !!d && ['starting', 'recording', 'tuning'].includes(d.state);
 
 function mdAutocalHtml() {
@@ -946,7 +1042,7 @@ function mdAutocalHtml() {
         <span class="md-lbl" title="Ниже этой видимости палки за 30 минут — подгонка запускается сама">порог, %</span>${mdNum(`data-md="shac" data-cam="${k}" data-f="watchpct"`, w.min_pct, 'min="50" max="100" step="1"')}
         <a class="net-hint" href="/api/motion/autocal/report?camera=${k}" target="_blank" rel="noopener" title="Видимость палок днём и ночью, проверка текущих настроек на снимках, история подгонок">отчёт день / ночь</a></div>
       <div class="md-zone__row"><b>${escapeHtml(c.name)}</b>${mdIpTag(c.url)}<span class="md-sp"></span>
-        <span class="md-lbl" title="Сколько секунд записывать вращение. Вал делает оборот примерно за 75 с; от 75 до 300 с">запись, с</span>${mdNum(`data-md="shac" data-cam="${k}" data-f="sec"`, SHAC.sec, 'min="75" max="300" step="15"')}
+        <span class="md-lbl" title="Сколько секунд записывать вращение. ${window.TRAINER ? 'В обучении хватает короткой записи: от 10 до 300 с' : 'Вал делает оборот примерно за 75 с; от 75 до 300 с'}">запись, с</span>${mdNum(`data-md="shac" data-cam="${k}" data-f="sec"`, SHAC.sec, `min="${SHAC_MIN}" max="300" step="${window.TRAINER ? 5 : 15}"`)}
         <button type="button" class="btn-secondary md-x" data-md="shac" data-cam="${k}" data-f="start" title="Записать вращение палок и подобрать цвета, центр и радиус">Подогнать валы</button></div>
       <div data-shacst="${k}"></div></div></div>`;
   }).join('');
@@ -1011,7 +1107,7 @@ function shAcPaintAll() {
 
 async function mdOnShAc(t) {
   const cam = t.dataset.cam, f = t.dataset.f;
-  if (f === 'sec') { SHAC.sec = shClamp(parseInt(t.value, 10) || 150, 75, 300); t.value = SHAC.sec; return; }
+  if (f === 'sec') { SHAC.sec = shClamp(parseInt(t.value, 10) || SHAC.sec, SHAC_MIN, 300); t.value = SHAC.sec; return; }
   if (f === 'watch' || f === 'watchpct') {                    // сторож подгонки: настройка камеры (сохраняется вместе с конфигом КЗ)
     const c = mvCam(cam);
     if (!c) return;
@@ -1024,13 +1120,24 @@ async function mdOnShAc(t) {
     return;
   }
   if (f === 'start') {
-    if (MV.dirty) { clearTimeout(MD.saveTimer); await mdFlush(); }
-    const r = await mvJson('/api/motion/autocal', { camera: cam, zones: [], seconds: SHAC.sec });
-    SHAC.data[cam] = r && r.error ? { state: 'error', error: r.error } : r;
-    SHAC.at[cam] = Date.now();
-    shAcPaint(cam);
+    if (SHAC.starting[cam] || shAcRunning(SHAC.data[cam])) return;        // двойной клик: запрос уже ушёл, идёт задание — второе не плодим
+    SHAC.starting[cam] = true;
+    try {
+      if (MV.dirty) { clearTimeout(MD.saveTimer); await mdFlush(); }
+      const r = await mvJson('/api/motion/autocal', { camera: cam, zones: [], seconds: SHAC.sec });
+      if (r && r.error) {                                                  // «уже идёт» и прочие отказы: не затираем картину ошибкой, а спрашиваем сервис, что идёт на самом деле
+        SHAC.data[cam] = { state: 'error', error: r.error };
+        shAcPaint(cam);
+        if (/уже идёт|HTTP 409/.test(r.error)) {
+          await Promise.all([...document.querySelectorAll('[data-shac]')].map((b) => shAcRefresh(b.dataset.shac, true)));
+          if (!shAcRunning(SHAC.data[cam])) { SHAC.data[cam] = { state: 'error', error: r.error }; shAcPaint(cam); }      // идёт задание другой камеры: у неё теперь видна «Отмена», а тут причина отказа
+        }
+      } else { SHAC.data[cam] = r; shAcPaint(cam); }
+      SHAC.at[cam] = Date.now();
+    } finally { SHAC.starting[cam] = false; }
   } else if (f === 'cancel') {
     await mvJson('/api/motion/autocal/cancel', { camera: cam });
+    SHAC.busy[cam] = false;                                                // опрос мог зависнуть на ответе «идёт» — отмена должна сразу показаться
     shAcRefresh(cam, true);
   } else if (f === 'apply') {
     if (!confirm('Записать найденные настройки (ось, радиус, цвета) в зоны камеры? Прежний конфиг останется в резервной копии (data\\backups).')) return;

@@ -30,7 +30,8 @@ import numpy as np
 import juice_base
 from perf_stats import PERF
 import motion_belt
-from motion_engine import GAUGE_TYPES, CameraEngine, TubeRT, plc_target, scale_points
+import motion_color
+from motion_engine import GAUGE_TYPES, CameraEngine, TubeRT, ZoneRT, plc_target, scale_points
 from motion_level import LevelInfer, nearest_trend_shot, post_infer, trend_shot_list
 from motion_webview import WebView
 from motion_store import store_for
@@ -277,6 +278,9 @@ class CameraWorker(threading.Thread):
         # тренды признака «вид окна» (tex / lum / rel): только в памяти, живут через пересоздание камеры; см. motion_fill_trend
         self._fill = fill_trend_for((str(self.data_dir), self.id), {z["id"]: repr((z.get("points"), z["fill_metric"])) for z in cam_cfg["zones"]
                                                                     if z.get("fill_metric", "off") != "off"})
+        # тренд цвета окон: тот же накопитель, на месте «зернистости» — доля цвета, на месте «жом есть» — бит «цвет тот»
+        self._col = fill_trend_for((str(self.data_dir), self.id, "color"), {z["id"]: repr((z.get("points"), z["color"].get("samples"), z["color"].get("tol")))
+                                                                            for z in cam_cfg["zones"] if z.get("color")})
         # зоны-палки (flow — угол), прозрачность (flow — мутность) и уровнемеры (flow — %): значение не «максимум за секунду», а самое позднее хорошее
         self._angle_ids = frozenset(z["id"] for z in cam_cfg["zones"] if z["type"] in ("cycle", "clarity") + GAUGE_TYPES)
         self._mstats: deque = deque(maxlen=STATS_LEN)   # корзины статистики синхронности валов: [номер 10-секундки, {группа: [n, Σ delta, min, max, Σ поправка, min, max]}] (в памяти)
@@ -290,6 +294,7 @@ class CameraWorker(threading.Thread):
         self._rec_name: Optional[str] = None
         self._rec_ids: list = []
         self._rec_fill: set = set()       # зоны записи с признаком вида окна: у них ещё четыре значения (tex, lum, rel, fill)
+        self._rec_x: dict = {}            # {зона: [добавочные колонки записи]}: rough | empty (значение признака), color
         self._rec_warned = False
         # тренды на диске (data\motion.db): переживают перезапуск; здесь же читаем их обратно, чтобы графики и статистика не обнулялись
         self._trend = TrendLog(self.data_dir, self.id)
@@ -524,11 +529,61 @@ class CameraWorker(threading.Thread):
             fill = self._fill.history(window_s, points)       # признак «вид окна» — свой ряд времени: правый край тот же «сейчас»
             if fill:
                 out["fill"] = fill
+            col = self._col.history(window_s, points)         # цвет окон: {t, ok, zones: {зона: {pct, bit}}}
+            if col:
+                out["color"] = {"t": col["t"], "ok": col["ok"], "zones": {z: {"pct": d["tex"], "bit": d["fill"]} for z, d in col["zones"].items()}}
         return out
 
     def clarity_sample(self, zone_ids: list, seconds: float) -> dict:
         """Цвет кругов-прозрачности за последние seconds секунд (медиана) — для калибровки «чистый» / «грязный»; сохраняет интерфейс."""
         return self.engine.clarity_sample(list(zone_ids or []), max(2.0, min(float(seconds), 600.0)))
+
+    def window_sample(self, points: list, frame_size, what: str, color: Optional[dict] = None, empty: Optional[dict] = None) -> Optional[dict]:
+        """Замер по последнему кадру для окна разметки: what = "color" — медиана цвета (Lab) внутри points; "empty" — снимок пустого окна
+        и пороги к нему; "preview" — что окно показывает сейчас: значения признаков, а с color — доля и подсветка точек того цвета,
+        с empty — разница с этим снимком. points — в пикселях кадра frame_size. None — кадра ещё нет. Конфиг не меняет."""
+        with self._lock:
+            f = self._frame
+        if f is None:
+            return None
+        h, w = f.shape[:2]
+        bbox, mask, pts = motion_color.crop_mask(scale_points(points, frame_size, (w, h)), (w, h))
+        x, y, bw, bh = bbox
+        sq = f[y:y + bh, x:x + bw]
+        if what == "color":
+            if f.ndim != 3:
+                raise ValueError("в кадре нет цвета")
+            lab = motion_color.lab_pixels(sq[mask])
+            bgr = np.median(sq[mask], axis=0)
+            return {"lab": [round(float(v), 2) for v in np.median(lab, axis=0)], "rgb": [int(bgr[2]), int(bgr[1]), int(bgr[0])]}
+        gray = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) if f.ndim == 3 else f
+        probe = ZoneRT({"id": "probe", "name": "probe", "points": pts.tolist(), "smooth": 1, "on": 1, "off": 0, "invert": False,
+                               "frames_to_on": 1, "frames_to_off": 1, "motion": False, "fill_metric": "rel", "fill_on": 0, "fill_off": 0,
+                               "fill_smooth": 1}, None, (w, h))
+        ring = None
+        if probe.ring is not None:
+            x0, y0, x1, y1, rm = probe.ring
+            ring = round(float(np.median(gray[y0:y1, x0:x1][rm])), 1)
+        cur = gray[y:y + bh, x:x + bw]
+        if what == "preview":
+            probe._fill_step(cur, gray)
+            sx, sy = (frame_size[0] / float(w), frame_size[1] / float(h)) if frame_size else (1.0, 1.0)
+            out = {"box": [round(x * sx, 1), round(y * sy, 1), round(bw * sx, 1), round(bh * sy, 1)],
+                   "tex": round(probe.tex, 3), "lum": round(probe.lum, 2), "rel": round(probe.rel, 3),
+                   "rough": round(motion_color.roughness(cur, probe.mask), 3), "ir": motion_color.is_ir(sq)}
+            if empty:
+                out["empty"] = round(motion_color.empty_diff(cur, probe.mask, empty, ring), 3)
+            if color and color.get("samples") and f.ndim == 3:
+                pct, png = motion_color.match_png(sq, mask, color["samples"], color["tol"])
+                out.update(color_pct=round(pct, 1), mask=png)
+            return out
+        patch = motion_color.small_patch(cur)
+        snap = {"g": [int(v) for v in np.clip(np.round(patch), 0, 255).ravel()], "ring": ring, "ts": round(time.time(), 1),
+                "thumb": motion_color.jpeg_b64(sq)}
+        ir = motion_color.is_ir(sq)
+        if ir is not None:
+            snap["ir"] = ir
+        return {"empty": snap, "fill_on": motion_color.EMPTY_ON, "fill_off": motion_color.EMPTY_OFF}
 
     def belt_sample(self, zone_id: str, seconds: float) -> Optional[dict]:
         """Клетки ленты за последние seconds секунд — эталон «пустая лента»; сохраняет интерфейс."""
@@ -661,6 +716,9 @@ class CameraWorker(threading.Thread):
         for zid, f in self._fill.stats(window_s).items():       # вид окна: tex / lum / rel — ср / мин / макс
             if zid in zones:
                 zones[zid]["fill"] = f
+        for zid, f in self._col.stats(window_s).items():        # цвет: доля — ср / мин / макс
+            if zid in zones:
+                zones[zid]["color"] = f["tex"]
         span = round(min(window_s, time.time() - first * STATS_STEP_S), 1) if first is not None else 0.0
         return {"window_s": window_s, "span_s": max(0.0, span), "zones": zones, "groups": groups}
 
@@ -689,7 +747,8 @@ class CameraWorker(threading.Thread):
             conn, err, dec = self._connected, self._error, self._decoder
         zones = {z["id"]: {"flow": round(z["flow"], 3), "diff": round(z["diff"], 3), "bit": int(z["bit"]),
                            **({"motion": False} if z.get("motion") is False else {}),
-                           **({"tex": z["tex"], "lum": z["lum"], "rel": z["rel"], "state": z["state"]} if "tex" in z else {})} for z in (st or {}).get("zones", [])}
+                           **({"tex": z["tex"], "lum": z["lum"], "rel": z["rel"], "state": z["state"]} if "tex" in z else {}),
+                           **{k: z[k] for k in ("rough", "empty", "color_pct", "color_bit") if k in z and z.get("type") != "clarity"}} for z in (st or {}).get("zones", [])}
         info = {"name": self.cfg["name"], "connected": bool(conn), "alive": bool(st and st.get("alive")),
                 "status": "ok" if (st and st.get("alive")) else ((st or {}).get("reason") or err or "нет данных"),
                 "fps": round(fps, 2), "decoder": dec, "zones": zones}
@@ -759,8 +818,14 @@ class CameraWorker(threading.Thread):
                 return self._rec_name
             self._rec_ids = [z["id"] for z in self.cfg["zones"] if z["enabled"]]
             self._rec_fill = {z["id"] for z in self.cfg["zones"] if z["enabled"] and z.get("fill_metric", "off") != "off"}
+            self._rec_x = {}
+            for z in self.cfg["zones"]:
+                if z["enabled"]:
+                    cols = ([z["fill_metric"]] if z.get("fill_metric") in ("rough", "empty") else []) + (["color"] if z.get("color") else [])
+                    if cols:
+                        self._rec_x[z["id"]] = cols
             try:
-                self._rec_run = self._store.rec_start(self.id, self._rec_ids, self._rec_fill, time.time())
+                self._rec_run = self._store.rec_start(self.id, self._rec_ids, self._rec_fill, time.time(), self._rec_x)
             except (OSError, sqlite3.Error) as e:                # диск полон / база недоступна: запись не включается, камера работает дальше
                 log.warning("[%s] запись метрик не включилась: %s", self.id, e)
                 return None
@@ -783,6 +848,11 @@ class CameraWorker(threading.Thread):
                 v = {"flow": z.get("flow", 0), "diff": z.get("diff", 0), "bit": z.get("bit", 0)}
                 if zid in self._rec_fill:           # признак вида окна (зернистость, яркость, жом есть) — для подбора порогов по записи
                     v.update(tex=z.get("tex"), lum=z.get("lum"), rel=z.get("rel"), fill=z.get("fill"))
+                for col in self._rec_x.get(zid, ()):
+                    if col == "color":
+                        v.update(col=z.get("color_pct"), cbit=z.get("color_bit"))
+                    else:
+                        v["alt"] = z.get(col)
                 zones[zid] = v
         try:
             self._store.rec_add(self.id, ts, None if event else int(status == "ok"), status, zones)
@@ -849,7 +919,12 @@ class CameraWorker(threading.Thread):
     @staticmethod
     def _fill_zones(zones: list) -> dict:
         """Зоны с включённым признаком «вид окна» (у остальных в состоянии нет tex): {зона: (tex, lum, rel, жом есть|None)}."""
-        return {z["id"]: (z["tex"], z["lum"], z["rel"], z.get("fill")) for z in zones if z.get("tex") is not None}
+        return {z["id"]: (z["tex"], z["lum"], z["rel"], z.get("fill"), z.get("rough", z.get("empty", 0.0))) for z in zones if z.get("tex") is not None}
+
+    @staticmethod
+    def _color_zones(zones: list) -> dict:
+        """Зоны с цветом: {зона: (доля цвета, 0, 0, бит «цвет тот»)} — для накопителя тренда."""
+        return {z["id"]: (z["color_pct"], 0.0, 0.0, z.get("color_bit")) for z in zones if z.get("color_pct") is not None and z.get("type") != "clarity"}
 
     def _stats_add(self, ts: float, zones: dict):
         """Кадр в норме — в 10-секундную корзину статистики. Звать под self._lock."""
@@ -920,6 +995,7 @@ class CameraWorker(threading.Thread):
                 if state["alive"]:
                     self._tip_add(state["ts"], state["zones"])
                 self._fill.add(state["ts"], self._fill_zones(state["zones"]), bool(state["alive"]))
+                self._col.add(state["ts"], self._color_zones(state["zones"]), bool(state["alive"]))
                 if state["alive"]:
                     # мутность без значения (нет эталонов, цвет не на шкале) и уровнемер без значения в среднее / мин / макс не идут:
                     # ноль там означал бы «чистый» / «0 %»
@@ -961,6 +1037,7 @@ class CameraWorker(threading.Thread):
                 self._stamps.append(now)
                 self._push_history(now, {z["id"]: (z["flow"], z["diff"], z["bit"]) for z in st["zones"]}, 0)
                 self._fill.add(now, self._fill_zones(st["zones"]), False)
+                self._col.add(now, self._color_zones(st["zones"]), False)
                 self._rec_write(now, {z["id"]: z for z in st["zones"]}, "битый кадр (серая каша)")
 
     def _wake_writers(self):
@@ -999,7 +1076,7 @@ class CameraWorker(threading.Thread):
     def _plc_targets(self) -> list:
         """Номера контроллеров, куда пишут выходы камеры (None — свой ПЛК камеры или первый)."""
         c = self.cfg
-        outs = [c["status_out"]] + [g["out"] for g in c["groups"]] + [z.get(k) for z in c["zones"] for k in ("out", "rpm_out")]
+        outs = [c["status_out"]] + [g["out"] for g in c["groups"]] + [z.get(k) for z in c["zones"] for k in ("out", "rpm_out", "color_out")]
         return sorted({o.get("plc") for o in outs if o} or {None}, key=lambda n: n or 0)
 
     def _plc_status(self, no, **st):

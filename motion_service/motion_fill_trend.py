@@ -69,12 +69,13 @@ class FillTrend:
                 s = self._sec = [ts, {}, 1 if ok else 0]
             else:
                 s[2] = min(s[2], 1 if ok else 0)
-            for zid, (tex, lum, rel, fill) in zones.items():
+            for zid, (tex, lum, rel, fill, *alt) in zones.items():
+                alt = alt[0] if alt else 0.0
                 a = s[1].get(zid)
                 if a is None:
-                    s[1][zid] = [1, tex, lum, rel, fill]
+                    s[1][zid] = [1, tex, lum, rel, fill, alt]
                 else:
-                    a[0] += 1; a[1] += tex; a[2] += lum; a[3] += rel
+                    a[0] += 1; a[1] += tex; a[2] += lum; a[3] += rel; a[5] += alt
                     if fill is not None:
                         a[4] = fill
             if ok:
@@ -82,7 +83,7 @@ class FillTrend:
 
     @staticmethod
     def _finish(s: list) -> tuple:
-        return (s[0], {z: (a[1] / a[0], a[2] / a[0], a[3] / a[0], a[4]) for z, a in s[1].items()}, s[2])
+        return (s[0], {z: (a[1] / a[0], a[2] / a[0], a[3] / a[0], a[4], a[5] / a[0]) for z, a in s[1].items()}, s[2])
 
     def _stats_add(self, ts: float, zones: dict):
         key = int(ts // STATS_STEP_S)
@@ -91,15 +92,17 @@ class FillTrend:
             if b is not None:
                 self._stats.append(b)
             b = self._sbucket = [key, {}]
-        for zid, (tex, lum, rel, _fill) in zones.items():
+        for zid, (tex, lum, rel, _fill, *alt) in zones.items():
+            alt = alt[0] if alt else 0.0
             a = b[1].get(zid)
             if a is None:
-                b[1][zid] = [1, tex, tex, tex, lum, lum, lum, rel, rel, rel]
+                b[1][zid] = [1, tex, tex, tex, lum, lum, lum, rel, rel, rel, alt, alt, alt]
             else:
                 a[0] += 1
                 a[1] += tex; a[2] = min(a[2], tex); a[3] = max(a[3], tex)
                 a[4] += lum; a[5] = min(a[5], lum); a[6] = max(a[6], lum)
                 a[7] += rel; a[8] = min(a[8], rel); a[9] = max(a[9], rel)
+                a[10] += alt; a[11] = min(a[11], alt); a[12] = max(a[12], alt)
 
     def history(self, window_s: float, points: int = 600) -> dict:
         """Ряды для графиков: {t, ok, zones: {зона: {tex, lum, rel, fill}}}; правый край — последняя точка. Пусто — {}."""
@@ -120,18 +123,19 @@ class FillTrend:
             chunk = rows[i:i + k]
             acc: dict = {}
             for _ts, zs, _ok in chunk:
-                for zid, (tex, lum, rel, fill) in zs.items():
+                for zid, (tex, lum, rel, fill, *alt) in zs.items():
+                    alt = alt[0] if alt else 0.0
                     a = acc.get(zid)
                     if a is None:
-                        acc[zid] = [1, tex, lum, rel, fill]
+                        acc[zid] = [1, tex, lum, rel, fill, alt]
                     else:
-                        a[0] += 1; a[1] += tex; a[2] += lum; a[3] += rel
+                        a[0] += 1; a[1] += tex; a[2] += lum; a[3] += rel; a[5] += alt
                         if fill is not None:
                             a[4] = fill
             out.append((chunk[-1][0], acc, min(r[2] for r in chunk)))
         ids = {zid for _t, acc, _o in out for zid in acc}
         for zid in ids:
-            zones[zid] = {m: [] for m in METRICS + ("fill",)}
+            zones[zid] = {m: [] for m in METRICS + ("fill", "rough", "empty")}
         for ts, acc, o in out:
             t.append(round(ts, 2))
             ok.append(o)
@@ -139,13 +143,15 @@ class FillTrend:
                 a = acc.get(zid)
                 d = zones[zid]
                 if a is None:
-                    for m in METRICS + ("fill",):
+                    for m in METRICS + ("fill", "rough", "empty"):
                         d[m].append(None)
                 else:
                     d["tex"].append(round(a[1] / a[0], 3))
                     d["lum"].append(round(a[2] / a[0], 2))
                     d["rel"].append(round(a[3] / a[0], 3))
                     d["fill"].append(a[4])
+                    d["rough"].append(round(a[5] / a[0], 3))        # у окна признак один из двух, ряд общий
+                    d["empty"].append(round(a[5] / a[0], 3))
         return {"t": t, "ok": ok, "zones": zones}
 
     def stats(self, window_s: float, now: Optional[float] = None) -> dict:
@@ -163,12 +169,13 @@ class FillTrend:
                     acc[zid] = list(v)
                 else:
                     a[0] += v[0]
-                    for j in (1, 4, 7):
+                    for j in (1, 4, 7, 10):
                         a[j] += v[j]
                         a[j + 1] = min(a[j + 1], v[j + 1])
                         a[j + 2] = max(a[j + 2], v[j + 2])
         return {zid: {"n": a[0],
                       "tex": {"avg": round(a[1] / a[0], 3), "min": round(a[2], 3), "max": round(a[3], 3)},
                       "lum": {"avg": round(a[4] / a[0], 2), "min": round(a[5], 2), "max": round(a[6], 2)},
-                      "rel": {"avg": round(a[7] / a[0], 3), "min": round(a[8], 3), "max": round(a[9], 3)}}
+                      "rel": {"avg": round(a[7] / a[0], 3), "min": round(a[8], 3), "max": round(a[9], 3)},
+                      **{m: {"avg": round(a[10] / a[0], 3), "min": round(a[11], 3), "max": round(a[12], 3)} for m in ("rough", "empty")}}
                 for zid, a in acc.items() if a[0]}

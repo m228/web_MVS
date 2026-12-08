@@ -19,6 +19,8 @@ log = logging.getLogger("motion")
 
 REC_STEP_S = 1.0                 # вырез в запись — раз в секунду (≈4,8° хода вала между кадрами)
 DEFAULT_SECONDS, MIN_SECONDS, MAX_SECONDS = 150, 75, 300
+MIN_FRAMES = 40                  # меньше кадров записи подгонке не хватает (боевой режим)
+ACTIVE = ("starting", "recording", "tuning")
 NO_FRAME_S = 15.0                # камера столько не отдаёт новых кадров — задание прерываем
 STORE_LIMIT = 420 * 1024 * 1024  # потолок памяти на записанные вырезы (JPEG) всех осей
 
@@ -29,12 +31,15 @@ def jsonable(x):
 
 
 class AutocalJob(threading.Thread):
-    def __init__(self, cid: str, get_worker: Callable, zone_ids: Optional[list] = None, seconds: float = DEFAULT_SECONDS):
+    def __init__(self, cid: str, get_worker: Callable, zone_ids: Optional[list] = None, seconds: float = DEFAULT_SECONDS,
+                 min_seconds: float = MIN_SECONDS, rec_step: float = REC_STEP_S, min_frames: int = MIN_FRAMES):
+        """min_seconds / rec_step / min_frames — короткая запись для тренажёра; боевой режим берёт значения по умолчанию."""
         super().__init__(daemon=True, name="autocal-" + cid)
         self.cid = cid
         self.get_worker = get_worker
         self.want = list(zone_ids or [])
-        self.seconds = max(MIN_SECONDS, min(MAX_SECONDS, float(seconds or DEFAULT_SECONDS)))
+        self.rec_step, self.min_frames = float(rec_step), int(min_frames)
+        self.seconds = max(float(min_seconds), min(MAX_SECONDS, float(seconds or DEFAULT_SECONDS)))
         self._cancel = threading.Event()
         self._lock = threading.Lock()
         self.st = {"state": "starting", "progress": 0.0, "text": "запуск", "camera": cid, "seconds": self.seconds, "zones": [],
@@ -42,7 +47,12 @@ class AutocalJob(threading.Thread):
 
     # — внешнее —
     def cancel(self):
+        """Остановить задание: состояние «отменено» ставим сразу, не дожидаясь, пока поток заметит флаг (подбор считает долго) —
+        иначе running ещё какое-то время истинно, и новое задание не запустить, а старое показывается как идущее."""
         self._cancel.set()
+        with self._lock:
+            if self.st["state"] in ACTIVE:
+                self.st.update(state="cancelled", text="отменено", finished=time.time())
 
     def status(self) -> dict:
         with self._lock:
@@ -50,7 +60,7 @@ class AutocalJob(threading.Thread):
 
     @property
     def running(self) -> bool:
-        return self.is_alive() and self.st["state"] in ("starting", "recording", "tuning")
+        return self.is_alive() and self.st["state"] in ACTIVE
 
     def mark_applied(self, zids: list):
         with self._lock:
@@ -63,6 +73,8 @@ class AutocalJob(threading.Thread):
 
     def _set(self, **kw):
         with self._lock:
+            if self.st["state"] == "cancelled":         # отменённое задание уже не оживает: поток дорабатывает хвост, но результат не пишет
+                return
             self.st.update(kw)
 
     def _is_cancelled(self) -> bool:
@@ -128,7 +140,7 @@ class AutocalJob(threading.Thread):
             f, stamp = w.autocal_frame()
             if f is not None and stamp != last_stamp:
                 last_stamp, last_new = stamp, now
-                if now - last_add >= REC_STEP_S and f.shape[:2] == (H, W):
+                if now - last_add >= self.rec_step and f.shape[:2] == (H, W):
                     last_add = now
                     for zid, g in geo.items():
                         stores[zid].add(now - t0, f[g["y0"]:g["y1"], g["x0"]:g["x1"]])
@@ -139,7 +151,7 @@ class AutocalJob(threading.Thread):
                 raise ValueError("камера перестала отдавать кадры")
             time.sleep(0.1)
         n = min(len(s) for s in stores.values())
-        if n < 40:
+        if n < self.min_frames:
             raise ValueError("записано мало кадров (%d): камера отдаёт кадры слишком редко" % n)
         self._set(state="tuning", progress=0.25, text="подбор")
         results = {}

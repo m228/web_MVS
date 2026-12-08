@@ -39,6 +39,7 @@ import opcua_client
 import cv_client
 import video_client
 import motion_client
+import trainer_api
 import level_client
 import voice_client
 import data_pack
@@ -166,7 +167,7 @@ async def lifespan(app: FastAPI):
 PAGE_DIR = BUNDLE_DIR / "page"
 
 app = FastAPI(lifespan=lifespan)
-app.add_middleware(mvs_auth.AuthMiddleware)       # режимы «Опер» / «КИП», см. auth.py
+app.add_middleware(mvs_auth.AuthMiddleware)       # режимы «Оператор» / «КИП», см. auth.py
 # Страницы и скрипты не кэшируем «вслепую»: после обновления приложения браузер обязан сверить файл (304, если не менялся) —
 # иначе новая страница с СТАРЫМ скриптом из кэша ломает поля и кнопки (мелочь не ломалась бы, но сохранение/применение отваливалось).
 _NOCACHE = {"Cache-Control": "no-cache"}
@@ -181,6 +182,9 @@ class _NoCacheStatic(StaticFiles):
 
 
 app.mount("/static", _NoCacheStatic(directory=str(PAGE_DIR / "static")), name="static")
+# тренажёр: заслон от записей со своей страницы и свои маршруты (_motion_url объявлен ниже — берём через lambda)
+app.add_middleware(trainer_api.TrainerGuard)
+app.include_router(trainer_api.router(PAGE_DIR, DATA_DIR / "data" / "training_pack", lambda: _motion_url(), read_version()))
 
 
 _STATIC_REF = re.compile(r'((?:src|href)="/static/[^"?]+\.(?:js|css))"')
@@ -199,7 +203,7 @@ def _page(name: str) -> HTMLResponse:
     return HTMLResponse(_STATIC_REF.sub(lambda m: m.group(1) + "?v=" + ver + '"', html), headers=_NOCACHE)
 
 
-# ---------- Режимы «Опер» / «КИП» (см. auth.py) ----------
+# ---------- Режимы «Оператор» / «КИП» (см. auth.py) ----------
 
 def _auth_token(request: Request, response: Response) -> str:
     """Токен браузера из cookie; нет — выдаём."""
@@ -1682,6 +1686,13 @@ def motion_autocal_apply(req: dict = Body(...)):
 def motion_mirror_table(req: dict = Body(...)):
     # таблица поправки зеркальности двух валов по последним минутам (снимают, пока валы ровные); сохраняет интерфейс
     return motion_client.mirror_table(_motion_url(), str(req.get("camera") or ""), str(req.get("group") or ""))
+
+
+@app.post("/api/motion/window_sample")
+def motion_window_sample(req: dict = Body(...)):
+    # замер по последнему кадру для окна разметки: цвет пипеткой, снимок пустого окна или предпросмотр; сохраняет интерфейс
+    return motion_client.window_sample(_motion_url(), str(req.get("camera") or ""), req.get("points") or [], req.get("frame_size"), str(req.get("what") or ""),
+                                       req.get("color"), req.get("empty"))
 
 
 @app.post("/api/motion/belt_sample")

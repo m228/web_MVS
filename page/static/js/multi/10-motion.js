@@ -32,6 +32,9 @@ async function mvApi(path, opts) {
   }
 }
 
+// режим «Оператор» (роль в <html data-role>, ставит сервер и auth.js): рамки зон видно, но не двигать, не менять и не создавать
+const mvReadOnly = () => !window.TRAINER && document.documentElement.dataset.role !== 'kip';      // в тренажёре (учебный движок) разметка всегда доступна
+
 function mvJson(path, body, method) {
   return mvApi(path, { method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
@@ -106,8 +109,13 @@ function updateMotionButton(source) {
   const rtsp = !!source && source.kind === 'rtsp';
   const overview = !source && state.cameras.some((c) => c.kind === 'rtsp');
   const on = rtsp ? mvEnabled(source.serial) : (overview && ((MV.cfg && MV.cfg.cameras) || []).some((c) => c.enabled));
-  btn.hidden = !(rtsp || overview);
-  btn.disabled = !(rtsp || overview);
+  // без RTSP-камеры кнопка серая и объясняет, откуда она возьмётся (раньше её просто не было видно)
+  const idle = !(rtsp || overview);
+  btn.hidden = false;
+  btn.disabled = idle;
+  btn.classList.toggle('is-idle', idle);
+  if (btn.dataset.title0 == null) btn.dataset.title0 = btn.title;
+  btn.title = idle ? (source ? 'КЗ работает только с RTSP-камерами. Эта камера не RTSP.' : 'КЗ появится, когда добавите RTSP-камеру: слева «+ RTSP».') : btn.dataset.title0;
   btn.classList.toggle('is-on', !!on);
   const ind = document.getElementById('multiMotionIndicator');
   if (ind) ind.classList.toggle('hidden', !on);
@@ -279,7 +287,7 @@ function drawMotionTile(index) {
     const mirrors = ((st && st.groups) || []).filter((lg) => lg.type === 'mirror').length;
     ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
     prs.forEach((p, k) => {
-      const txt = p.short + (p.valid ? '   Δ ' + shSgn(p.angle_diff, 1) + '°   Δv ' + shSgn(p.rpm_diff, 2) : '   —');
+      const txt = shPairLabel(p) + (p.valid ? '   Δ ' + shSgn(p.angle_diff, 1) + '°   Δv ' + shSgn(p.rpm_diff, 2) : '   —');
       const y = 26 + mirrors * 24 + 16 + k * 17;
       ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(txt, g.w / 2, y);
       ctx.fillStyle = !p.valid || problem || p.stale ? '#9ca3af' : (p.alarm_angle || p.alarm_rpm) ? '#f87171' : '#e5e7eb'; ctx.fillText(txt, g.w / 2, y);       // stale — кадры камер в очереди, Δ недостоверна
@@ -413,6 +421,7 @@ function initClarityRename() {
     if (!hit) return;
     e.preventDefault();
     e.stopPropagation();
+    if (mvReadOnly()) return;
     const name = prompt('Название сборника', hit.z.name);
     if (name === null || !name.trim()) return;
     mdEdit(() => { hit.z.name = name.trim(); }, true);
@@ -450,13 +459,22 @@ function mvRodUse(lz) {
   return { red: s !== 'blue', blue: s !== 'red' };
 }
 
+// название вала на кадре: код ряда (НЛВ…) или «Вал N»; прежние имена «Вал левый / правый» не показываем
+function mvRodName(z, cam, sh) {
+  if (sh) return shLabel(sh);
+  if (!/^вал\s+(левый|правый)$/i.test(z.name || '')) return z.name;
+  const rods = cam.zones.filter((q) => q.type === 'cycle');
+  return 'Вал ' + (rods.indexOf(z) + 1);
+}
+
 // зона-цикл: окружность поиска вокруг оси вала и палка — красный конец на найденном угле, синий напротив
 function drawCycleOnTile(ctx, z, cam, g, lz, mode) {
   const fs = cam.frame_size || [g.nw, g.nh];
   const sx = (g.nw / fs[0]) * g.k, sy = (g.nh / fs[1]) * g.k;
   const cx = g.ox + z.center[0] * sx, cy = g.oy + z.center[1] * sy, r = z.radius * (sx + sy) / 2;
-  ctx.lineWidth = 1.5; ctx.strokeStyle = MV_COLORS[mode][0]; ctx.setLineDash([4, 4]);
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+  if (window.TRAINER) { drawCycleTrainer(ctx, z, cam, g, lz, mode, cx, cy, r); return; }      // в тренажёре вал показан крупнее и яснее
+  ctx.lineWidth = 2; ctx.strokeStyle = MV_COLORS[mode][0]; ctx.fillStyle = MV_COLORS[mode][1];        // рамка, как у остальных зон: сплошная 2 px цветом состояния и лёгкая заливка
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill(); ctx.stroke();
   if (mode === 'dead' || !lz || !lz.valid) return;
   const a = (lz.angle * Math.PI) / 180, dx = Math.sin(a) * r, dy = -Math.cos(a) * r;
   ctx.lineWidth = 3;
@@ -469,18 +487,59 @@ function drawCycleOnTile(ctx, z, cam, g, lz, mode) {
   ctx.globalAlpha = 1; ctx.setLineDash([]);
   const tips = mvTipEnds(lz);                                // светоотражатели на концах: виден — жёлтая точка, не виден — тёмная
   if (tips) {
-    [[cx + dx, cy + dy, tips[0]], [cx - dx, cy - dy, tips[1]]].forEach(([px, py, on]) => { ctx.fillStyle = on ? MV_ROD_TIP : MV_ROD_TIP_OFF; ctx.beginPath(); ctx.arc(px, py, 4, 0, 7); ctx.fill(); });
+    [[cx + dx, cy + dy, tips[0]], [cx - dx, cy - dy, tips[1]]].forEach(([px, py, on]) => {
+      ctx.fillStyle = on ? MV_ROD_TIP : MV_ROD_TIP_OFF; ctx.lineWidth = 2; ctx.strokeStyle = '#000';       // чёрная обводка — маркер виден на любом фоне
+      ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill(); ctx.stroke();
+    });
   }
-  // подпись под окружностью: вал со значком направления, ниже значения красного и синего концов (0–360° от вертикали по часовой)
-  const x = cx - r * 0.55, y = cy + r + 16;
+  // подпись над окружностью в общем стиле: вал, значок направления и скорость
   const sh = typeof shShaftOf === 'function' ? shShaftOf(cam.id, z.id) : null;          // вал назначен рядом камеры: НЛВ… и скорость
   const rpmTxt = sh && lz.valid ? '  ' + Math.abs(lz.rpm).toFixed(1) + ' об/мин' : '';
-  [[(sh ? sh.short : z.name) + '  ' + mvDirIcon(lz.rpm) + rpmTxt + (lz.coast ? '  ~' : ''), '#fff'], ['красный ' + Number(lz.angle).toFixed(1) + '°', MV_ROD_RED], ['синий ' + mvBlueAngle(lz.angle).toFixed(1) + '°', MV_ROD_BLUE]].forEach(([txt, col], i) => {
-    ctx.globalAlpha = i === 1 && !use.red || i === 2 && !use.blue ? 0.45 : 1;      // строка половины, по которой угол не считается, бледнее
-    ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(txt, x, y + i * 17);
-    ctx.fillStyle = col; ctx.fillText(txt, x, y + i * 17);
+  ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
+  const txt = mvRodName(z, cam, sh) + '  ' + mvDirIcon(lz.rpm) + rpmTxt + (lz.coast ? '  ~' : '');
+  const ty = Math.max(14, cy - r - 8);
+  ctx.strokeText(txt, cx, ty); ctx.fillStyle = '#fff'; ctx.fillText(txt, cx, ty);
+  ctx.textAlign = 'left';
+  // под окружностью — углы красного и синего концов (0–360° от вертикали по часовой), как раньше
+  const x = cx - r * 0.55, y = cy + r + 16;
+  [['красный ' + Number(lz.angle).toFixed(1) + '°', MV_ROD_RED], ['синий ' + mvBlueAngle(lz.angle).toFixed(1) + '°', MV_ROD_BLUE]].forEach(([t, col], i) => {
+    ctx.globalAlpha = i === 0 && !use.red || i === 1 && !use.blue ? 0.45 : 1;      // строка половины, по которой угол не считается, бледнее
+    ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(t, x, y + i * 17);
+    ctx.fillStyle = col; ctx.fillText(t, x, y + i * 17);
   });
   ctx.globalAlpha = 1; ctx.lineWidth = 2;
+}
+
+// вал на плитке учебной камеры: сплошная рамка, метки на концах палки, плашка с именем, скоростью и углами; значения те же, что в обычном окне
+function drawCycleTrainer(ctx, z, cam, g, lz, mode, cx, cy, r) {
+  const ok = mode !== 'dead' && !!lz && !!lz.valid, col = ok ? '#34d399' : '#f87171';
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7);
+  ctx.fillStyle = ok ? 'rgba(52,211,153,.10)' : 'rgba(248,113,113,.10)'; ctx.fill();
+  ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.stroke();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = col; ctx.stroke();
+  const sh = typeof shShaftOf === 'function' ? shShaftOf(cam.id, z.id) : null;
+  const lines = [(sh ? sh.short : z.name) + (ok ? '  ' + mvDirIcon(lz.rpm) + '  ' + Math.abs(lz.rpm).toFixed(1).replace('.', ',') + ' об/мин' : '  палка не видна')];
+  if (ok) {
+    const a = (lz.angle * Math.PI) / 180, dx = Math.sin(a) * r, dy = -Math.cos(a) * r, use = mvRodUse(lz);
+    ctx.lineCap = 'round'; ctx.lineWidth = 4;
+    [[dx, dy, MV_ROD_RED, use.red], [-dx, -dy, MV_ROD_BLUE, use.blue]].forEach(([x, y, c, on]) => {
+      ctx.globalAlpha = on ? 1 : 0.35; ctx.strokeStyle = c;
+      if (lz.coast) ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + x, cy + y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(cx + x, cy + y, 8, 0, 7);                      // метка на конце палки: цвет конца, белая кайма
+      ctx.fillStyle = c; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.lineWidth = 4;
+    });
+    ctx.globalAlpha = 1;
+    lines.push('красный ' + Number(lz.angle).toFixed(1).replace('.', ',') + '°  ·  синий ' + mvBlueAngle(lz.angle).toFixed(1).replace('.', ',') + '°');
+  }
+  ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const w = Math.max(...lines.map((t) => ctx.measureText(t).width)) + 16, h = lines.length * 17 + 8;
+  const x = Math.max(4, Math.min(cx - w / 2, g.w - w - 4)), y = Math.max(4, Math.min(cy + r + 10, (g.h || g.nh) - h - 4));
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 8);
+  ctx.fillStyle = 'rgba(8,16,28,.78)'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = col; ctx.stroke();
+  lines.forEach((t, i) => { ctx.fillStyle = i ? '#e5e7eb' : '#fff'; ctx.fillText(t, x + 8, y + 4 + 8.5 + i * 17); });
+  ctx.restore();
 }
 
 function drawAllMotionTiles() {
@@ -564,14 +623,14 @@ function initRodRadiusDrag() {
   let drag = null;
 
   grid.addEventListener('mousemove', (e) => {
-    if (drag) return;
+    if (drag || mvReadOnly()) return;
     const hit = rodHit(e);
     const screen = e.target.closest && e.target.closest('[data-tile-screen]');
     if (screen) screen.style.cursor = hit ? 'nwse-resize' : '';
   });
 
   grid.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || mvReadOnly()) return;
     const hit = rodHit(e);
     if (!hit) return;
     e.preventDefault();
@@ -604,10 +663,10 @@ function initClarityDrag() {
   if (!grid) return;
   grid.addEventListener('mousemove', (e) => {
     const screen = e.target.closest && e.target.closest('[data-tile-screen]');
-    if (screen && !e.buttons) screen.style.cursor = clarityHit(e) ? 'move' : (screen.style.cursor === 'move' ? '' : screen.style.cursor);
+    if (screen && !e.buttons && !mvReadOnly()) screen.style.cursor = clarityHit(e) ? 'move' : (screen.style.cursor === 'move' ? '' : screen.style.cursor);
   });
   grid.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || mvReadOnly()) return;
     const hit = clarityHit(e);
     if (!hit) return;
     e.preventDefault();

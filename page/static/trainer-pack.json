@@ -1,0 +1,65 @@
+{
+ "base_url": "https://github.com/m228/web_MVS/releases/download/trainer-pack/",
+ "files": {
+  "kiln_still.mp4": {
+   "size": 948376,
+   "sha256": "63e089dd671795927d6491605ee1a29c467a490d75c2c6608a12afbf827a4cee"
+  },
+  "kiln_move.mp4": {
+   "size": 1540520,
+   "sha256": "59d34f44cac6274d8b460008738cea5d0d1df8d06ad4cc973117149732157426"
+  },
+  "juice.mp4": {
+   "size": 24343105,
+   "sha256": "f68813bb212d84d5ee56ecf8660f0392a9108149cd6d7f4c31db06ac1b0b33d8"
+  },
+  "gauge.mp4": {
+   "size": 7517185,
+   "sha256": "693cc2cdf3a61c1e1831cf5116c386ab85113b5f413b6635c35c1c2e15043dfe"
+  },
+  "kiln_empty.mp4": {
+   "size": 1176245,
+   "sha256": "aa2f68efe5ac35f5e16408211d28a1a86bd9609da02996e2bbbf0a461c6bf14c"
+  },
+  "belt_empty.mp4": {
+   "size": 779976,
+   "sha256": "58618c75a98c06a14b84eed5a6221600bdb1e8ab2953486a8ecb5c99ccaa2215"
+  },
+  "belt_still.mp4": {
+   "size": 96814,
+   "sha256": "899e9f73932f40e48aca76b45f6e54781d29dbe144dc6289447b17ffa629394a"
+  },
+  "belt_move.mp4": {
+   "size": 6017242,
+   "sha256": "6d3ad0601c08a66ae4b92d8c515e1ffdd319a656731724749014e1cecb299e59"
+  },
+  "shaft_full.mp4": {
+   "size": 1521548,
+   "sha256": "fe53607d1407446fa0905d7d6a3c2b3269fab2c53fadeac4cd5261281ed344c1"
+  },
+  "shaft_empty.mp4": {
+   "size": 2289529,
+   "sha256": "545a559ce7d8ede47ab4e3d7d00458bf979f4f2fac95dec76c6cbf8e64628dd9"
+  },
+  "shaft_still.mp4": {
+   "size": 135798,
+   "sha256": "7f28395fd23b5a53d73b4c8ce6d107426dc9f6e2af6760f9b7700f9088eb5a26"
+  },
+  "micro_a.zip": {
+   "size": 16064181,
+   "sha256": "406e11aff34f561e215e427f5138dc97670b72722179233368b062998bd01c75"
+  },
+  "micro_c.zip": {
+   "size": 14280699,
+   "sha256": "f48ea75e58032d3a23e31684300aa49d2623e7d9de5f8f5ebd45e239cb6e92bf"
+  },
+  "shafts_down.mp4": {
+   "size": 38890178,
+   "sha256": "54af81ecd66dfe07a64e4101ca499adc4bdaf7c0195c559e1f7e2747dfdada82"
+  },
+  "shafts_up.mp4": {
+   "size": 43154849,
+   "sha256": "7de66f729b04001ee0fb318aaa09f9927da8073f2fd8a48d80ae265c91d58c9b"
+  }
+ }
+}

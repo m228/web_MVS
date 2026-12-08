@@ -504,7 +504,7 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
                   shots_keep_days=float(os.environ.get("MOTION_SHOTS_KEEP_DAYS", str(motion_trends.SHOTS_KEEP_DAYS))))
 
     # тренажёр: отдельный учебный движок со своей папкой; поднимается только на время урока, в ПЛК писать не может
-    trainer = motion_trainer.Trainer(data_dir / "training", lambda d: Manager(d, capture_factory, motion_trainer.no_plc, level_post,
+    trainer = motion_trainer.Trainer(data_dir / "training", lambda d: Manager(d, capture_factory, motion_trainer.plc_factory, level_post,
                                                                               auto_record=False, shots_min=0.0))
 
     @asynccontextmanager
@@ -920,6 +920,10 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     @app.post("/trainer/window_sample")
     def trainer_window_sample(req: dict = Body(...)):
         return _train(lambda: trainer.window_sample(req.get("points") or [], req.get("frame_size"), str(req.get("what") or ""), **engine.preview_args(req)))
+
+    @app.get("/trainer/plc")
+    def trainer_plc():
+        return _train(trainer.plc)
 
     @app.get("/trainer/config")
     def trainer_get_config():

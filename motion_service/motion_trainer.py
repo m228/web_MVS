@@ -40,6 +40,9 @@ LESSONS = {
     # лента по клеткам; «секунды в минуте» — группа worktimer, которую заводит сама разметка ленты
     "belt": {"clips": {"empty": "belt_empty.mp4", "still": "belt_still.mp4", "move": "belt_move.mp4"}, "start": "move", "zones": ("belt",), "camera": (),
              "groups": ("worktimer",)},
+    # урок «ПЛК и сценарии»: та же лента, но сценарии из интерфейса работают и пишут в тестовый контроллер
+    "plc": {"clips": {"empty": "belt_empty.mp4", "still": "belt_still.mp4", "move": "belt_move.mp4"}, "start": "move", "zones": ("belt",), "camera": (),
+            "groups": ("worktimer",), "plc": True},
 }
 
 
@@ -47,8 +50,100 @@ class TrainerOff(Exception):
     """Учебный движок не запущен."""
 
 
-def no_plc(*_a, **_k):
-    raise RuntimeError("тренажёр: запись в ПЛК запрещена")
+TEST_HOST = "training-plc"      # адрес тестового контроллера: любой другой адрес для записи закрыт
+
+
+class _Res:
+    """Ответ pymodbus-клиента без ошибки."""
+    registers = ()
+
+    def __init__(self, regs=()):
+        self.registers = list(regs)
+
+    @staticmethod
+    def isError() -> bool:
+        return False
+
+
+class TestPlc:
+    """Тестовый контроллер урока «ПЛК и сценарии»: Modbus-клиент без сети. Принимает записи сценариев в память и
+    отдаёт их интерфейсу, чтобы ученик видел, что значения улетели. Больше ничего ни с чем не соединено."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.regs: dict = {}                    # (вид, адрес) -> значение
+        self.writes = 0
+
+    def reset(self):
+        with self._lock:
+            self.regs, self.writes = {}, 0
+
+    def connect(self) -> bool:
+        return True
+
+    def close(self):
+        pass
+
+    def write_register(self, address, value, **_kw):
+        with self._lock:
+            self.regs[("holding", int(address))] = int(value) & 0xFFFF
+            self.writes += 1
+        return _Res()
+
+    def write_registers(self, address, values, **_kw):
+        with self._lock:
+            for i, v in enumerate(values):
+                self.regs[("holding", int(address) + i)] = int(v) & 0xFFFF
+            self.writes += 1
+        return _Res()
+
+    def write_coil(self, address, value, **_kw):
+        with self._lock:
+            self.regs[("coil", int(address))] = int(bool(value))
+            self.writes += 1
+        return _Res()
+
+    def read_holding_registers(self, address, count=1, **_kw):
+        with self._lock:
+            return _Res([self.regs.get(("holding", int(address) + i), 0) for i in range(int(count))])
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {"host": TEST_HOST, "writes": self.writes,
+                    "registers": [{"kind": k, "address": a, "value": v} for (k, a), v in sorted(self.regs.items())]}
+
+
+TEST_PLC = TestPlc()
+
+
+def plc_factory(host, _port=502):
+    """Фабрика Modbus-клиентов учебного движка: только тестовый контроллер, на любой другой адрес — отказ."""
+    if host == TEST_HOST:
+        return TEST_PLC
+    raise RuntimeError("тренажёр: запись в настоящий ПЛК запрещена")
+
+
+def no_plc(*_a, **_k):        # прежнее имя: тесты и вызовы извне
+    return plc_factory(*_a)
+
+
+def clean_scenarios(cfg, cam_ids) -> list:
+    """Сценарии из конфига интерфейса для урока с тестовым ПЛК: только на учебные камеры, запись всегда в тестовый
+    контроллер (свой адрес сценария и номер ПЛК отбрасываются), не больше MAX_ZONES."""
+    out = []
+    for sc in (cfg or {}).get("scenarios") or []:
+        if not isinstance(sc, dict):
+            continue
+        sc = copy.deepcopy(sc)
+        srcs = [x for x in sc.get("sources") or [] if isinstance(x, dict) and x.get("camera") in cam_ids]
+        if not srcs:
+            continue
+        sc["sources"] = srcs
+        sc["modbus"] = None
+        if isinstance(sc.get("out"), dict):
+            sc["out"].pop("plc", None)
+        out.append(sc)
+    return out[:MAX_ZONES]
 
 
 def clean_shafts(cfg) -> Optional[dict]:
@@ -100,6 +195,7 @@ class Trainer:
         self._up: Optional[Path] = None         # ролик второй камеры (только урок «Валы»)
         self._cams: dict = {}                   # id камеры → (зоны, настройки камеры) из интерфейса
         self._shafts: Optional[dict] = None     # блок «валы» (эталон, допуски) из интерфейса
+        self._scenarios: list = []              # сценарии урока «ПЛК и сценарии»
         self._seen = 0.0
         self._lock = threading.RLock()
         self._timer: Optional[threading.Timer] = None
@@ -121,7 +217,8 @@ class Trainer:
             mgr.start()
             self.mgr, self._clips, self.clip, self.lesson = mgr, clips, clip, lesson
             self._up = up
-            self._cams, self._shafts = {}, None
+            self._cams, self._shafts, self._scenarios = {}, None, []
+            TEST_PLC.reset()
             self.run += 1
             self._seen = time.monotonic()
             try:
@@ -139,7 +236,7 @@ class Trainer:
                 self._timer.cancel()
                 self._timer = None
             mgr, self.mgr = self.mgr, None
-            self.clip, self.lesson, self._cams, self._shafts = "", "", {}, None
+            self.clip, self.lesson, self._cams, self._shafts, self._scenarios = "", "", {}, None, []
             if mgr is not None:
                 mgr.shutdown()
                 log.info("Тренажёр остановлен")
@@ -198,7 +295,11 @@ class Trainer:
         cams = [self._cam_cfg(CAMERA_ID, "Нижняя камера" if spec.get("up") else "Учебная камера", url, spec.get("row", ""))]
         if spec.get("up"):
             cams.append(self._cam_cfg(CAMERA_UP, "Верхняя камера", str(self._up), spec["up"][1]))
-        cfg = {"version": 1, "modbus": {"enable": False}, "cameras": cams, "scenarios": []}
+        if spec.get("plc"):
+            cfg = {"version": 1, "modbus": {"enable": True, "host": TEST_HOST, "port": 502, "device_id": 1, "write_period_s": 1.0},
+                   "cameras": cams, "scenarios": copy.deepcopy(self._scenarios)}
+        else:
+            cfg = {"version": 1, "modbus": {"enable": False}, "cameras": cams, "scenarios": []}
         if self._shafts is not None:
             cfg["shafts"] = self._shafts
         return cfg
@@ -215,13 +316,14 @@ class Trainer:
     def put_config(self, raw: dict) -> dict:
         with self._lock:
             self.manager()
-            before = (self._cams, self._shafts)
+            before = (self._cams, self._shafts, self._scenarios)
             self._cams = {cid: clean_zones(raw, self.lesson, cid) for cid in self.cam_ids()}
+            self._scenarios = clean_scenarios(raw, self.cam_ids()) if LESSONS[self.lesson].get("plc") else []
             self._shafts = clean_shafts(raw) if LESSONS[self.lesson].get("shafts") else None
             try:
                 self._apply()
             except Exception:
-                self._cams, self._shafts = before
+                self._cams, self._shafts, self._scenarios = before
                 raise
             return self.config()
 
@@ -303,6 +405,11 @@ class Trainer:
         if not res:
             raise ValueError("кадра ещё нет")
         return res
+
+    def plc(self) -> dict:
+        """Что записано в тестовый контроллер."""
+        self.manager()
+        return TEST_PLC.snapshot()
 
     def set_clip(self, clip: str) -> dict:
         with self._lock:

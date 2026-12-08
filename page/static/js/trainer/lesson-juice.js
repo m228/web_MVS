@@ -10,6 +10,8 @@
   // остальные прозрачные выглядели бы мутными
   const CLEAN_NO = 2, DIRTY_NO = 6;
   const KIND = ['is-clear', 'is-turbid', 'is-dirty', 'is-still'];
+  // стакан, у которого кружок «съезжает» после добавления: учим двигать готовую разметку; сдвиг меньше NEAR, чтобы стакан ещё находился
+  const SKEW_NO = 4, SKEW = [24, 20], FIXED = 10;
   const WORD = ['прозрачный', 'мутный', 'грязный', 'пусто'];
 
   const byId = (id) => document.getElementById(id);
@@ -42,6 +44,23 @@
   };
   const rowOf = (no) => { const z = cup(no); return z ? byId('jc-r-' + CAM + '-' + z.id) : null; };
   const buttonOf = (no, f) => { const row = rowOf(no); return row ? row.querySelector('[data-f="' + f + '"]') : null; };
+  let skewed = false;
+  const skewZone = () => cup(SKEW_NO);
+  // на стакане 4 кружок сдвигаем один раз, сразу после того как ученик добавил стаканы
+  function skew() {
+    const z = skewZone(), c = cam();
+    if (skewed || !z || !c || typeof mdEdit !== 'function') return;
+    skewed = true;
+    const fs = c.frame_size || [1200, 440], r = REF[SKEW_NO - 1];
+    mdEdit(() => { z.center = [Math.round((r[0] + SKEW[0]) * fs[0] / 1200), Math.round((r[1] + SKEW[1]) * fs[1] / 440)]; }, true);
+  }
+  // на сколько кружок стакана 4 отстоит от его середины (в пикселях кадра 1200×440)
+  const skewOff = () => {
+    const z = skewZone(), fs = (cam() && cam().frame_size) || [1200, 440], r = REF[SKEW_NO - 1];
+    return z ? Math.hypot(z.center[0] * 1200 / fs[0] - r[0], z.center[1] * 440 / fs[1] - r[1]) : null;
+  };
+  const skewFixed = () => { const d = skewOff(); return d !== null && d <= FIXED && saved(); };
+  const skewRow = () => { const z = skewZone(); return z ? document.querySelector('#motionMarkModal [data-mm-edit="' + z.id + '"]') : null; };
   const juiceTab = () => document.querySelector('[data-md-tab="juice"]');
   const kindTab = () => document.querySelector('[data-mm-kind="juice"]');
   const marking = () => !!(MD.mark && MD.mark.kind === 'juice');
@@ -50,26 +69,6 @@
   const hasDirty = () => { const c = cam(); return !!(c && Array.isArray(c.clarity_shift) && c.clarity_shift[0] > 20 && saved()); };
   const matched = () => REF.filter((_, i) => state(cup(i + 1)) === TRUE[i]).length;
 
-  // семь кружков ставятся заранее: ученик разметку стаканов не рисует, а изучает результат
-  function seed() {
-    const t = setInterval(() => {
-      const c = cam();
-      if (!c || typeof mdEdit !== 'function' || typeof mdRodRadius !== 'function') return;
-      clearInterval(t);
-      if (cups().length) return;
-      mdEdit(() => {
-        const fs = [1200, 440];
-        c.frame_size = fs;
-        REF.forEach((p, i) => c.zones.push({
-          id: 'j' + (i + 1), name: 'Стакан ' + (i + 1), enabled: true, type: 'clarity', metric: 'flow', points: [],
-          on: 0, off: 0, invert: false, track_flow: false, smooth: 15, frames_to_on: 1, frames_to_off: 1, blur: 0, flicker_comp: false, out: null,
-          center: p.slice(), radius: mdRodRadius(fs, 2),
-          core: 0.7, glare_pct: 10, off_max: 1, clean: null, dirty: null, dirty_mode: 'shared',
-          t_turb: JC_T_TURB, t_dirty: JC_T_DIRTY, hyst: 2, scale: 2,
-        }));
-      }, true);
-    }, 300);
-  }
   // подписи поверх выбранных стаканов: { номер: [0 прозрачный | 1 мутный | 2 грязный, слово] }
   function shown(map) {
     const c = cam();
@@ -109,8 +108,8 @@
   const steps = [
     {
       title: 'Что будем делать',
-      text: 'Семь стаканов с соком. Посмотрим, как программа отличает прозрачный сок от мутного и грязного, и снимем два эталона.',
-      why: 'Это запись с завода вместо камеры. Кружки на стаканах уже стоят: разметку стаканов этот урок не показывает, его суть в эталонах и оценке.',
+      text: 'Семь стаканов с соком. Сами отметим стаканы, потом снимем два эталона и проверим, как программа отличает прозрачный сок от мутного и грязного.',
+      why: 'Это запись с завода вместо камеры. Настоящие настройки и ПЛК тренажёр не трогает.',
       target: () => [[tile(), 'учебная камера: стаканы']],
     },
     {
@@ -119,33 +118,82 @@
       target: () => [[byId('multiMotionBtn'), 'кнопка КЗ']], point: () => byId('multiMotionBtn'), done: () => MV.dockOpen,
     },
     {
+      title: 'Откройте разметку стаканов', text: 'Нажмите «Разметить», потом слева вверху «Цветомер».',
+      why: 'У цветомера своя разметка: не многоугольник, а кружок на каждом стакане.',
+      target: () => (!MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), '«Цветомер»']]),
+      point: () => (!MD.mark ? byId('mdMark') : kindTab()), done: () => marking() || cups().length > 0,
+    },
+    {
+      title: 'Отметьте семь стаканов',
+      text: 'Кликните в середину каждого стакана, по порядку слева направо. Ошиблись — правой кнопкой уберите последний.',
+      why: 'Программа смотрит только на цвет внутри кружка. Борт стакана и пена исказят цвет.',
+      example: { dots: REF, r: 28 },
+      target: () => {
+        if (cups().length) return [[tile(), 'стаканы добавлены']];
+        if (!marking()) return !MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), '«Цветомер»']];
+        const n = MD.mark.pts.length;
+        return n >= 7 && !markProblem() ? [[byId('mmStage'), 'все семь на месте']] : [[byId('mmStage'), n ? 'отмечено ' + n + ' из 7' : 'кликайте в середину стаканов']];
+      },
+      point: () => {
+        if (cups().length) return null;
+        if (!marking()) return !MD.mark ? byId('mdMark') : kindTab();
+        const n = MD.mark.pts.length;
+        if (n >= 7) return markProblem() ? byId('mmUndo') : null;
+        const [x, y] = REF[n];
+        return { path: [[x + 90, y + 110], [x, y]], lead: true };
+      },
+      done: () => (cups().length ? !cupsProblem() : marking() && MD.mark.pts.length === 7 && !markProblem()),
+      status: () => (cups().length ? cupsProblem() || 'все семь на месте' : markProblem()),
+    },
+    {
+      title: 'Добавьте стаканы', text: 'Нажмите «Добавить стаканы: 7».',
+      why: 'Пока не нажато, кружки не сохранены.',
+      target: () => (cups().length ? [[tile(), 'на камере появились кружки']] : [[byId('mmOk'), 'нажмите']]),
+      point: () => (cups().length ? null : byId('mmOk')), done: () => { if (added() && saved()) { skew(); return true; } return false; },
+      status: () => (!cups().length ? 'стаканы ещё не добавлены' : cupsProblem() ? cupsProblem() + '. Удалите лишние на вкладке «Сок» и разметьте заново' : 'сохраняется…'),
+    },
+    {
+      title: 'Кружок съехал', text: 'Посмотрите на стакан 4: кружок стоит не по центру, а правее и ниже. При быстрой разметке так бывает. Удалять стакан не нужно: готовый кружок можно подвинуть.',
+      why: 'Программа смотрит цвет только внутри кружка. Если он залезет на борт или на соседний стакан, мутность будет неверной.',
+      target: () => [[tile(), 'стакан 4: кружок мимо центра']], watch: () => shown({ [SKEW_NO]: [1, 'СЪЕХАЛ'] }),
+      done: (ctx) => ctx.sinceStep >= read && !!skewZone(), status: wait, pause: 500,
+    },
+    {
+      title: 'Откройте правку стакана', text: 'Нажмите «Разметить», потом «Цветомер», и в списке «Размечено» нажмите «Стакан 4».',
+      why: 'Положение кружка правят в том же окне, где его ставили: стакан открывается на правку, остальные настройки не меняются.',
+      target: () => {
+        if (!MD.mark) return [[byId('mdMark'), 'нажмите']];
+        if (!marking()) return [[kindTab(), '«Цветомер»']];
+        return [[skewRow(), 'стакан 4']];
+      },
+      point: () => (!MD.mark ? byId('mdMark') : !marking() ? kindTab() : MD.mark.edit ? null : skewRow()),
+      done: () => !!(MD.mark && MD.mark.edit && skewZone() && MD.mark.edit === skewZone().id),
+    },
+    {
+      title: 'Подвиньте кружок', text: 'Возьмите жёлтую точку в центре кружка и перетащите на середину стакана 4. Потом нажмите «Сохранить».',
+      why: 'Правится только положение: эталоны и настройки стакана остаются. Двигать можно на любом стакане, когда сдвинулся свет или камера.',
+      target: () => (MD.mark && MD.mark.edit ? [[byId('mmStage'), 'перетащите точку на середину стакана']] : [[tile(), 'кружок исправлен']]),
+      point: () => {
+        const m = MD.mark;
+        if (!m || !m.edit || !m.pts || !m.pts[0]) return null;
+        const r = REF[SKEW_NO - 1], fw = m.fw || 1200, fh = m.fh || 440, [x, y] = m.pts[0];
+        const gx = r[0] * fw / 1200, gy = r[1] * fh / 440;
+        return Math.hypot(x - gx, y - gy) <= FIXED ? byId('mmOk') : { path: [[x * 1200 / fw, y * 440 / fh], [r[0], r[1]]], lead: true };
+      },
+      done: skewFixed,
+      status: () => {
+        const d = skewOff(), m = MD.mark;
+        if (m && m.edit && m.pts && m.pts[0]) {
+          const r = REF[SKEW_NO - 1], fw = m.fw || 1200, fh = m.fh || 440;
+          if (Math.hypot(m.pts[0][0] - r[0] * fw / 1200, m.pts[0][1] - r[1] * fh / 440) <= FIXED) return 'точка на месте: нажмите «Сохранить»';
+        }
+        return d !== null && d > FIXED ? 'кружок стакана 4 ещё не по центру' : 'сохраняется…';
+      },
+    },
+    {
       title: 'Откройте вкладку «Сок»', text: 'Во вкладке «Сок» по строке на каждый стакан.',
       why: 'Здесь по стакану видна мутность от 0 до 100, эталоны и настройки.',
       target: () => [[juiceTab(), 'вкладка «Сок»']], point: juiceTab, done: () => MD.tab === 'juice' && cups().length > 0,
-    },
-    {
-      title: 'Окно разметки стаканов', text: 'Нажмите «Разметить», потом слева вверху «Цветомер». Кружки уже стоят: в этом уроке их рисовать не надо, только посмотреть окно.',
-      why: 'Разметка стаканов — это не многоугольник, а кружок на каждом стакане: программа смотрит на цвет только внутри кружка. Борт стакана и пена исказили бы его.',
-      target: () => (!MD.mark ? [[byId('mdMark'), 'нажмите']] : [[kindTab(), '«Цветомер»']]),
-      point: () => (!MD.mark ? byId('mdMark') : kindTab()), done: () => marking(),
-    },
-    {
-      title: 'Выберите стакан в списке', text: 'Слева в списке «Размечено» нажмите на любой стакан: откроется его правка.',
-      why: 'У каждого стакана свой регистр ПЛК, поэтому настройки открываются по стакану.',
-      target: () => (marking() ? [[document.querySelector('#motionMarkModal [data-mm-edit]'), 'нажмите на стакан']] : [[byId('mdMark'), 'нажмите «Разметить»']]),
-      point: () => (marking() && !MD.mark.edit ? document.querySelector('#motionMarkModal [data-mm-edit]') : null), done: () => !!(MD.mark && MD.mark.edit),
-    },
-    {
-      title: 'Куда писать в ПЛК', text: 'Внизу слева блок «В ПЛК»: здесь выбирают регистр, куда уйдёт мутность стакана (число 0–100). Здесь ничего менять не надо, только посмотрите.',
-      why: 'Мутность каждого стакана уходит в свой регистр ПЛК: 0 — чисто, 100 — грязно; пустой стакан — 0, нет данных — 65535. Регистры подбирает тот, кто настраивает ПЛК.',
-      target: () => (marking() ? [[byId('mmPlcBox'), 'куда писать в ПЛК'], [byId('mmStage'), 'кружки на стаканах']] : [[byId('mdMark'), 'нажмите «Разметить»']]),
-      done: (ctx) => ctx.sinceStep >= read + 3 && marking(), status: (ctx) => 'читайте, ещё ' + Math.max(0, Math.ceil(read + 3 - ctx.sinceStep)) + ' с', pause: 500,
-    },
-    {
-      title: 'Закройте окно', text: 'Нажмите «Отмена»: разметка и регистры не меняются.',
-      why: 'Мы только смотрели. Значения и кружки остались как были.',
-      target: () => (MD.mark ? [[byId('mmCancel'), 'нажмите «Отмена»']] : [[tile(), 'окно закрыто']]),
-      point: () => (MD.mark ? byId('mmCancel') : null), done: () => !MD.mark,
     },
     {
       title: 'Прозрачный сок', text: 'Смотрите на стакан 2: сок в нём прозрачный. Это «чистый»: дно и стенки видны насквозь.',
@@ -185,7 +233,7 @@
     },
     {
       title: 'Что есть в строке стакана', text: 'В строке стакана: число мутности, кнопки «чистый» и «грязный», шестерёнка с настройками. Наведите мышь на любой значок: появится подсказка.',
-      why: 'Настройки здесь только для знакомства, менять в уроке ничего не надо. Шестерёнка открывает положение кружка, отбор точек и вывод в ПЛК.',
+      why: 'Настройки здесь только для знакомства, менять в уроке ничего не надо. Шестерёнка открывает положение кружка и отбор точек. Запись в ПЛК настраивается не здесь, а во вкладке «ПЛК · сценарии · группы».',
       target: () => {
         const z = cup(CLEAN_NO), row = rowOf(CLEAN_NO);
         return z && row ? [[row.querySelector('.jc-v'), 'мутность 0–100'], [buttonOf(CLEAN_NO, 'clean'), '«чистый»'], [buttonOf(CLEAN_NO, 'dirty'), '«грязный»'], [buttonOf(CLEAN_NO, 'gear'), 'настройки']] : [[juiceTab(), 'вкладка «Сок»']];
@@ -202,11 +250,11 @@
     },
     {
       title: 'Готово', finish: true,
-      text: 'Вы разметили стаканы, задали два эталона и проверили решение. На настоящей камере порядок тот же.',
+      text: 'Вы разметили стаканы, поправили съехавший кружок, задали два эталона и проверили решение. На настоящей камере порядок тот же.',
       why: 'Запомните: кружок внутри стакана; «чистый» и «грязный» снимают с заведомо таких стаканов; поменялся свет — эталоны снимают заново.',
       target: () => [[tile(), 'итог']], watch: () => marks(),
     },
   ];
 
-  window.TRAINER_LESSONS.juice = { title: 'Стаканы сока', frame: [1200, 440], aspect: '1200 / 520', clips: { main: 'на ролике: семь стаканов с соком' }, steps, start: seed };
+  window.TRAINER_LESSONS.juice = { title: 'Стаканы сока', frame: [1200, 440], aspect: '1200 / 520', clips: { main: 'на ролике: семь стаканов с соком' }, steps };
 })();

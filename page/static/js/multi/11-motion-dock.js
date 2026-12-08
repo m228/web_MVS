@@ -1394,12 +1394,13 @@ function mdScenarioHtml(s, i) {
   const n = s.sources.length;
   // пустое место (окно удалили) называем по камере и id: имени удалённой зоны взять уже неоткуда
   const goneText = (x) => `нет источника (${(cams.find((c) => c.id === x.camera) || { name: x.camera }).name} · ${x.group || x.zone})`;
-  const ord = mdScOrdered(s) && (n > 1 || mdScGone(s)) ? `<div><div class="md-zr__t">${s.rule === 'level' ? 'Порядок окон: первое — низ, последнее — верх' : 'Порядок записи: каждый источник в свой регистр подряд'}</div><div class="md-ord">${s.sources.map((x, j) => {
+  const ord = mdScOrdered(s) && (n > 1 || mdScGone(s)) ? `<div><div class="md-zr__t">${s.rule === 'level' ? 'Порядок окон: сверху — верх, снизу — низ (номер — порядок записи)' : 'Порядок записи: каждый источник в свой регистр подряд'}</div><div class="md-ord">${mdScRev(s, s.sources.map((x, j) => {
     const reg = s.out ? (s.out.kind === 'coil' ? 'coil ' : 'рег. ') + (s.out.address + j) : '';
     const hint = s.rule === 'level' ? (j === 0 ? 'низ' : j === n - 1 ? 'верх' : '') : x.gone && reg ? reg + ' → 0' : reg;
+    const lv = s.rule === 'level';           // у уровня верх рисуем сверху: ▲ — к верху (j+1), ▼ — к низу (j-1)
     const rm = x.gone ? `<button type="button" class="btn-secondary md-x" ${a} data-f="rmsrc" data-j="${j}" title="Убрать пустое место из сценария">✕</button>` : '';
-    return `<div class="md-ord__row${x.gone ? ' is-gone' : ''}"><b>${j + 1}</b><span>${escapeHtml(x.gone ? goneText(x) : label(x))}</span><i>${hint}</i><button type="button" class="btn-secondary md-x" ${a} data-f="up" data-j="${j}"${j === 0 ? ' disabled' : ''} title="Выше в порядке">▲</button><button type="button" class="btn-secondary md-x" ${a} data-f="dn" data-j="${j}"${j === n - 1 ? ' disabled' : ''} title="Ниже в порядке">▼</button>${rm}</div>`;
-  }).join('')}</div></div>` : '';
+    return `<div class="md-ord__row${x.gone ? ' is-gone' : ''}"><b>${j + 1}</b><span>${escapeHtml(x.gone ? goneText(x) : label(x))}</span><i>${hint}</i><button type="button" class="btn-secondary md-x" ${a} data-f="${lv ? 'dn' : 'up'}" data-j="${j}"${(lv ? j === n - 1 : j === 0) ? ' disabled' : ''} title="Выше в порядке">▲</button><button type="button" class="btn-secondary md-x" ${a} data-f="${lv ? 'up' : 'dn'}" data-j="${j}"${(lv ? j === 0 : j === n - 1) ? ' disabled' : ''} title="Ниже в порядке">▼</button>${rm}</div>`;
+  })).join('')}</div></div>` : '';
   // «Состояние» без порогов яркости: окно отдаёт бит движения, и 1 в регистре тогда значит «движется», а не «стоит»
   const noThr = !state ? [] : mdScLive(s).filter((x) => {
     const z = x.zone && ((cams.find((c) => c.id === x.camera) || {}).zones || []).find((q) => q.id === x.zone);
@@ -1464,7 +1465,7 @@ function mdOnScenario(t) {
     mdEdit(() => list.splice(Number(t.dataset.i), 1), true);
     return;
   }
-  if (f === 'up' || f === 'dn') {            // порядок источников: ▲ выше (к низу шахты), ▼ ниже
+  if (f === 'up' || f === 'dn') {            // порядок источников: j=0 — низ; кнопки 'up'/'dn' двигают на j-1/j+1 (у уровня ▲ вызывает 'dn')
     const j = Number(t.dataset.j), k = f === 'up' ? j - 1 : j + 1;
     if (k < 0 || k >= s.sources.length) return;
     mdEdit(() => { [s.sources[j], s.sources[k]] = [s.sources[k], s.sources[j]]; }, true);
@@ -1621,15 +1622,18 @@ function mdGeZonesHtml(cam, g) {
   return zs.map((z) => `<label class="md-chk"><input type="checkbox" value="${escapeHtml(z.id)}"${g.zones.includes(z.id) ? ' checked' : ''} />${escapeHtml(z.name)}</label>`).join('');
 }
 
-// порядок зон «снизу вверх» для вычисления monotonic: ▲▼ у каждой выбранной зоны
+// у «уровня» список рисуем сверху вниз от верха шахты: порядок записи (j=0 — низ) не меняется, только показ
+const mdScRev = (s, rows) => (s.rule === 'level' ? rows.slice().reverse() : rows);
+
+// порядок зон «снизу вверх» для вычисления monotonic: на экране верх сверху: ▲▼ у каждой выбранной зоны
 function mdGeOrderHtml(cam, order) {
   const n = (order || []).length;
   if (!n) return '<span class="net-hint">выберите зоны</span>';
   return order.map((id, j) => {
     const z = cam.zones.find((q) => q.id === id);
     return `<div class="md-ord__row"><b>${j + 1}</b><span>${escapeHtml(z ? z.name : id)}</span><i>${j === 0 ? 'низ' : j === n - 1 ? 'верх' : ''}</i>` +
-      `<button type="button" class="btn-secondary md-x" data-md="g" data-f="oup" data-j="${j}"${j === 0 ? ' disabled' : ''} title="Ниже по шахте">▲</button><button type="button" class="btn-secondary md-x" data-md="g" data-f="odn" data-j="${j}"${j === n - 1 ? ' disabled' : ''} title="Выше по шахте">▼</button></div>`;
-  }).join('');
+      `<button type="button" class="btn-secondary md-x" data-md="g" data-f="odn" data-j="${j}"${j === n - 1 ? ' disabled' : ''} title="Выше по шахте">▲</button><button type="button" class="btn-secondary md-x" data-md="g" data-f="oup" data-j="${j}"${j === 0 ? ' disabled' : ''} title="Ниже по шахте">▼</button></div>`;
+  }).reverse().join('');
 }
 
 // выбор зон поменялся: порядок сохраняем для оставшихся, новые — в конец
@@ -1687,7 +1691,7 @@ function mdGroupEditorHtml() {
     <label class="md-gt" data-for="worktimer" title="100 = проценты; 1000 или 4095 — для аналогового выхода"><span>Шкала</span><input type="number" id="geScale" min="1" value="${g.scale || 100}" /></label>
     <label class="md-gt" data-for="worktimer"><span>Рабочая, если</span><select id="geAgg">${mdSel([['any', 'хоть один кадр активен'], ['majority', 'не меньше половины кадров'], ['all', 'все кадры активны'], ['fill', 'по наполнению ленты']], g.agg || 'any')}</select></label>
     <div class="md-ge__zones" id="geZonesRow"><span>Зоны</span><span class="md-ge__chk" id="geZones">${mdGeZonesHtml(cam, g)}</span></div>
-    <div class="md-gt md-ge__full" data-for="monotonic"><div class="md-zr__t">Порядок: первое — низ, последнее — верх</div><div class="md-ord" id="geOrder">${mdGeOrderHtml(cam, e.order)}</div></div>
+    <div class="md-gt md-ge__full" data-for="monotonic"><div class="md-zr__t">Порядок: сверху — верх, снизу — низ (номер — порядок записи)</div><div class="md-ord" id="geOrder">${mdGeOrderHtml(cam, e.order)}</div></div>
     <div class="md-ge__btns"><button type="button" class="btn-primary" data-md="g" data-f="ok">Готово</button><button type="button" class="btn-secondary" data-md="g" data-f="cancel">Отмена</button></div></div>`;
 }
 

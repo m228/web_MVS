@@ -334,3 +334,20 @@ def test_shafts_are_two_sections_part_two_locked_until_part_one():
     assert "window.TRAINER_LESSONS.shafts2" in (base / "lesson-shafts2.js").read_text(encoding="utf-8")
     assert "requires" in (ROOT / "page" / "trainer.html").read_text(encoding="utf-8")
     assert "lesson === 'shafts2'" in (base / "sandbox.js").read_text(encoding="utf-8")                  # у обеих частей две учебные камеры
+
+
+def test_plc_lesson_test_controller_takes_only_its_own_host():
+    """Урок «ПЛК и сценарии»: тестовый контроллер принимает записи в память, любой другой адрес закрыт, выходы чистятся от номера ПЛК."""
+    import motion_trainer as mt
+    plc = mt.plc_factory(mt.TEST_HOST, 502)
+    plc.reset()
+    assert plc.connect() and not plc.write_register(7, 123).isError() and not plc.write_coil(3, True).isError()
+    assert plc.read_holding_registers(7, count=1).registers == [123]
+    assert {(r["kind"], r["address"], r["value"]) for r in plc.snapshot()["registers"]} == {("holding", 7, 123), ("coil", 3, 1)}
+    with pytest.raises(RuntimeError):
+        mt.plc_factory("192.168.1.20", 502)
+    assert mt.clean_out({"kind": "holding", "address": 5, "plc": 2}) == {"kind": "holding", "address": 5}
+    assert mt.clean_out({"kind": "bad", "address": 5}) is None and mt.clean_out(None) is None
+    sc = {"id": "s1", "sources": [{"camera": "rtsp_train", "group": "sec1"}, {"camera": "other", "zone": "z"}], "modbus": {"host": "x"}, "out": {"kind": "holding", "address": 9, "plc": 3}}
+    got = mt.clean_scenarios({"scenarios": [sc, {"id": "s2", "sources": [{"camera": "other"}]}]}, ["rtsp_train"])
+    assert [s["id"] for s in got] == ["s1"] and got[0]["modbus"] is None and got[0]["out"] == {"kind": "holding", "address": 9} and len(got[0]["sources"]) == 1

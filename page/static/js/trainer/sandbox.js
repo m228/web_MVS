@@ -31,7 +31,7 @@
   // валы: расчёты пар, автоподгонка и превью цвета палки идут на учебный движок так же, как обычные запросы КЗ
   const MOTION = ['health', 'config', 'state', 'plc', 'camera_state', 'snapshot', 'history', 'stats', 'visibility', 'clarity_sample', 'window_sample',
     'shafts_live', 'shafts_history', 'shafts_stats', 'shafts_calibrate', 'autocal', 'autocal/cancel', 'autocal/apply', 'rod_mask', 'rod_pick'];
-  const SHAFTS = lesson === 'shafts';            // у урока про валы две учебные камеры: нижняя и верхняя
+  const SHAFTS = lesson === 'shafts' || lesson === 'shafts2';            // у урока про валы две учебные камеры: нижняя и верхняя
   const CAMS = SHAFTS ? [['rtsp_train', 'Нижняя камера'], ['rtsp_train_up', 'Верхняя камера']] : [['rtsp_train', 'Учебная камера']];
   const FAKE = {
     // у каждой камеры свой адрес: страница считает камеры с одним адресом одной и той же

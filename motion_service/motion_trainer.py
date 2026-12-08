@@ -39,6 +39,9 @@ LESSONS = {
     # две камеры одной машины: нижняя (rtsp_train) и верхняя (rtsp_train_up), у каждой свой ролик; ряд камеры ставит движок, а не интерфейс
     "shafts": {"clips": {"main": "shafts_down.mp4"}, "start": "main", "zones": ("cycle",), "camera": ("autocal_watch",), "groups": ("mirror",),
                "row": "lower", "up": ("shafts_up.mp4", "upper"), "shafts": True},
+    # «Валы · часть 2»: тот же стенд (две камеры, те же ролики), другой урок на странице
+    "shafts2": {"clips": {"main": "shafts_down.mp4"}, "start": "main", "zones": ("cycle",), "camera": ("autocal_watch",), "groups": ("mirror",),
+                "row": "lower", "up": ("shafts_up.mp4", "upper"), "shafts": True},
     # лента по клеткам; «секунды в минуте» — группа worktimer, которую заводит сама разметка ленты
     "belt": {"clips": {"empty": "belt_empty.mp4", "still": "belt_still.mp4", "move": "belt_move.mp4"}, "start": "move", "zones": ("belt",), "camera": (),
              "groups": ("worktimer",)},

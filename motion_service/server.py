@@ -240,8 +240,9 @@ class Manager:
         return "ts;time;level_db\n" + "".join("%d;%s;%.1f\n" % (r[0], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r[0])), r[1]) for r in rows)
 
     # --- автоподгонка валов ---
-    def autocal_start(self, cid: str, zones: list, seconds: float) -> dict:
-        """Запустить подгонку. KeyError — нет камеры, ValueError — нечего подгонять, RuntimeError — уже идёт (одна на сервис)."""
+    def autocal_start(self, cid: str, zones: list, seconds: float, **job_kw) -> dict:
+        """Запустить подгонку. KeyError — нет камеры, ValueError — нечего подгонять, RuntimeError — уже идёт (одна на сервис).
+        job_kw — параметры записи задания (min_seconds, rec_step, min_frames): короткая запись тренажёра."""
         with self._lock:
             w = self.workers.get(cid)
             if not w:
@@ -251,7 +252,7 @@ class Manager:
             busy = next((c for c, j in self.autocal.items() if j.running), None)
             if busy:
                 raise RuntimeError("подгонка уже идёт (камера %s) — дождитесь конца или отмените" % busy)
-            job = AutocalJob(cid, lambda c: self.workers.get(c), zones, seconds)
+            job = AutocalJob(cid, lambda c: self.workers.get(c), zones, seconds, **job_kw)
             self.autocal[cid] = job
             job.start()
             return job.status()
@@ -1010,7 +1011,7 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
 
     @app.post("/trainer/autocal")
     def trainer_autocal_start(req: dict = Body(...)):
-        return _train(lambda: trainer.autocal_start(str(req.get("camera") or ""), float(req.get("seconds") or 150)))
+        return _train(lambda: trainer.autocal_start(str(req.get("camera") or ""), float(req.get("seconds") or motion_trainer.AUTOCAL_SECONDS)))
 
     @app.post("/trainer/autocal/cancel")
     def trainer_autocal_cancel(req: dict = Body(...)):

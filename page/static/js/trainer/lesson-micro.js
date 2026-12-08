@@ -1,7 +1,8 @@
 // Урок «Микроскоп»: одна настоящая варка по пробам. Страница та же, что на заводе, а данные — из учебного набора (trainer_micro.py).
 // «Время варки» внизу экрана двигает пробу: страница видит только то, что к этому времени уже снято, как на живой варке.
 window.TRAINER_MICRO = (() => {
-  const S = { pack: 'a', k: 0, n: 0, meta: null, fast: 0, timer: 0, listeners: [] };
+  const S = { pack: 'a', k: 0, n: 0, meta: null, fast: 0, auto: false, timer: 0, listeners: [] };
+  const STEP_MS = 1000, TURBO_MS = 300;      // урок: проба в секунду сама, «ускорить» — втрое быстрее (в экзамене по-прежнему кнопка запускает ход)
   const $ = (id) => document.getElementById(id);
   const fmtSv = (v) => (v == null ? '—' : Number(v).toFixed(1).replace('.', ','));
   const clock = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0'); return p(d.getHours()) + ':' + p(d.getMinutes()); };
@@ -60,7 +61,9 @@ window.TRAINER_MICRO = (() => {
   function toggleFast(on) {
     S.fast = on === undefined ? !S.fast : on;
     clearInterval(S.timer);
-    if (S.fast) S.timer = setInterval(() => { if (S.k >= S.n - 1) toggleFast(false); else setK(S.k + 1); }, 1400);
+    if (S.auto) {                                  // ход идёт всегда; кнопка только меняет скорость
+      S.timer = setInterval(() => { if (S.k >= S.n - 1) clearInterval(S.timer); else setK(S.k + 1); }, S.fast ? TURBO_MS : STEP_MS);
+    } else if (S.fast) S.timer = setInterval(() => { if (S.k >= S.n - 1) toggleFast(false); else setK(S.k + 1); }, 1400);
     paintBar();
   }
 
@@ -69,15 +72,19 @@ window.TRAINER_MICRO = (() => {
     const slider = bar.querySelector('input');
     slider.max = String(S.n - 1);
     slider.value = String(S.k);
-    bar.querySelector('[data-c="fast"]').textContent = S.fast ? '⏸ стоп' : '⏵ ускоренно';
+    bar.querySelector('[data-c="fast"]').textContent = S.auto ? (S.fast ? '⏵ обычно' : '⏵ ускорить') : (S.fast ? '⏸ стоп' : '⏵ ускоренно');
     bar.querySelector('.tr-clock__txt').textContent = 'проба ' + (S.k + 1) + ' из ' + S.n + ' · ' + clock(S.meta.t[S.k]) + ' · СВ ' + fmtSv(S.meta.sv[S.k]);
   }
 
-  async function start(pack) {
+  async function start(pack, auto) {
+    S.auto = !!auto;
+    clearInterval(S.timer);
+    S.fast = 0;
     if (!bar) build();
     const ok = await load(pack || 'a');
     if (!ok) { bar.querySelector('.tr-clock__txt').textContent = 'учебная варка не скачана: меню тренажёра → «Скачать»'; return false; }
     setK(0);
+    if (S.auto) toggleFast(false);                 // сразу пошла, неторопливо
     return true;
   }
 
@@ -117,7 +124,7 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
 
   const steps = [
     {
-      title: 'Что будем делать', text: 'Перед вами настоящая варка по пробам: от заводки до готовности. Внизу экрана «Время варки»: им двигаете варку вперёд. Нажмите «Далее».',
+      title: 'Что будем делать', text: 'Перед вами настоящая варка по пробам: от заводки до готовности. Варка уже пошла сама, по пробе в секунду. Внизу «Время варки»: им можно двигать вручную, а «ускорить» гонит быстрее. Нажмите «Далее».',
       why: 'Страница та же, что на заводе, но данные записаны. Видно только то, что к выбранному времени уже снято, как на живой варке. Ничего настоящего урок не меняет.',
       target: () => [[vis(document.querySelector('.tr-clock')), 'время варки']],
     },
@@ -132,10 +139,10 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
       target: () => [[byId('cvOverlay'), 'кристаллы с контурами']],
     },
     {
-      title: 'Пустите варку', text: 'Нажмите «ускоренно» внизу и подождите, пока СВ дойдёт до 83 или выше (проба 21). Можно двигать ползунок рукой.',
+      title: 'Пустите варку', text: 'Подождите, пока СВ дойдёт до 83 или выше (проба 21), или нажмите «ускорить» внизу. Можно двигать ползунок рукой.',
       why: 'СВ (содержание сухих веществ) растёт, пока сироп уваривают, а кристаллы растут. По стадиям и СВ видно, на каком этапе варка.',
       target: () => [[vis(document.querySelector('.tr-clock')), 'время варки']], point: () => (M.S.fast ? null : clockBtn('fast')),
-      done: () => M.S.k >= 20, status: () => 'проба ' + (M.S.k + 1) + ', СВ ' + (sv() == null ? '—' : sv()) + ', нужно СВ 83 и выше',
+      hold: 0, done: () => M.S.k >= 20, status: () => 'проба ' + (M.S.k + 1) + ', СВ ' + (sv() == null ? '—' : sv()) + ', нужно СВ 83 и выше',
     },
     {
       title: 'Лента проб', text: 'Под картинкой лента проб. Нажмите на любую старую пробу: окно покажет её кадр, а не последний.',
@@ -164,10 +171,10 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
       target: () => [[hetRow(), 'строка «неоднородность»']], point: hetRow, done: hetOn,
     },
     {
-      title: 'Доведите варку до конца', text: 'Нажмите «ускоренно» и дождитесь последней пробы (54 из 54), или сдвиньте ползунок вправо до упора.',
+      title: 'Доведите варку до конца', text: 'Дождитесь последней пробы (54 из 54): можно нажать «ускорить» или сдвинуть ползунок вправо до упора.',
       why: 'Дальше будем разбирать варку целиком, а она видна только тогда, когда снята.',
       target: () => [[vis(document.querySelector('.tr-clock')), 'время варки']], point: () => (M.S.fast ? null : clockBtn('fast')),
-      done: atEnd, status: () => 'проба ' + (M.S.k + 1) + ' из ' + M.S.n,
+      hold: 0, done: atEnd, status: () => 'проба ' + (M.S.k + 1) + ' из ' + M.S.n,
     },
     {
       title: 'Самая неоднородная проба', text: 'На графике найдите самую высокую точку розовой линии «неоднородность» и нажмите на неё.',
@@ -222,7 +229,7 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
       why: 'Запомните: одна проба не вывод, смотрите тренд; неоднородность и мука главные цифры качества; отчёт сравнивает варки.',
     },
   ];
-  return { micro: { title: 'Микроскоп', noEngine: true, clips: {}, start: () => M.start('a'), steps } };
+  return { micro: { title: 'Микроскоп', noEngine: true, clips: {}, hold: 5, start: () => M.start('a', true), steps } };
 })());
 
 // Экзамен по микроскопу: варка C, без подсказок, назад и выхода нет. Семь оценённых ответов, одна ошибка допустима.

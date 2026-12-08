@@ -161,6 +161,19 @@ def plc_target(table: dict, own: Optional[dict], no: Optional[int]) -> Optional[
     return table.get(no)
 
 
+def scenario_targets(table: dict, sc: dict) -> list:
+    """Получатели значения сценария: [(выход, куда)] — первый (out, может быть None = «не писать»), потом outs_extra. «Куда» — как у plc_target
+    (None — ПЛК с таким номером нет). У дополнительного получателя свой адрес (host / port / device_id) поверх общего ПЛК: включена ли связь,
+    период и объединённая запись остаются общими."""
+    res = []
+    for k, o in enumerate([sc.get("out")] + list(sc.get("outs_extra") or [])):
+        mb = plc_target(table, sc.get("modbus"), (o or {}).get("plc"))
+        if mb is not None and k and o.get("modbus"):
+            mb = dict(mb, **o["modbus"])
+        res.append((o, mb))
+    return res
+
+
 def output_slots(cfg: dict):
     """Все места конфига, где может стоять выход в ПЛК: (словарь, ключ, подпись для сообщения)."""
     for c in cfg.get("cameras") or []:
@@ -225,6 +238,11 @@ def check_plc_refs(cfg: dict):
         no = (box.get(key) or {}).get("plc")
         if no is not None and no not in table:
             raise ValueError("%s: пишет в ПЛК %d, а такого нет — сначала перенесите значение в другой ПЛК" % (who, no))
+    for sc in cfg.get("scenarios") or []:
+        for k, e in enumerate(sc.get("outs_extra") or [], 2):
+            if e.get("plc") is not None and e["plc"] not in table:
+                raise ValueError("сценарий «%s», получатель %d: пишет в ПЛК %d, а такого нет — выберите другой"
+                                 % (sc.get("name", sc.get("id")), k, e["plc"]))
 
 
 # ───────────────────────────── конфиг: проверка и значения по умолчанию ─────────────────────────────
@@ -848,6 +866,33 @@ def _norm_group(g: dict, cam_id: str, zone_ids: list, cycle_ids=(), level_ids=()
     return out
 
 
+EXTRA_OUTS_MAX = 16         # сколько «ещё получателей» у одного сценария
+
+
+def _norm_extra_outs(raw, where: str) -> list:
+    """Остальные получатели значения сценария (первый — в out): [{kind, address, plc?, modbus?: {host?, port?, device_id?}}].
+    modbus — свой адрес ПЛК получателя; чего в нём нет, берётся у общего ПЛК (plc / первый). Включена ли связь и период записи — тоже оттуда."""
+    res = []
+    for i, e in enumerate(raw or []):
+        o = _out(e, ZONE_OUT_KINDS, "%s.outs_extra[%d]" % (where, i + 1))
+        if not o:
+            continue
+        m = (e or {}).get("modbus") or {}
+        own = {}
+        if str(m.get("host") or "").strip():
+            own["host"] = str(m["host"]).strip()
+        if m.get("port") not in (None, ""):
+            own["port"] = _num(m["port"], where + ".outs_extra.port", 1, 65535, True)
+        if m.get("device_id") not in (None, ""):
+            own["device_id"] = _num(m["device_id"], where + ".outs_extra.device_id", 0, 255, True)
+        if own:
+            o["modbus"] = own
+        res.append(o)
+    if len(res) > EXTRA_OUTS_MAX:
+        raise ValueError("%s: получателей не больше %d" % (where, EXTRA_OUTS_MAX + 1))
+    return res
+
+
 def _norm_scenario(sc: dict, cams: list) -> dict:
     sid = str(sc.get("id") or "")
     if not ID_RE.match(sid):
@@ -897,6 +942,8 @@ def _norm_scenario(sc: dict, cams: list) -> dict:
     if stages and not analog:
         rule, srcs = "sum", stages[:1]
     out = _out(sc.get("out"), ZONE_OUT_KINDS, where + ".out")
+    extra = _norm_extra_outs(sc.get("outs_extra"), where)
+    outs = ([out] if out else []) + extra           # ограничения вида выхода — на каждого получателя
     # «Состояние» 0 / 1 / 2 читается однозначно только по регистру на окно: «хоть одно», «все» и coil стирают разницу 1 и 2, «сколько» складывает
     # коды. У уровнемера и этапов печи значение своё, сигнал для них не выбирают
     if signal == "state":
@@ -904,17 +951,19 @@ def _norm_scenario(sc: dict, cams: list) -> dict:
             signal = "move"
         elif rule != "each":
             raise ValueError("%s: сигнал «Состояние» (0 пусто / 1 стоит / 2 движется) — только с правилом «Отдельно», каждое окно в свой регистр" % where)
-        elif out and out["kind"] != "holding":
+        elif any(o["kind"] != "holding" for o in outs):
             raise ValueError("%s: сигнал «Состояние» пишется только в регистр: в coil не отличить 1 «стоит» от 2 «движется»" % where)
-    if rule == "level" and out and out["kind"] != "holding":
+    if rule == "level" and any(o["kind"] != "holding" for o in outs):
         raise ValueError("%s: номер уровня пишется только в регистр: в coil любой уровень стал бы единицей" % where)
-    if rule == "value" and out and out["kind"] != "holding":
+    if rule == "value" and any(o["kind"] != "holding" for o in outs):
         raise ValueError("%s: значение уровнемера пишется только в регистр" % where)
-    if stages and not analog and out and out["kind"] != "holding":
+    if stages and not analog and any(o["kind"] != "holding" for o in outs):
         raise ValueError("%s: код этапа печи пишется только в регистр" % where)       # в coil любой этап стал бы единицей
     res = {"id": sid, "name": str(sc.get("name") or sid), "rule": rule, "signal": signal, "sources": srcs,
            "out": out,
            "modbus": normalize_modbus(mb, base=None) if mb else None}
+    if extra:                           # ключ есть, только когда получателей больше одного: прежний конфиг не меняется
+        res["outs_extra"] = extra
     if rule == "value":                 # формат значения есть только у уровнемера
         scale = 10 if sc.get("scale") is None else sc["scale"]
         if scale not in (1, 10):
@@ -1116,7 +1165,11 @@ def _plc_writers(cfg: dict) -> list:
                     GROUP_BITS.get(g["type"], len(g["zones"])) if coils else 1)
         add(c["modbus"], c["status_out"], "статус камеры «%s»" % c["name"])
     for sc in cfg["scenarios"]:
-        add(sc["modbus"], sc["out"], "сценарий «%s»" % sc["name"], n=len(sc["sources"]) if sc["rule"] == "each" else 1, sid=sc["id"])
+        n = len(sc["sources"]) if sc["rule"] == "each" else 1
+        for k, (o, mb) in enumerate(scenario_targets(table, sc)):
+            if mb and mb["enable"] and o and n:
+                res.append(((mb["host"], mb["port"], mb["device_id"]), o["kind"], o["address"], n,
+                            "сценарий «%s»%s" % (sc["name"], " (получатель %d)" % (k + 1) if k else ""), sc["id"]))
     for sid, s in cfg["shafts"]["shafts"].items():
         add(None, s["out_rpm"], "скорость вала %s" % sid)
     for pid, p in cfg["shafts"]["pairs"].items():
@@ -1131,21 +1184,23 @@ def check_each_outputs(cfg: dict):
     сервис не должен стартовать пустым) и только для сценариев «Отдельно» — пересечения в прежних настройках не трогаем."""
     writers = None
     for sc in cfg["scenarios"]:
-        out, n = sc["out"], len(sc["sources"])
-        if sc["rule"] != "each" or not out or not n:
+        n = len(sc["sources"])
+        if sc["rule"] != "each" or not n:
             continue
-        first, last = out["address"], out["address"] + n - 1
-        if last > 65535:
-            raise ValueError("сценарий «%s»: окнам нужны адреса %d–%d, а последний возможный — 65535" % (sc["name"], first, last))
-        mb = plc_target(plc_table(cfg), sc["modbus"], out.get("plc"))
-        if not mb or not mb["enable"]:
-            continue
-        writers = _plc_writers(cfg) if writers is None else writers
-        for key, kind, addr, cnt, who, sid in writers:
-            if sid != sc["id"] and key == (mb["host"], mb["port"], mb["device_id"]) and kind == out["kind"] \
-                    and addr <= last and addr + cnt - 1 >= first:
-                raise ValueError("сценарий «%s» («Отдельно») занимает %s %d–%d, а в %d уже пишет %s. Задайте свободный адрес"
-                                 % (sc["name"], "coil" if kind == "coil" else "регистры", first, last, max(first, addr), who))
+        for out, mb in scenario_targets(plc_table(cfg), sc):         # диапазон занимает каждый получатель
+            if not out:
+                continue
+            first, last = out["address"], out["address"] + n - 1
+            if last > 65535:
+                raise ValueError("сценарий «%s»: окнам нужны адреса %d–%d, а последний возможный — 65535" % (sc["name"], first, last))
+            if not mb or not mb["enable"]:
+                continue
+            writers = _plc_writers(cfg) if writers is None else writers
+            for key, kind, addr, cnt, who, sid in writers:
+                if sid != sc["id"] and key == (mb["host"], mb["port"], mb["device_id"]) and kind == out["kind"] \
+                        and addr <= last and addr + cnt - 1 >= first:
+                    raise ValueError("сценарий «%s» («Отдельно») занимает %s %d–%d, а в %d уже пишет %s. Задайте свободный адрес"
+                                     % (sc["name"], "coil" if kind == "coil" else "регистры", first, last, max(first, addr), who))
 
 
 # ───────────────────────────── метрики зоны ─────────────────────────────

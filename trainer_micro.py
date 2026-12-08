@@ -93,7 +93,8 @@ def meta(b: Boil) -> dict:
     for ts in b.probes:
         r = b.json("probes/%s/result.json" % ts)
         sv.append(r.get("sv"))
-    return {"n": len(b.probes), "probes": b.probes, "t": tr["t"], "sv": sv, "stage": tr["stage"], "boil": tr["boil"], "outlier": outlier(tr["series"]["mean"])}
+    return {"n": len(b.probes), "probes": b.probes, "t": tr["t"], "sv": sv, "stage": tr["stage"], "boil": tr["boil"], "outlier": outlier(tr["series"]["mean"]),
+            "bad_focus": (b.meta.get("exam") or {}).get("bad_focus", [])}
 
 
 def outlier(vals: list) -> int:

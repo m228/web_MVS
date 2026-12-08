@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Optional
 
-from motion_engine import plc_table, plc_target
+from motion_engine import plc_table, scenario_targets
 from motion_modbus import FanOut
 
 log = logging.getLogger("motion.scenarios")
@@ -39,9 +39,10 @@ def evaluate(rule: str, bits: list) -> int:
     return 1 if any(bits) else 0
 
 
-def writes_for(sc: dict, bits: list, value: int) -> list:
-    """Что писать в ПЛК: [(kind, адрес, значение)]. Обычно одно значение; правило each — по регистру на источник: адрес, адрес+1, …"""
-    out = sc["out"]
+def writes_for(sc: dict, bits: list, value: int, out: Optional[dict] = None) -> list:
+    """Что писать в ПЛК: [(kind, адрес, значение)]. Обычно одно значение; правило each — по регистру на источник: адрес, адрес+1, …
+    out — получатель (по умолчанию первый, sc["out"]): значение у всех одно, адрес свой."""
+    out = out or sc["out"]
     if sc["rule"] == "each":
         return [(out["kind"], out["address"] + i, int(b)) for i, b in enumerate(bits) if out["address"] + i <= 65535]
     return [(out["kind"], out["address"], value)]
@@ -114,44 +115,68 @@ class ScenarioRunner(threading.Thread):
             scale = sc.get("scale", 10)
             bits = source_bits(sc["sources"], states, sc.get("signal", "move"), sc["rule"] == "value", scale, now)
             value = evaluate(sc["rule"], bits)
-            no = (sc.get("out") or {}).get("plc")
-            mb = plc_target(table, sc.get("modbus"), no)
+            targets = scenario_targets(table, sc)
+            mb0 = targets[0][1]
             st = self.status.setdefault(sc["id"], {"ok": None, "error": ""})
+            prev_outs = st.get("outs") or []
+            # статус записи по каждому получателю: первый (out) и остальные (outs_extra) по порядку
+            outs = [dict(prev_outs[k]) if k < len(prev_outs) else {"ok": None, "error": ""} for k in range(len(targets))]
             # scale — в статусе рядом с value: интерфейс переводит число в проценты тем форматом, которым оно посчитано
-            st.update(name=sc["name"], value=value, bits=bits, plc=bool(mb and mb.get("enable")), out=sc["out"], signal=sc.get("signal", "move"),
-                      scale=scale)
-            if mb is None:
-                st.update(ok=False, error="ПЛК %s не найден" % no)
-                continue
-            if not mb.get("enable") or not sc["out"]:
-                st.update(ok=None, error="")
-                continue
-            key = (mb["host"], mb["port"], mb["device_id"], bool(mb.get("multi_write")))   # канал + объединять ли запись
-            writes = writes_for(sc, bits, value)
-            on_link.setdefault(key[:3], []).append(sc["id"])
-            prev = self._sent.get(sc["id"])
-            if prev and prev[0] == writes and now - prev[1] < mb["write_period_s"]:
-                continue
-            by_link.setdefault(key, []).append((sc, writes))
+            st.update(name=sc["name"], value=value, bits=bits, plc=bool(mb0 and mb0.get("enable")), out=sc["out"], signal=sc.get("signal", "move"),
+                      scale=scale, outs=outs)
+            for k, (o, mb) in enumerate(targets):
+                e = outs[k]
+                e["target"] = "%s:%s · %s" % (mb["host"], mb["port"], mb["device_id"]) if mb else ""
+                if o is None:
+                    e.update(ok=None, error="")
+                    continue
+                if mb is None:
+                    e.update(ok=False, error="ПЛК %s не найден" % o.get("plc"))
+                    continue
+                if not mb.get("enable"):
+                    e.update(ok=None, error="")
+                    continue
+                key = (mb["host"], mb["port"], mb["device_id"], bool(mb.get("multi_write")))   # канал + объединять ли запись
+                writes = writes_for(sc, bits, value, o)
+                rid = (sc["id"], k)
+                on_link.setdefault(key[:3], []).append(rid)
+                prev = self._sent.get(rid)
+                if prev and prev[0] == writes and now - prev[1] < mb["write_period_s"]:
+                    continue
+                by_link.setdefault(key, []).append((sc, k, writes))
+            self._summarize(st)
         jobs = {key: self._job(key, items, on_link[key[:3]], now) for key, items in by_link.items()}
         self._fan.run(jobs, alone=len(on_link) <= 1)
         for sid in list(self.status):
             if sid not in live_ids:
                 self.status.pop(sid, None)
-                self._sent.pop(sid, None)
+        for rid in list(self._sent):
+            if rid[0] not in live_ids:
+                self._sent.pop(rid, None)
+
+    @staticmethod
+    def _summarize(st: dict):
+        """Общий статус сценария из статусов получателей: хоть один не записался — False (с текстом первой ошибки), все записались — True."""
+        oks = [e["ok"] for e in st["outs"]]
+        if False in oks:
+            st.update(ok=False, error=next(e["error"] for e in st["outs"] if e["ok"] is False))
+        else:
+            st.update(ok=True if True in oks else None, error="")
 
     def _job(self, key: tuple, items: list, same_plc: list, now: float):
         def write():
             link = self.mgr.links.get(*key[:3])
-            ok = link.write([w for _, ws in items for w in ws], multi=key[3])
-            for sc, ws in items:
+            ok = link.write([w for _, _, ws in items for w in ws], multi=key[3])
+            for sc, k, ws in items:
                 if ok:
-                    self._sent[sc["id"]] = (ws, now)
-                if sc["id"] in self.status:
-                    self.status[sc["id"]].update(ok=ok, error="" if ok else link.last_error)
-            if not ok:              # в этом ПЛК теперь неизвестно что — в следующий раз переписываем все его сценарии
-                for sid in same_plc:
-                    self._sent.pop(sid, None)
+                    self._sent[(sc["id"], k)] = (ws, now)
+                st = self.status.get(sc["id"])
+                if st and k < len(st["outs"]):
+                    st["outs"][k].update(ok=ok, error="" if ok else link.last_error)
+                    self._summarize(st)
+            if not ok:              # в этом ПЛК теперь неизвестно что — в следующий раз переписываем все его записи
+                for rid in same_plc:
+                    self._sent.pop(rid, None)
         return write
 
     def run(self):

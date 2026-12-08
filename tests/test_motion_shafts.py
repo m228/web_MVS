@@ -583,3 +583,12 @@ def test_live_snapshot_has_tip_ends_only_when_configured():
     tips = [v["tip"] for v in live["shafts"].values() if v["assigned"]]
     assert [0.9, 0.1] in tips and tips.count(None) == len(tips) - 1
 
+
+
+def test_row_mirror_camera_flag_roundtrip():
+    """«Зеркально верхней» — только подпись: флаг сохраняется, по умолчанию выключен, на назначение валов не влияет."""
+    from motion_engine import normalize_config
+    base = {"id": "c1", "url": "rtsp://x", "row": "lower"}
+    cfg = normalize_config({"cameras": [dict(base), dict(base, id="c2", row_mirror=True)]})
+    flags = {c["id"]: c["row_mirror"] for c in cfg["cameras"]}
+    assert flags == {"c1": False, "c2": True}

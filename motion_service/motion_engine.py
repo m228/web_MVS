@@ -1018,6 +1018,7 @@ def normalize_camera(c: dict) -> dict:
         "hw_accel": hw,
         "substream": bool(c.get("substream", False)),
         "row": row,
+        "row_mirror": bool(c.get("row_mirror", False)),      # камера смотрит на валы зеркально главной (верхней): левый/правый в подписях меняются местами; расчёт не трогает
         "clarity_refs": _clarity_refs(c.get("clarity_refs")),    # shared — один «чистый» и один «грязный» на все стаканы камеры; own — у каждого стакана свои
         "clarity_clean": _lab3(c.get("clarity_clean"), "камера %s.clarity_clean" % cid),    # общий «чистый» камеры: для стаканов, у которых своего «чистого» нет
         "clarity_shift": _lab3(c.get("clarity_shift"), "камера %s.clarity_shift" % cid, shift=True),    # общий сдвиг «грязного» от «чистого» (зоны прозрачности с dirty_mode=shared)

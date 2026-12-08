@@ -25,6 +25,18 @@ function shShaftOf(camId, zoneId) {
   return SH_IDS.map((id) => s.shafts[id]).find((x) => x && x.camera === camId && x.zone === zoneId) || null;
 }
 
+// подпись вала с учётом «зеркально верхней»: у такой камеры её левый по кадру вал — правый у главной (верхней) камеры, и наоборот.
+// Только подпись: расчёт, пары и запись в ПЛК остаются по сторонам кадра
+function shLabel(sh) {
+  if (!sh) return null;
+  const c = typeof mvCam === 'function' ? mvCam(sh.camera) : null;
+  return c && c.row_mirror ? sh.short.replace(/[ЛП]/, (m) => (m === 'Л' ? 'П' : 'Л')) : sh.short;
+}
+const shPairLabel = (p) => {
+  const s = shSnap();
+  return s && s.shafts && s.shafts[p.a] && s.shafts[p.b] ? shLabel(s.shafts[p.a]) + '–' + shLabel(s.shafts[p.b]) : p.short;
+};
+
 // разности пар, в которых участвует вал этой камеры — для подписи на плитке
 function shPairsOfCamera(camId) {
   const s = shSnap();
@@ -46,7 +58,7 @@ function mdLossHtml() {
       const k = escapeHtml(c.id + '/' + z.id);
       blocks.push(`<div class="md-zone sh-loss" data-shloss="${k}" data-cam="${escapeHtml(c.id)}" data-zone="${escapeHtml(z.id)}">
         <div class="md-zone__ctl">
-          <div class="md-zone__row"><b>${escapeHtml(sh ? sh.short : z.name)}</b><span class="net-hint">${escapeHtml(c.name)}</span></div>
+          <div class="md-zone__row"><b>${escapeHtml(sh ? shLabel(sh) : z.name)}</b><span class="net-hint">${escapeHtml(c.name)}</span></div>
           <div class="md-zstat" data-shlosst="${k}">загружаю…</div>
         </div>
         <div class="md-zone__chart sh-loss__ch"><canvas width="170" height="170" data-shlossring="${k}"></canvas><canvas width="360" height="84" data-shlosshour="${k}"></canvas></div>
@@ -222,7 +234,7 @@ function mdRodColorsHtml() {
       const head = SH_HSV_COLS.red.map(([lbl, , , tip]) => `<div class="sh-th" title="${escapeHtml(tip)}">${lbl}</div>`).join('');
       const more = (w) => (z[w + '_more'] || []).map((_, n) => shExtraRowHtml(w, z, a, n)).join('') + (z[w + '_not'] || []).map((_, n) => shNotRowHtml(w, z, a, n)).join('');
       blocks.push(`<div class="sh-col" data-shcol="${k}" data-cam="${escapeHtml(c.id)}" data-zone="${escapeHtml(z.id)}">
-        <div class="sh-col__head"><b>${escapeHtml(sh ? sh.short : z.name)}</b><span class="net-hint">${escapeHtml(c.name)} · ${escapeHtml(z.name)}</span><span class="md-sp"></span>
+        <div class="sh-col__head"><b>${escapeHtml(sh ? shLabel(sh) : z.name)}</b><span class="net-hint">${escapeHtml(c.name)} · ${escapeHtml(z.name)}</span><span class="md-sp"></span>
           <button type="button" class="btn-secondary md-x" ${a} data-f="hsvreset" title="Вернуть пороги цвета этого вала к значениям по умолчанию">по умолчанию</button></div>
         <div class="sh-col__body">
           <div class="sh-prev"><img alt="" width="${SH_PREV_W}" data-shprev="${k}" />
@@ -635,7 +647,8 @@ function mdShaftsTabHtml() {
   const cams = mdCfgCams();
   const rows = cams.map((c) => `<label class="md-camrow"><span>${escapeHtml(c.name)}${mdIpTag(c.url)}</span>` +
     `<select data-md="c" data-cam="${escapeHtml(c.id)}" data-f="row" title="Какой ряд валов видит камера. Левый и правый вал определяются по положению осей в кадре (нужны две зоны-цикла «Разметить валы»)">` +
-    mdSel([['', 'не задан'], ['lower', 'нижний (Н)'], ['upper', 'верхний (В)']], c.row || '') + '</select></label>').join('');
+    mdSel([['', 'не задан'], ['lower', 'нижний (Н)'], ['upper', 'верхний (В)']], c.row || '') + '</select>' +
+    `<span class="md-camrow" title="Камера видит те же валы зеркально главной (верхней): её левый вал в кадре — правый у верхней. В подписях левый и правый меняются местами, расчёт не меняется"><input type="checkbox" data-md="c" data-cam="${escapeHtml(c.id)}" data-f="row_mirror"${c.row_mirror ? ' checked' : ''} /> зеркально верхней</span></label>`).join('');
   const shafts = SH_IDS.map((id) => {
     const o = sc.shafts[id].out_rpm;
     return `<tr><td><b>${SH_NAME[id]}</b> <span class="net-hint">${SH_FULL[id]}</span></td><td id="md-shs-${id}" class="net-hint">–</td>` +

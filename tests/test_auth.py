@@ -298,8 +298,9 @@ MULTI_HTML = Path(__file__).resolve().parent.parent / "page" / "multi.html"
 def test_multi_client_guards_zone_editing_for_oper():
     """Страж роли стоит на всех входах правки: перетаскивание на кадре, коммит, правка, разметка, включение КЗ."""
     motion = (MULTI_JS / "10-motion.js").read_text(encoding="utf-8")
-    dock = (MULTI_JS / "11-motion-dock.js").read_text(encoding="utf-8")
+    dock = (MULTI_JS / "11-motion-dock.js").read_text(encoding="utf-8") + (MULTI_JS / "28-mark.js").read_text(encoding="utf-8")      # окно разметки вынесено в 28-mark.js
     assert "dataset.role !== 'kip'" in motion
+    assert "!window.TRAINER &&" in motion                    # в тренажёре учебная разметка не блокируется ролью
     assert motion.count("mvReadOnly()") >= 5                # радиус вала, кружок: мышь, перенос, переименование
     for sig in ("function mdCommit() {", "function mdEdit(mutate, rerender) {", "function openMarkModal(kind, opts) {",
                 "async function mdSetEnabled(serial, want, onFail) {"):

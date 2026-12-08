@@ -6,7 +6,7 @@
 
   // на странице урока одна камера, и она всегда живая (в обычной работе сохранённая камера открывается кадром раз в 5 с)
   if (typeof RtspApi !== 'undefined') {       // страница КЗ; у урока про микроскоп учебной камеры нет
-    RtspApi.buildStreamUrl = () => '/api/trainer/stream?cam=1';      // страница дописывает к адресу «&r=…»
+    RtspApi.buildStreamUrl = (serial) => '/api/trainer/stream?cam=' + encodeURIComponent(serial || 'rtsp_train');      // страница дописывает к адресу «&r=…»
     window.wallOnConnect = (tile) => { tile.stopped = false; tile.view = 'live'; tile.liveSince = Date.now(); return false; };
   }
 
@@ -74,6 +74,7 @@
     S.scrollKey = '';
     if (s.finish && (!s.passed || s.passed())) { try { T.realStore.setItem('mvs_trainer_done_' + T.lesson, new Date().toISOString()); } catch (e) { /* отметка не критична */ } }
     setClip(s.clip);
+    if (s.enter) { try { s.enter(); } catch (e) { /* подготовка шага не должна ронять урок */ } }       // enter — разовая подготовка шага (например, учебная «поломка»)
     paint();
   }
 

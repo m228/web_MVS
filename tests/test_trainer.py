@@ -135,7 +135,7 @@ def test_guard_blocks_real_api_from_trainer_page():
 
 
 def test_proxy_passes_camera_state_with_empty_error(tmp_path, monkeypatch):
-    answers = {"/trainer/camera_state": {"id": "rtsp_train", "error": "", "result": None}, "/trainer/state": {"error": "тренажёр не запущен"}}
+    answers = {"/trainer/camera_state?camera=rtsp_train": {"id": "rtsp_train", "error": "", "result": None}, "/trainer/state": {"error": "тренажёр не запущен"}}
     monkeypatch.setattr(trainer_api.motion_client, "_call", lambda url, path, *a, **k: answers[path])
     app = FastAPI()
     app.include_router(trainer_api.router(ROOT / "page", tmp_path, lambda: "http://x", "1"))
@@ -221,7 +221,8 @@ def test_belt_lesson_keeps_belt_and_seconds_group_without_plc():
 
 
 def test_lesson_files_are_the_ones_the_pack_gives():
-    assert {k: sorted(set(v["clips"].values())) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items() if k not in ("micro", "exam")}      # у урока про микроскоп вместо роликов учебная варка
+    files = lambda v: sorted(list(v["clips"].values()) + ([v["up"][0]] if v.get("up") else []))      # noqa: E731 — у «Валов» второй ролик верхней камеры
+    assert {k: files(v) for k, v in motion_trainer.LESSONS.items()} == {k: sorted(v) for k, v in trainer_api.PACK.items() if k not in ("micro", "exam")}      # у урока про микроскоп вместо роликов учебная варка
     assert json.loads((ROOT / "component_versions.json").read_text(encoding="utf-8"))["motion"]
 
 
@@ -240,3 +241,50 @@ def test_lessons_reference_existing_page_elements_and_menu_order():
     sections = (base / "lessons.js").read_text(encoding="utf-8")
     order = re.findall(r"id: '([a-z]+)'", sections.split("TRAINER_SECTIONS")[1])
     assert order[:6] == ["shapes", "zone", "pulp", "belt", "juice", "gauge"] and order[-1] == "exam"
+
+
+
+def test_shafts_lesson_two_cameras_rows_and_calibrate(tmp_path, pack):
+    """Урок «Валы»: две учебные камеры с рядами, пары верх–низ считаются, эталон и подгонка живут в учебном движке и переживают сохранение страницы."""
+    rod = lambda cam, i: {"id": "%s_r%d" % (cam, i), "type": "cycle", "name": "Вал", "center": [100 + 150 * i, 100], "radius": 50, "points": [], "out": {"kind": "holding", "address": 9}}      # noqa: E731
+    cams = [{"id": cid, "frame_size": [320, 200], "row": "upper" if cid.endswith("up") else "lower", "zones": [rod(cid, 0), rod(cid, 1)]} for cid in ("rtsp_train", "rtsp_train_up")]
+    cfg = {"cameras": cams + [{"id": "rtsp_1", "zones": []}], "shafts": {"pairs": {"lnv": {"ref": 12.5, "tol_angle": 10, "out_angle": {"kind": "holding", "address": 5}}}, "avg_s": 2,
+                                                                          "shafts": {"nl": {"out_rpm": {"kind": "holding", "address": 7}}}}}
+    app = server.create_app(tmp_path / "data")
+    with TestClient(app) as c:
+        assert c.post("/trainer/start", json={"clips_dir": str(pack), "lesson": "shafts"}).json()["lesson"] == "shafts"
+        assert c.put("/trainer/config", json=cfg).status_code == 200
+        inner = app.state.trainer.mgr.cfg
+        assert [(x["id"], x["row"]) for x in inner["cameras"]] == [("rtsp_train", "lower"), ("rtsp_train_up", "upper")]       # ряд ставит движок, а не интерфейс
+        assert all(z["out"] is None for x in inner["cameras"] for z in x["zones"])
+        assert inner["shafts"]["pairs"]["lnv"]["ref"] == 12.5 and inner["shafts"]["pairs"]["lnv"]["tol_angle"] == 10
+        assert inner["shafts"]["pairs"]["lnv"]["out_angle"] is None and inner["shafts"]["shafts"]["nl"]["out_rpm"] is None       # адресов ПЛК нет
+        end, shafts = time.time() + 10, {}
+        while time.time() < end and not shafts:               # снимок валов появляется после первого тика (раз в секунду)
+            shafts = c.get("/trainer/state").json()["shafts"]["shafts"]
+            time.sleep(0.3)
+        assert {sid: v["assigned"] for sid, v in shafts.items()} == {"nl": True, "np": True, "vl": True, "vp": True}
+        assert c.get("/trainer/camera_state", params={"camera": "rtsp_train_up"}).json()["id"] == "rtsp_train_up"
+        assert c.get("/trainer/camera_state", params={"camera": "rtsp_1"}).status_code == 400
+        assert c.get("/trainer/snapshot", params={"camera": "rtsp_train_up", "w": 160}).status_code in (200, 404)
+        # эталон и подгонка меняют настройки внутри движка: тренажёр забирает их, иначе следующее сохранение страницы их затрёт
+        trainer, mgr = app.state.trainer, app.state.trainer.mgr
+        changed = json.loads(json.dumps(mgr.cfg))
+        changed["shafts"]["pairs"]["lnv"]["ref"] = 33.0
+        mgr.apply(changed)
+        trainer._take_from_mgr()
+        assert trainer._shafts["pairs"]["lnv"]["ref"] == 33.0 and trainer._shafts["pairs"]["lnv"]["tol_angle"] == 10
+        assert [z["id"] for z in trainer._cams["rtsp_train_up"][0]] == ["rtsp_train_up_r0", "rtsp_train_up_r1"]
+        assert c.get("/trainer/autocal", params={"camera": "rtsp_train_up"}).json()["state"] == "idle"
+        assert c.get("/trainer/autocal", params={"camera": "нет"}).status_code == 400
+        assert c.post("/trainer/autocal/apply", json={"camera": "rtsp_train"}).status_code == 400          # подгонки не было — применять нечего
+        assert c.post("/trainer/shafts/calibrate", json={"pair": "нет"}).status_code in (400, 404)
+        assert c.get("/trainer/shafts/live").status_code == 200
+
+
+def test_single_camera_lessons_have_no_second_camera(tmp_path, pack):
+    app = server.create_app(tmp_path / "data")
+    with TestClient(app) as c:
+        c.post("/trainer/start", json={"clips_dir": str(pack), "lesson": "zone"})
+        assert [x["id"] for x in app.state.trainer.mgr.cfg["cameras"]] == ["rtsp_train"]
+        assert c.get("/trainer/camera_state", params={"camera": "rtsp_train_up"}).status_code == 400

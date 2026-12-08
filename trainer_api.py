@@ -12,6 +12,7 @@ import os
 import zipfile
 from pathlib import Path
 from typing import Callable
+import urllib.parse
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Request, Response
@@ -24,7 +25,7 @@ import trainer_pack
 
 CAMERA_ID = "rtsp_train"
 # какие ролики нужны уроку (те же имена, что в motion_service/motion_trainer.py)
-PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",), "gauge": ("gauge.mp4",), "shafts": ("shafts.mp4",),
+PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",), "gauge": ("gauge.mp4",), "shafts": ("shafts_down.mp4", "shafts_up.mp4"),
         "kiln": ("kiln_still.mp4", "kiln_empty.mp4"), "belt": ("belt_empty.mp4", "belt_still.mp4", "belt_move.mp4"),
         "shapes": ("kiln_still.mp4", "kiln_empty.mp4"), "forms": ("kiln_still.mp4", "kiln_empty.mp4"),
         "pulp": ("shaft_full.mp4", "shaft_empty.mp4", "shaft_still.mp4"), "micro": ("micro_a.zip",), "exam": ("micro_c.zip",)}
@@ -104,13 +105,15 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
     manifest = trainer_pack.load_manifest(page_dir / "static" / "trainer-pack.json")
     loader = trainer_pack.Downloader(pack_dir, manifest, os.environ.get("MVS_TRAINER_PACK_URL", ""))
 
+    q = lambda v: urllib.parse.quote(str(v), safe="")      # noqa: E731
+
     def call(path: str, body=None, method=None, timeout: float = 5.0):
         res = motion_client._call(motion_url(), "/trainer/" + path, body, method, timeout)
         failed = isinstance(res, dict) and set(res) == {"error"}        # у состояния камеры тоже есть поле error — пустое
         return JSONResponse(res, status_code=409) if failed else res
 
-    def frame(w: int):
-        url = motion_client._base(motion_url()) + "/trainer/snapshot?w=%d" % w
+    def frame(w: int, camera: str = ""):
+        url = motion_client._base(motion_url()) + "/trainer/snapshot?w=%d&camera=%s" % (w, urllib.parse.quote(camera, safe=""))
         try:
             with motion_client._opener.open(url, timeout=3.0) as resp:
                 return resp.read(), resp.headers.get("X-Frame-W") or "0", resp.headers.get("X-Frame-H") or "0"
@@ -208,8 +211,8 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
         return call("state")
 
     @r.get("/api/trainer/motion/camera_state")
-    def camera_state():
-        return call("camera_state")
+    def camera_state(camera: str = ""):
+        return call("camera_state?camera=" + q(camera))
 
     @r.post("/api/trainer/motion/clarity_sample")
     def clarity_sample(req: dict = Body(...)):
@@ -220,30 +223,81 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
         return call("window_sample", {k: req.get(k) for k in ("points", "frame_size", "what", "color", "empty")})
 
     @r.get("/api/trainer/motion/history")
-    def history(n: int = 300, window: float = 0, points: int = 600):
-        return call("history?n=%d&window=%f&points=%d" % (n, window, points))
+    def history(n: int = 300, window: float = 0, points: int = 600, camera: str = ""):
+        return call("history?n=%d&window=%f&points=%d&camera=%s" % (n, window, points, q(camera)))
 
     @r.get("/api/trainer/motion/stats")
-    def stats(window: float = 10800.0):
-        return call("stats?window=%f" % window)
+    def stats(window: float = 10800.0, camera: str = ""):
+        return call("stats?window=%f&camera=%s" % (window, q(camera)))
 
     @r.get("/api/trainer/motion/visibility")
-    def visibility(window: float = 86400.0):
-        return call("visibility?window=%f" % window)
+    def visibility(window: float = 86400.0, camera: str = ""):
+        return call("visibility?window=%f&camera=%s" % (window, q(camera)))
+
+    # валы: расчёты пар, подгонка, превью цвета палки; всё на учебном движке
+    @r.get("/api/trainer/motion/shafts_live")
+    def shafts_live():
+        return call("shafts/live", timeout=2.0)
+
+    @r.get("/api/trainer/motion/shafts_history")
+    def shafts_history(pair: str, window: float = 3600.0, points: int = 600):
+        return call("shafts/history?pair=%s&window=%s&points=%d" % (q(pair), float(window), int(points)))
+
+    @r.get("/api/trainer/motion/shafts_stats")
+    def shafts_stats(pair: str, window: float = 3600.0):
+        return call("shafts/stats?pair=%s&window=%s" % (q(pair), float(window)))
+
+    @r.post("/api/trainer/motion/shafts_calibrate")
+    def shafts_calibrate(req: dict = Body(...)):
+        body = {"pair": str(req.get("pair") or "")}
+        if req.get("window") is not None:
+            body["window"] = float(req["window"])
+        return call("shafts/calibrate", body, timeout=10.0)
+
+    @r.get("/api/trainer/motion/autocal")
+    def autocal_status(camera: str):
+        return call("autocal?camera=" + q(camera), timeout=10.0)
+
+    @r.post("/api/trainer/motion/autocal")
+    def autocal_start(req: dict = Body(...)):
+        return call("autocal", {"camera": str(req.get("camera") or ""), "seconds": float(req.get("seconds") or 150)}, timeout=10.0)
+
+    @r.post("/api/trainer/motion/autocal/cancel")
+    def autocal_cancel(req: dict = Body(...)):
+        return call("autocal/cancel", {"camera": str(req.get("camera") or "")}, timeout=10.0)
+
+    @r.post("/api/trainer/motion/autocal/apply")
+    def autocal_apply(req: dict = Body(...)):
+        return call("autocal/apply", {"camera": str(req.get("camera") or "")}, timeout=20.0)
+
+    @r.get("/api/trainer/motion/rod_pick")
+    def rod_pick(camera: str, zone: str, u: float, v: float):
+        return call("rod_pick?camera=%s&zone=%s&u=%s&v=%s" % (q(camera), q(zone), float(u), float(v)), timeout=8.0)
+
+    @r.get("/api/trainer/motion/rod_mask")
+    def rod_mask(request: Request):
+        url = motion_client._base(motion_url()) + "/trainer/rod_mask?" + request.url.query
+        try:
+            with motion_client._opener.open(url, timeout=8.0) as resp:
+                return Response(content=resp.read(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        except Exception:
+            return Response(status_code=404)
 
     @r.get("/api/trainer/motion/snapshot")
-    def snapshot(w: int = 0):
-        got = frame(w)
+    def snapshot(w: int = 0, camera: str = ""):
+        got = frame(w, camera)
         if got is None:
             return Response(status_code=404)
         return Response(content=got[0], media_type="image/jpeg", headers={"X-Frame-W": got[1], "X-Frame-H": got[2], "Cache-Control": "no-store"})
 
     @r.get("/api/trainer/stream")
-    async def stream(request: Request):
+    async def stream(request: Request, cam: str = ""):
+        camera = cam if cam.startswith(CAMERA_ID) else ""       # cam=1 из старых страниц — основная камера
+
         async def gen():
             misses = 0
             while misses < 60 and not await request.is_disconnected():     # ~15 с без кадра — движок погашен
-                got = await run_in_threadpool(frame, 960)
+                got = await run_in_threadpool(frame, 960, camera)
                 if got is None:
                     misses += 1
                 else:

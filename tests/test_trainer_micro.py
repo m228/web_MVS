@@ -160,8 +160,26 @@ def test_defocus_drops_blur_below_the_app_threshold():
     assert score < make_micro_pack.BLUR_MIN and out.size == im.size
 
 
+def test_exam_result_screen_lists_mistakes_and_lessons():
+    """В конце экзамена: список ошибок (что ответили, что ждали), куда вернуться, пересдача; ответы считаются по данным варки."""
+    js = (ROOT / "page" / "static" / "js" / "trainer" / "lesson-micro.js").read_text(encoding="utf-8")
+    exam = js[js.index("TRAINER_LESSONS.exam"):]
+    for key in ("resultHtml", "Ваш ответ", "Ожидалось", "Вернитесь", "data-ex=\"retry\"", "location.reload()", "probeAsk('small'", "faster", "nearMax"):
+        assert key in exam, key
+    for key in ("worst", "small", "focus", "trust", "svend", "fines", "size"):          # у каждого оценённого ответа есть название и шаг урока
+        assert (key + ": '") in exam, key
+    assert "outlier" not in exam                      # выскочки в ровной варке нет: задание про неё снято
+    css = (ROOT / "page" / "static" / "trainer.css").read_text(encoding="utf-8")
+    assert ".tr-miss" in css
+
+
+def _exam_trend(z):
+    tr = json.loads(z.read("trend.json"))
+    return tr["ts"], tr["series"]
+
+
 def test_real_exam_pack_if_downloaded():
-    """Если набор на месте: в варке экзамена две смазанные пробы с «качество: низкое», а СВ в конце почти встал."""
+    """Если набор на месте: варка экзамена ровная (без «готовности» с её скачками), две смазанные пробы, СВ в конце разгоняется, ответы не двусмысленны."""
     path = ROOT / "data" / "training_pack" / "micro_c.zip"
     if not path.is_file():
         pytest.skip("набор не скачан")
@@ -173,5 +191,20 @@ def test_real_exam_pack_if_downloaded():
         r = json.loads(z.read("probes/%s/result.json" % ts))
         assert r["summary"]["quality"] == "low" and all(f["summary"]["quality"] == "low" for f in r["frames"])
     sv = [json.loads(z.read("probes/%s/result.json" % ts))["sv"] for ts in meta["probes"]]
-    assert sv[-1] - sv[-8] < 1 < sv[-9] - sv[-16]
+    assert sv[-1] - sv[-8] > 1 and sv[-1] - sv[-8] >= 1.5 * (sv[-9] - sv[-16])         # СВ в конце растёт быстрее, чем раньше
     assert "DA7692824" not in z.read("trend.json").decode("utf-8")
+    ts, series = _exam_trend(z)
+    assert 40 <= len(ts) <= 70
+    # ровность: ни одна точка малых/средних/больших не отстоит от медианы своих соседей (по 3 слева и справа) больше чем на 15 пунктов
+    for name in ("small", "medium", "large"):
+        v = series[name]
+        for i in range(3, len(v)):
+            near = sorted(x for x in v[max(0, i - 3):i + 4] if x is not None)
+            assert abs(v[i] - near[len(near) // 2]) <= 15, (name, ts[i])
+    # однозначность ответов: у самой неоднородной и самой «малой» пробы допуск 2 п.п. не накрывает пол-варки
+    for name in ("het_avg", "small"):
+        v = series[name]
+        top = [t for t, x in zip(ts, v) if x is not None and x >= max(y for y in v if y is not None) - 2]
+        assert 1 <= len(top) <= 3, (name, top)
+    rep = json.loads(z.read("report_full.json"))["totals"]
+    assert rep["fines_avg"]["median"] is not None and rep["fin_um"]["median"] is not None

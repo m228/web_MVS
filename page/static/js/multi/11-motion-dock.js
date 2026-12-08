@@ -127,7 +127,7 @@ function mdPaintSave() {
 }
 
 function mdCommit() {
-  if (mvReadOnly()) return;        // «Опер»: конфиг зон только читаем
+  if (mvReadOnly()) return;        // «Оператор»: конфиг зон только читаем
   MV.dirty = true;
   MD.rev += 1;
   MD.saveLabel = 'изменено, сохраню через 3 с…';
@@ -330,7 +330,7 @@ function renderMotionDock() {
   paintMotionDockLive();
 }
 
-// «Опер»: поля и кнопки правки зон остаются на виду (значения видно), но не нажимаются; просмотр (окно статистики, раскрытие строк, графики) работает
+// «Оператор»: поля и кнопки правки зон остаются на виду (значения видно), но не нажимаются; просмотр (окно статистики, раскрытие строк, графики) работает
 const MD_RO_VIEW = '[data-md="vis"],[data-md="shloss"],[data-f="view"]';
 function mdLockBody(body) {
   body.querySelectorAll('[data-md],#mdGe input,#mdGe select,#mdGe textarea,#mdGe button').forEach((c) => {
@@ -2123,7 +2123,7 @@ async function mdLoadMarkFrame() {
 function mdMarkKindOf(kind) { return kind === true || kind === 'rods' ? 'rods' : kind === 'glass' || kind === 'juice' || kind === 'gauge' || kind === 'belt' ? kind : 'zone'; }   // false/событие click → зона
 
 function openMarkModal(kind, opts) {                      // opts: { camera, replace } — «разметить заново» из карточки уровнемера (в том числе из общего вида)
-  if (mvReadOnly()) return;                               // «Опер»: окно разметки не открывается
+  if (mvReadOnly()) return;                               // «Оператор»: окно разметки не открывается
   const own = opts && opts.camera ? mvCam(opts.camera) : null;
   const { source, cam } = own ? { source: state.cameras.find((q) => q.serial === own.id) || { serial: own.id, label: own.name }, cam: own } : mdCamera();
   if (!source || !cam || !cam.enabled) return;
@@ -2450,7 +2450,7 @@ function initMotionDock() {
     const t = e.target;
     const kind = t.dataset && t.dataset.md;
     if (!kind) return;
-    if (mvReadOnly() && !t.matches(MD_RO_VIEW)) return;         // «Опер»: запасная защита, если поле как-то оказалось живым
+    if (mvReadOnly() && !t.matches(MD_RO_VIEW)) return;         // «Оператор»: запасная защита, если поле как-то оказалось живым
     if (kind === 'z') { const cam = mvCam(t.dataset.cam); if (cam) mdOnZone(t, cam); }
     else if (kind === 'g') mdOnGroup(t);
     else if (kind === 'snd') { const cam = mvCam(t.dataset.cam); if (cam) mdOnSound(t, cam); }

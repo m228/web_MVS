@@ -4884,6 +4884,8 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .sh-pipov__stage { position: relative; display: flex; justify-content: center; background: #05070d; border-radius: 8px; overflow: hidden; min-height: 80px; }
 .sh-pipov__stage canvas[data-pipcv] { display: block; max-width: 100%; max-height: calc(100vh - 210px); width: auto; height: auto; cursor: crosshair; }
 .sh-pipov__tint { position: absolute; top: 0; left: 50%; transform: translateX(-50%); max-width: 100%; max-height: calc(100vh - 210px); pointer-events: none; opacity: .85; }
+.sh-pipov__note { max-width: 100%; font-size: 12px; line-height: 1.4; }
+.sh-pipov__ring { position: absolute; border: 3px solid #38bdf8; border-radius: 50%; box-shadow: 0 0 0 2px rgba(2, 6, 23, .7), 0 0 14px rgba(56, 189, 248, .9); pointer-events: none; }
 .sh-pipov__msg { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: rgba(15, 23, 42, .92); border: 1px solid rgba(148, 163, 184, .35); padding: 6px 12px; border-radius: 8px; font-size: 13px; pointer-events: none; }
 .sh-pipov__foot { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12px; }
 .sh-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgba(148, 163, 184, .3); border-radius: 999px; padding: 2px 10px; }

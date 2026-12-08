@@ -438,7 +438,8 @@ function shPipOpen(key, w, mode) {
       <label class="sh-chk"><input type="checkbox" data-piptint /> показать, что ловится</label>
       <button type="button" class="btn-secondary md-x" data-pipnow>обновить кадр</button>
       <button type="button" class="btn-secondary md-x" data-pipdone>готово</button></div>
-    <div class="sh-pipov__stage"><canvas data-pipcv></canvas><canvas data-piptc class="sh-pipov__tint"></canvas>
+    <div class="net-hint sh-pipov__note" data-pipnote hidden></div>
+    <div class="sh-pipov__stage"><canvas data-pipcv></canvas><canvas data-piptc class="sh-pipov__tint"></canvas><div class="sh-pipov__ring" data-pipring hidden></div>
       <div class="sh-loupe" data-piploupe hidden><canvas width="120" height="120"></canvas><div class="sh-loupe__tag" data-piptag></div></div>
       <div class="sh-pipov__msg" data-pipmsg>загружаю кадр…</div></div>
     <div class="sh-pipov__foot" data-pipfoot></div></div>`;
@@ -460,8 +461,16 @@ function shPipOpen(key, w, mode) {
   shPip.cv.addEventListener('click', shPipClick);
   document.addEventListener('keydown', shPipKey);
   shPipEnd();
+  shPip.mark = null;
+  if (shTrainerTip()) {                                     // тренажёр: кадр стоит сразу (метка не крутится), а рамка покажет метку, когда кадр загрузится
+    shPip.freeze = true;
+    el.querySelector('[data-pipfreeze]').checked = true;
+    shPipClock();
+    shPipNote('Стоп-кадр включён: метка не крутится. Рамка на кадре: самая яркая компактная точка, похожая на метку на конце палки. Кликните по ней (или по метке, если рамка встала не туда).');
+    shPipAutoTip();
+  }
   shPipLoad();
-  shPip.timer = setInterval(() => { if (!shPip.freeze && --shPip.left <= 0) { shPip.left = SH_PIP_EVERY; shPipLoad(); } shPipClock(); }, 1000);
+  shPip.timer = setInterval(() => { if (!shPip.freeze && --shPip.left <= 0) { shPip.left = SH_PIP_EVERY; shPipLoad(); } shPipClock(); shPipRingPlace(); }, 1000);
 }
 function shPipKey(e) { if (e.key === 'Escape') shPipClose(); }
 function shPipClose() {
@@ -473,7 +482,78 @@ function shPipClose() {
 }
 function shPipClock() {
   const c = shPip.el && shPip.el.querySelector('[data-pipclock]');
-  if (c) c.textContent = shPip.freeze ? 'кадр стоит' : 'кадр обновится через ' + shPip.left + ' с';
+  if (c) c.textContent = shPip.freeze ? (shTrainerTip() ? 'стоп-кадр включён: метка не крутится' : 'кадр стоит') : 'кадр обновится через ' + shPip.left + ' с';
+}
+
+// ---- режим тренажёра (html.is-trainer), окно «светоотражатель»: стоп-кадр сразу, рамка вокруг метки, цвет для второго вала подставляется сам ----
+const shTrainerTip = () => document.documentElement.classList.contains('is-trainer') && shPip.mode === 'tip';
+function shPipNote(text) {
+  const n = shPip.el && shPip.el.querySelector('[data-pipnote]');
+  if (n) { n.textContent = text; n.hidden = !text; }
+}
+// метка — компактное яркое пятно (белое или жёлтое, как на врезке урока) не у самого центра кадра (там ось), а ближе к концу палки;
+// кадр делим на клетки 10×10 px и считаем яркие пиксели; берём клетку с самым плотным соседством 3×3, у которой ободок 5×5 почти пуст (блик-«лужа» отпадает)
+function shPipFindMark() {
+  const W = shPip.cv.width, H = shPip.cv.height, C = 10, gw = Math.ceil(W / C), gh = Math.ceil(H / C), cnt = new Uint16Array(gw * gh);
+  const d = shPip.ctx.getImageData(0, 0, W, H).data;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4, R = d[i], G = d[i + 1], B = d[i + 2], mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+      if ((mx >= 235 && mx - mn <= 0.27 * mx) || (mx >= 230 && R >= B + 70 && G >= 0.55 * R)) cnt[Math.floor(y / C) * gw + Math.floor(x / C)]++;
+    }
+  }
+  const sum = (cx, cy, r) => { let t = 0; for (let j = cy - r; j <= cy + r; j++) for (let i = cx - r; i <= cx + r; i++) if (i >= 0 && j >= 0 && i < gw && j < gh) t += cnt[j * gw + i]; return t; };
+  let best = null;
+  for (let cy = 0; cy < gh; cy++) {
+    for (let cx = 0; cx < gw; cx++) {
+      const s3 = sum(cx, cy, 1);
+      if (s3 < 6 || Math.hypot((cx + 0.5) * C - W / 2, (cy + 0.5) * C - H / 2) < 0.15 * Math.min(W, H)) continue;
+      if (sum(cx, cy, 2) - s3 > 0.5 * s3) continue;
+      if (!best || s3 > best.s) best = { s: s3, cx, cy };
+    }
+  }
+  if (!best) return null;
+  let sx = 0, sy = 0, st = 0;                               // центр тяжести ярких пикселей вокруг найденной клетки
+  for (let j = best.cy - 1; j <= best.cy + 1; j++) {
+    for (let i = best.cx - 1; i <= best.cx + 1; i++) {
+      if (i < 0 || j < 0 || i >= gw || j >= gh) continue;
+      const n = cnt[j * gw + i];
+      sx += (i + 0.5) * C * n; sy += (j + 0.5) * C * n; st += n;
+    }
+  }
+  return st ? { x: sx / st, y: sy / st } : null;
+}
+function shPipRingPlace() {
+  const ring = shPip.el && shPip.el.querySelector('[data-pipring]');
+  if (!ring) return;
+  if (!shPip.mark || !shPip.loaded) { ring.hidden = true; return; }
+  const r = shPip.cv.getBoundingClientRect(), st = shPip.el.querySelector('.sh-pipov__stage').getBoundingClientRect();
+  const k = r.width / shPip.cv.width, size = Math.max(36, 88 * k);
+  ring.style.width = ring.style.height = size + 'px';
+  ring.style.left = (r.left - st.left + shPip.mark.x * k - size / 2) + 'px';
+  ring.style.top = (r.top - st.top + shPip.mark.y * k - size / 2) + 'px';
+  ring.hidden = false;
+}
+function shPipAssist() {                                    // после загрузки кадра: найти метку и обвести
+  if (!shTrainerTip()) return;
+  shPip.mark = shPipTipBoxes(shPip.key).length ? null : shPipFindMark();     // метка уже взята: рамка не нужна
+  shPipRingPlace();
+  if (!shPip.mark && !shPipTipBoxes(shPip.key).length) shPipNote('Стоп-кадр включён: метка не крутится. Рамку программа не поставила: найдите самую яркую точку на конце палки и кликните по ней.');
+}
+// у обоих валов камеры метки одни и те же: если у соседнего вала цвет метки уже задан, программа подставляет его сама, ученику остаётся проверить и нажать «готово»
+function shPipAutoTip() {
+  const block = document.querySelector(`[data-shcol="${shPip.key}"]`);
+  const cam = block && mvCam(block.dataset.cam), z = cam && cam.zones.find((q) => q.id === block.dataset.zone);
+  if (!z || (z.tip_hsv || []).length) return;
+  const src = cam.zones.find((q) => q !== z && q.type === 'cycle' && (q.tip_hsv || []).length);
+  if (!src) return;
+  const sb = document.querySelector(`[data-shcol="${cam.id}/${src.id}"] .sh-col__head b`), name = (sb && sb.textContent) || 'первого вала';
+  mdEdit(() => { z.tip_hsv = src.tip_hsv.map((r) => r.slice()); }, true);
+  shPip.tint = true;
+  const ck = shPip.el && shPip.el.querySelector('[data-piptint]');
+  if (ck) ck.checked = true;
+  shPipNote('Программа уже нашла метку: цвет такой же, как у «' + name + '» (метки у валов одинаковые). Жёлтым подсвечено то, что она ловит. Проверьте и нажмите «готово».');
+  shPipEnd();
 }
 // какой конец сейчас берём и что в его списке цветов
 function shPipEnd() {
@@ -515,6 +595,7 @@ async function shPipLoad() {
     shPip.loaded = true;
     msg.hidden = true;
     shPipTint();
+    shPipAssist();
   } catch (e) {
     if (!shPip.loaded) { msg.hidden = false; msg.textContent = 'Кадра нет: камера не подключена или сервис движения старой версии.'; }
   } finally { shPip.busy = false; }
@@ -593,6 +674,7 @@ function shPipClick(e) {
     const box = shTipBox(smp);
     mdEdit(() => { z.tip_hsv = (z.tip_hsv || []).concat([box]); }, true);
     msg('Добавлен цвет отражателя: H ' + smp.h + ', S ' + smp.s + ', V ' + smp.v);
+    if (shTrainerTip()) { shPip.mark = null; shPipRingPlace(); shPipNote('Метка взята: цвет добавлен строкой «отражатель». «Показать, что ловится» подсветит всё, что программа примет за метку. Нажмите «готово».'); }
     shPipEnd();
     shPipTint();
     const nb = document.querySelector(`[data-shcol="${key}"]`);

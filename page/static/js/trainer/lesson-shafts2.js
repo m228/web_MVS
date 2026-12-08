@@ -6,7 +6,7 @@
   const H = window.TRAINER_SHAFTS;
   if (!H) return;
   const { UI, UP, DOWN, CAMS, AXES, RADIUS, TIP_KEY, TIP_WHITE, cam, rods, tile, rodsTab, num, saved, byId, seenCount, pair, pairCfg, CROSS, CROSS_NAME,
-    soft, seeStatus, tipsSet, tipsCount, tipBtn, pairBox, tabOpen, toTab, colorsChain, colorsPoint, ringMarks, insetHtml, focusStep, axesStep, addStep, leadStep } = H;
+    soft, seeStatus, pipOpen, pipTarget, pipPoint, tipsSet, tipsCount, tipBtn, pairBox, tabOpen, toTab, colorsChain, colorsPoint, ringMarks, insetHtml, focusStep, axesStep, addStep, leadStep } = H;
 
   // ---- верхняя камера из части 1: два вала с метками, ведут по ним ----
   const YELLOW = [19, 39, 130, 255, 215, 255];        // на случай, если часть 1 не проходили: метка верхней камеры жёлтая (H≈28–31, яркость 255)
@@ -76,9 +76,9 @@
       title: 'Светоотражатели нижней камеры', inset: DOWN, extra: () => insetHtml(DOWN), enter: phase(''),
       text: 'У нижних валов метки белые под светом. Вкладка «Валы» → «Цвета палок» → строка «Светоотражатели»: у каждого вала нажмите «+ пересвет» (белое под прожектором) или пипеткой кликните по метке, как в части 1.',
       why: 'Метка видна там, где цвет теряется, и держит угол точнее. Неподвижные блики (люк, лампа) программа отсеивает сама, пока вал крутится.',
-      target: colorsChain(() => tipBtn(DOWN, TIP_WHITE) || tipBtn(DOWN, H.TIP_PIP), 'нажмите «+ пересвет»'),
-      point: colorsPoint(() => tipBtn(DOWN, TIP_WHITE) || tipBtn(DOWN, H.TIP_PIP)),
-      done: () => tipsSet(DOWN) && saved(),
+      target: () => (pipOpen() ? pipTarget(DOWN) : colorsChain(() => tipBtn(DOWN, TIP_WHITE) || tipBtn(DOWN, H.TIP_PIP), 'нажмите «+ пересвет»')()),
+      point: () => (pipOpen() ? pipPoint(DOWN) : colorsPoint(() => tipBtn(DOWN, TIP_WHITE) || tipBtn(DOWN, H.TIP_PIP))()),
+      done: () => tipsSet(DOWN) && saved() && !pipOpen(),
       status: () => 'метки заданы у ' + tipsCount(DOWN) + ' из 2 нижних валов',
     },
     leadStep(DOWN),

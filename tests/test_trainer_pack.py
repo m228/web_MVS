@@ -144,6 +144,7 @@ def test_api_status_download_and_progress(tmp_path, remote, monkeypatch):
             break
         threading.Event().wait(0.05)
     st = c.get("/api/trainer/status").json()
+    assert st["ready"]["shafts2"] == st["ready"]["shafts"] is False and st["lessons"]["shafts2"]["files"] == st["lessons"]["shafts"]["files"]      # у части 2 те же ролики
     assert st["ready"]["belt"] and not st["ready"]["juice"] and sorted(hits) == sorted(trainer_api.PACK["belt"])        # скачан только раздел
     assert c.post("/api/trainer/pack/download?lesson=all").status_code == 200
     for _ in range(100):
@@ -152,6 +153,7 @@ def test_api_status_download_and_progress(tmp_path, remote, monkeypatch):
         threading.Event().wait(0.05)
     st = c.get("/api/trainer/status").json()
     assert all(st["ready"].values()) and not st["missing"]
+    assert st["ready"]["shafts2"] and st["ready"]["shafts"]
     assert len(hits) == len(trainer_api.PACK_FILES)                                                                    # belt второй раз не качался
 
 

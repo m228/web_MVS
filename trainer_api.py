@@ -25,7 +25,7 @@ import trainer_pack
 
 CAMERA_ID = "rtsp_train"
 # какие ролики нужны уроку (те же имена, что в motion_service/motion_trainer.py)
-PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",), "gauge": ("gauge.mp4",), "shafts": ("shafts_down.mp4", "shafts_up.mp4"),
+PACK = {"zone": ("kiln_still.mp4", "kiln_move.mp4"), "juice": ("juice.mp4",), "gauge": ("gauge.mp4",), "shafts": ("shafts_down.mp4", "shafts_up.mp4"), "shafts2": ("shafts_down.mp4", "shafts_up.mp4"),
         "kiln": ("kiln_still.mp4", "kiln_empty.mp4"), "belt": ("belt_empty.mp4", "belt_still.mp4", "belt_move.mp4"), "plc": ("belt_empty.mp4", "belt_still.mp4", "belt_move.mp4"),
         "shapes": ("kiln_still.mp4", "kiln_empty.mp4"), "forms": ("kiln_still.mp4", "kiln_empty.mp4"),
         "pulp": ("shaft_full.mp4", "shaft_empty.mp4", "shaft_still.mp4"), "micro": ("micro_a.zip",), "exam": ("micro_c.zip",)}
@@ -80,7 +80,7 @@ def unpack(data: bytes, pack_dir: Path) -> list:
     return sorted(found)
 
 
-LESSON_SCRIPTS = ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-kiln", "lesson-pulp", "lesson-belt", "lesson-shapes", "lesson-forms", "lesson-micro", "overlay")
+LESSON_SCRIPTS = ("lessons", "lesson-juice", "lesson-gauge", "lesson-shafts", "lesson-shafts2", "lesson-kiln", "lesson-pulp", "lesson-belt", "lesson-shapes", "lesson-forms", "lesson-micro", "overlay")
 
 
 def inject(html: str, version: str, oper: bool = False) -> str:

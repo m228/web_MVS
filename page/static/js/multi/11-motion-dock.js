@@ -1354,9 +1354,34 @@ function mdScDropSources(hit) {
 
 // выход сценария словами: «рег. 10», у «Отдельно» с несколькими окнами — «рег. 10–12»
 function mdScOutText(s) {
-  if (!s.out) return 'не пишем';
+  const more = (s.outs_extra || []).length ? ' +' + s.outs_extra.length : '';       // «ещё получатели» — число в шапке
+  if (!s.out) return 'не пишем' + more;
   const n = s.rule === 'each' ? s.sources.length : 1;
-  return (s.out.kind === 'coil' ? 'coil ' : 'рег. ') + s.out.address + (n > 1 ? '–' + (s.out.address + n - 1) : '');
+  return (s.out.kind === 'coil' ? 'coil ' : 'рег. ') + s.out.address + (n > 1 ? '–' + (s.out.address + n - 1) : '') + more;
+}
+
+// остальные получатели значения («+»): вид, адрес, ПЛК (общий / из списка / свой IP, порт, Unit ID); значение, формат и правило — общие
+function mdScRecipientsHtml(s, a, sid, noCoil) {
+  const plcs = typeof pbPlcs === 'function' ? pbPlcs() : [{ id: 1 }];
+  const row = (x, j) => {
+    const own = !!x.modbus;
+    const plcVal = own ? 'own' : x.plc != null ? 'p' + x.plc : '';
+    const opts = [['', 'ПЛК общий']].concat(plcs.map((p) => ['p' + p.id, 'ПЛК ' + p.id + (p.m && p.m.name ? ' · ' + p.m.name : '')])).concat([['own', 'свой адрес…']]);
+    const m = x.modbus || {};
+    const addr = own ? `<input type="text" class="md-rcp__host" ${a} data-f="xhost" data-j="${j}" value="${escapeHtml(m.host || '')}" placeholder="IP (пусто — общий)" title="IP-адрес ПЛК получателя; пусто — как у общего ПЛК" />`
+      + `<input type="number" min="1" max="65535" ${a} data-f="xport" data-j="${j}" value="${m.port != null ? m.port : ''}" placeholder="порт" title="Порт (пусто — общий)" />`
+      + `<input type="number" min="0" max="255" ${a} data-f="xunit" data-j="${j}" value="${m.device_id != null ? m.device_id : ''}" placeholder="Unit" title="Unit ID (пусто — общий)" />` : '';
+    return `<div class="md-rcp__row"><b>${j + 2}</b>
+      <select ${a} data-f="xkind" data-j="${j}">${mdSel([['holding', 'регистр']].concat(noCoil ? [] : [['coil', 'coil']]), x.kind)}</select>
+      <input type="number" min="0" max="65535" ${a} data-f="xaddr" data-j="${j}" value="${x.address}" title="Адрес" />
+      <select ${a} data-f="xplc" data-j="${j}">${mdSel(opts, plcVal)}</select>${addr}
+      <button type="button" class="btn-secondary md-x" ${a} data-f="xdel" data-j="${j}" title="Убрать получателя">✕</button>
+      <span class="net-hint md-rcp__st" id="md-sx-${sid}-${j + 1}"></span></div>`;
+  };
+  const list = s.outs_extra || [];
+  return `<div class="md-rcp"><div class="md-zr__t">Ещё получатели <span class="net-hint">то же значение в другой регистр или ПЛК; первый — «Выход»</span></div>
+    ${list.map(row).join('')}
+    <div><button type="button" class="btn-secondary md-x" ${a} data-f="xadd" title="Записывать это же значение ещё и сюда">+ получатель</button></div></div>`;
 }
 
 // сценарий с этапами печи пишет код этапа как есть: «что считать» и «правило» ему не выбирают
@@ -1431,6 +1456,7 @@ function mdScenarioHtml(s, i) {
         <div><div class="md-zr__t">Выход</div><div class="md-out"><select ${a} data-f="okind">${mdSel([['', 'не писать'], ['holding', 'регистр']].concat(noCoil ? [] : [['coil', 'coil']]), s.out ? s.out.kind : '')}</select>
           <input type="number" min="0" max="65535" ${a} data-f="oaddr" value="${s.out ? s.out.address : 0}" title="Адрес" /></div></div>
       </div>
+      ${mdScRecipientsHtml(s, a, sid, noCoil)}
       <div class="md-sr__foot"><span class="net-hint" id="md-ss-${sid}"></span><button type="button" class="btn-secondary md-x md-sr__del" ${a} data-f="del" title="Удалить сценарий">удалить сценарий</button></div>
     </div>
   </div>`;
@@ -1486,8 +1512,33 @@ function mdOnScenario(t) {
     mdEdit(() => { s.sources.splice(j, 1); }, true);
     return;
   }
+  if (f && f[0] === 'x') {                   // получатели «+» (outs_extra)
+    if (f === 'xadd') {
+      mdEdit(() => { (s.outs_extra = s.outs_extra || []).push({ kind: 'holding', address: s.out ? s.out.address : 0 }); }, true);
+      return;
+    }
+    const j = Number(t.dataset.j), x = (s.outs_extra || [])[j];
+    if (!x) return;
+    const num = (v, d) => { const n = parseInt(v, 10); return Number.isNaN(n) ? d : n; };
+    mdEdit(() => {
+      if (f === 'xdel') { s.outs_extra.splice(j, 1); if (!s.outs_extra.length) delete s.outs_extra; }
+      else if (f === 'xkind') x.kind = t.value;
+      else if (f === 'xaddr') x.address = Math.max(0, num(t.value, 0));
+      else if (f === 'xplc') {
+        delete x.plc;
+        delete x.modbus;
+        if (t.value === 'own') x.modbus = { host: '', port: 502, device_id: 1 };
+        else if (t.value) x.plc = Number(t.value.slice(1));
+      } else if (x.modbus) {
+        if (f === 'xhost') x.modbus.host = t.value.trim();
+        else if (f === 'xport') x.modbus.port = num(t.value, null);
+        else if (f === 'xunit') x.modbus.device_id = num(t.value, null);
+      }
+    }, f === 'xdel' || f === 'xplc' || f === 'xkind');
+    return;
+  }
   // уровнемер — число: он в сценарии один (rule value); выбрали обычное окно — уровнемер уходит из источников
-  const srcKey = (x) => (x.gone ? '' : mdScSrcKey(x));
+  const srcKey =(x) => (x.gone ? '' : mdScSrcKey(x));
   const gauges = new Set(mdSourceOptions().filter((o) => o.gauge).map((o) => o.key));
   // у уровнемера сценарий создаётся без регистра — после выбора регистра шапка строки («→ рег. N») должна обновиться сразу
   // (пока выход «не писать», по вводу адреса не перерисовываем — набранный адрес не должен пропасть)
@@ -1553,6 +1604,8 @@ function mdOnScenario(t) {
         s.rule = 'or';
       }
     }
+    // уровнемер, номер уровня, этапы печи и «Состояние» пишутся только в регистр — у остальных получателей тоже
+    if (s.outs_extra && (s.rule === 'value' || s.rule === 'level' || s.signal === 'state' || mdScIsKiln(s, mdCfgCams()))) s.outs_extra.forEach((x) => { x.kind = 'holding'; });
   }, redraw || reorder);
   if (idleAddr !== undefined && !s.out) { const inp = document.querySelector(addrSel); if (inp) inp.value = idleAddr; }
   if (f === 'scale') {        // без перерисовки: адрес, набранный до выбора «регистр», не должен пропасть
@@ -1988,9 +2041,15 @@ function paintMotionDockLive() {
       // «Состояние» — не счёт «крутится N из M»; «Отдельно» пишет не сумму, а значение каждого окна по порядку
       const count = gauge || kiln || s.signal === 'state' ? '' : (pulp ? 'есть в ' : 'крутится ') + bits.filter(Boolean).length + ' из ' + bits.length + ' · ';
       const gone = sc ? mdScGone(sc) : 0;
+      // статус записи по получателям: [0] — «Выход», дальше «+»; старый сервис списка не шлёт — тогда общий статус
+      const o0 = (s.outs || [])[0] || s;
       info.textContent = count + 'пишем ' + (each ? bits.join(', ') || 'ничего' : s.value) + ' · ' + (gone ? 'нет источника: ' + gone + ' · ' : '') +
-        (!s.plc ? 'запись в ПЛК выключена' : s.ok === null ? 'ПЛК: ждёт' : s.ok ? 'ПЛК: записано' : 'ПЛК: ошибка ' + (s.error || ''));
+        (!s.plc ? 'запись в ПЛК выключена' : o0.ok === null ? 'ПЛК: ждёт' : o0.ok ? 'ПЛК: записано' : 'ПЛК: ошибка ' + (o0.error || ''));
     }
+    (s.outs || []).forEach((o, k) => {
+      const el = k ? mdEl('md-sx-' + s.id + '-' + k) : null;
+      if (el) el.textContent = (o.target ? o.target + ' · ' : '') + (o.ok === null ? 'не пишется (связь выключена)' : o.ok ? 'записано' : 'ошибка ' + (o.error || ''));
+    });
   });
   if (MD.tab === 'plc') pbPaintLive();
   // точка у каждой зоны в списке источников: зелёная — крутится, красная — стоит, серая — нет кадров

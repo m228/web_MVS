@@ -60,6 +60,7 @@ _R = [
     ("GET", r"/api/cam/(events|report|shot)", False),
     ("GET", r"/api/micro/(telemetry|status|enabled|mode_log)", False),
     ("GET", r"/api/micro/(settings|recipe)", True),
+    ("GET", r"/api/micro/(confirm_auto|decline_auto)", True),               # «Началась варка — перейти в Автомат?»: интерфейс спрашивает подтверждение до запроса
     ("GET", r"/api/cv/(health|last|prev|samples|result|thumb|objects|overlay|trend|trend/days|trend/export|boils|report|report\.csv"
             r"|compare|compare/around|compare/boil|others/report|anomaly/live|recompute_state|boil-zips|boil-zips/file|changes|probe_sieve)", False),
     ("GET", r"/api/motion/(health|config|state|snapshot|history|stats|visibility|loss_map|camera_state|shafts_live|shafts_history|shafts_stats"

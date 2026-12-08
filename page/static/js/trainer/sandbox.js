@@ -1,6 +1,6 @@
 // Заслон тренажёра: подключается на странице урока ПЕРВЫМ скриптом.
 // Наружу уходят только запросы /api/trainer/ и файлы /static/. Всё, чего нет в таблице ниже, на сервер не отправляется:
-// чтение получает пустой ответ, запись — отказ. Настройки браузера пишутся в память и пропадают вместе со страницей.
+// чтение получает пустой ответ, запись — отказ. Настройки браузера пишутся в память и пропадают вместе со страницей, кроме темы: её выбор сохраняется.
 (() => {
   const realFetch = window.fetch.bind(window);
   const realStore = window.localStorage;
@@ -15,8 +15,9 @@
   }
   const store = {
     getItem: (k) => (memory.has(String(k)) ? memory.get(String(k)) : null),
-    setItem: (k, v) => { memory.set(String(k), String(v)); },
-    removeItem: (k) => { memory.delete(String(k)); },
+    // тема переживает урок: выбранная в уроке остаётся и в меню тренажёра, и в приложении
+    setItem: (k, v) => { memory.set(String(k), String(v)); if (/theme/i.test(k)) { try { realStore.setItem(k, String(v)); } catch (e) { /* без темы */ } } },
+    removeItem: (k) => { memory.delete(String(k)); if (/theme/i.test(k)) { try { realStore.removeItem(k); } catch (e) { /* без темы */ } } },
     clear: () => memory.clear(),
     key: (i) => [...memory.keys()][i] || null,
     get length() { return memory.size; },

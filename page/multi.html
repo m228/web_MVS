@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/style.css" />
   <link rel="stylesheet" href="/static/brand.css" />
   <link rel="stylesheet" href="/static/multi-wall.css" />
+  <link rel="stylesheet" href="/static/hints.css" />
   <script src="/static/js/logger.js"></script>
   <script src="/static/js/theme.js"></script>
   <script src="/static/js/brand.js" defer></script>
@@ -33,6 +34,8 @@
             <a href="/" class="btn btn-secondary">К списку камер</a>
             <button type="button" id="multiUpdateBtn" class="btn btn-secondary" title="Обновить программу до последней версии: основное приложение и дополнения. Через 5 секунд (можно отменить) запустится апдейтер, камеры отключатся примерно на минуту и поднимутся сами">Обновить</button>
             <span class="mu-status" id="multiUpdateStatus" role="status" hidden></span>
+            <a href="/trainer" id="trainerLink" class="hint-btn hint-btn--trainer" title="Обучение работе с программой на учебных роликах"><span class="hint-btn__ico" aria-hidden="true">▶</span>Тренажёр</a>
+            <a href="/trainer/multi?lesson=tour" id="tourLink" class="hint-btn" title="Подсказка: короткий обзор страницы с обводкой главных блоков, на учебной камере"><span class="hint-btn__ico" aria-hidden="true">?</span>Подсказка</a>
             <button type="button" id="cameraJournalBtn" class="btn btn-secondary" title="Журнал камер: обрывы связи, серые кадры, сбои КЗ, зоны крутится/стоит">Журнал камер</button>
             <button type="button" id="logsBtn" class="btn toolbar-btn--logs" title="Открыть журнал">
               Логи
@@ -155,14 +158,14 @@
             <div class="motion-dock__tools">
               <span class="motion-dock__save" id="mdSave"></span>
               <div class="md-markcol">
-                <button data-kip type="button" class="btn-primary" id="mdMark" title="Разметка на кадре камеры: зона, валы, стёкла, стаканы — вкладки в окне">Разметить</button>
-                <span class="sh-seg sh-seg--lead md-lead" id="mdLead" hidden>
+                <button data-kip type="button" class="btn-primary" id="mdMark" title="Разметка на кадре камеры: зоны (наличие, цвет, движение), цветомер, валы, уровень. Готовое там же правится">Разметить</button>
+                <span data-kip class="sh-seg sh-seg--lead md-lead" id="mdLead" hidden>
                   <button type="button" data-v="0" title="Угол — по красной и синей половинам, отражатели уточняют (среднее)">по цвету</button><button type="button" data-v="1" title="Отражатели видны — угол только по ним (точнее, на полном радиусе); цвет нужен, чтобы знать, где красный конец. Не видны — по цвету">по отражателям</button>
                 </span>
               </div>
               <button data-kip type="button" class="btn-secondary md-icon" id="mdRec" title="Писать метрики каждого кадра в CSV (для калибровки порогов)">●</button>
-              <button type="button" class="btn-secondary md-icon md-wide" id="mdRecAll" hidden title="Писать метрики всех камер с КЗ в CSV сразу (по файлу на камеру) — чтобы потом разобрать, когда и какая камера пропадала">● все</button>
-              <button type="button" class="btn-secondary md-icon md-wide" id="mdRecZip" hidden title="Скачать все записи одним архивом: CSV по камерам + summary.txt (сводка: когда и на сколько камеры пропадали)">⤓ архив</button>
+              <button data-kip type="button" class="btn-secondary md-icon md-wide" id="mdRecAll" hidden title="Писать метрики всех камер с КЗ в CSV сразу (по файлу на камеру) — чтобы потом разобрать, когда и какая камера пропадала">● все</button>
+              <button data-kip type="button" class="btn-secondary md-icon md-wide" id="mdRecZip" hidden title="Скачать все записи одним архивом: CSV по камерам + summary.txt (сводка: когда и на сколько камеры пропадали)">⤓ архив</button>
               <label class="switch-toggle md-sw" id="mdSwitchWrap" title="КЗ — компьютерное зрение: включить / выключить для этой камеры">
                 <span class="switch"><input type="checkbox" id="mdSwitch" /><span class="switch-track"></span></span>
               </label>
@@ -170,7 +173,7 @@
           </div>
           <div class="motion-dock__tabs" role="tablist" aria-label="Разделы КЗ">
             <button type="button" class="md-tab is-active" role="tab" data-md-tab="zones">Зоны · тренды</button>
-            <button type="button" class="md-tab" role="tab" data-md-tab="plc">ПЛК · сценарии · группы</button>
+            <button data-kip type="button" class="md-tab" role="tab" data-md-tab="plc">ПЛК · сценарии · группы</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="level" title="Уровень жидкости по YOLO-модели: декантатор">Уровень</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="juice" title="Прозрачность сока в стаканах: мутность 0–100 по цвету">Сок</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="shafts" title="Скорости и разности четырёх валов: НЛВ, НПВ, ВЛВ, ВПВ">Валы</button>
@@ -179,7 +182,7 @@
           </div>
           <div class="md-capbar">
             <p class="cap-line" id="mdCap" data-state="unknown"><span class="cap-dot"></span><span class="cap-text">Проверяю…</span></p>
-            <button type="button" class="btn-secondary md-x" id="mdPulse" title="Отправить пульс на сервер мониторинга прямо сейчас и показать ответ сервера">Проверить связь с сервером</button>
+            <button data-kip type="button" class="btn-secondary md-x" id="mdPulse" title="Отправить пульс на сервер мониторинга прямо сейчас и показать ответ сервера">Проверить связь с сервером</button>
             <span class="net-hint" id="mdPulseMsg" aria-live="polite"></span>
           </div>
           <div class="motion-dock__body" id="mdBody"></div>
@@ -499,46 +502,90 @@
     </div>
   </div>
 
-  <!-- модалка: разметка зоны КЗ на большом кадре (кадр берётся у сервиса движения, сетка и потоки ячеек не трогаются) -->
+  <!-- модалка: разметка на большом кадре (кадр берётся у сервиса движения); логика — static/js/multi/28-mark.js -->
   <div class="modal-backdrop" id="motionMarkModal" aria-hidden="true">
-    <div class="network-modal__card motion-mark__card" role="dialog" aria-modal="true">
+    <div class="network-modal__card motion-mark__card mk-card" role="dialog" aria-modal="true">
       <div class="network-modal__header">
         <div class="network-modal__title-group">
-          <h2 id="mmTitle">Разметка зоны</h2>
+          <h2 id="mmTitle">Разметка</h2>
           <span class="network-modal__serial">Камера: <strong id="mmCam">—</strong></span>
         </div>
         <button type="button" class="modal-close-btn" id="mmX" aria-label="Закрыть">×</button>
       </div>
-      <div class="network-modal__body">
-        <div class="motion-dock__tabs motion-mark__tabs" id="mmTabs" role="tablist" aria-label="Что размечаем">
-          <button type="button" class="md-tab is-active" role="tab" data-mm-kind="zone" title="Зона движения / жома: многоугольник по углам">Зона</button>
-          <button type="button" class="md-tab" role="tab" data-mm-kind="rods" title="Два вала диффузии с палками: углы красного конца и рассинхрон от зеркальности">Валы</button>
-          <button type="button" class="md-tab" role="tab" data-mm-kind="glass" title="Два мерных стекла: уровень жидкости по модели — нижнее, потом верхнее">Стёкла</button>
-          <button type="button" class="md-tab" role="tab" data-mm-kind="juice" title="Стаканы с соком: кружок на каждом, по цвету считается мутность 0–100">Стаканы</button>
-          <button type="button" class="md-tab" role="tab" data-mm-kind="gauge" title="Уровень 0–100 % по картинке: столбик (уровень виден цветом) или стрелка (указатель рядом с линейкой)">Уровнемер</button>
-          <button type="button" class="md-tab" role="tab" data-mm-kind="belt" title="Лента по клеткам: четыре угла, в каждой клетке — пусто, жом стоит или идёт">Лента</button>
+      <div class="network-modal__body mk-body">
+        <div class="mk-side">
+          <div class="mk-seg" id="mmTabs" role="tablist" aria-label="Что размечаем">
+            <button type="button" class="is-active" data-mm-kind="zone" title="Окно на кадре: наличие, цвет, движение — в любом сочетании">Зона</button>
+            <button type="button" data-mm-kind="juice" title="Стаканы с соком: кружок на каждом, по цвету считается мутность 0–100">Цветомер</button>
+            <button type="button" data-mm-kind="rods" title="Два вала диффузии с палками: углы красного конца и рассинхрон">Валы</button>
+            <button type="button" data-mm-kind="gauge" title="Уровень: столбик, стрелка у линейки или два мерных стекла">Уровень</button>
+          </div>
+
+          <div id="mmZone">
+            <div class="mk-presets" id="mmPresets"></div>
+            <div class="mk-h">Что считать <em>можно несколько</em></div>
+            <div class="mk-tiles">
+              <button type="button" data-mm-m="presence" style="--k:#4ade80">Наличие<small>есть / нет</small></button>
+              <button type="button" data-mm-m="color" style="--k:#f472b6">Цвет<small>сколько этого цвета</small></button>
+              <button type="button" data-mm-m="motion" style="--k:#38bdf8">Движение<small>идёт / стоит</small></button>
+            </div>
+            <div class="mk-h">Форма</div>
+            <div class="mk-tiles mk-tiles--4">
+              <button type="button" data-mm-shape="circle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>Круг</button>
+              <button type="button" data-mm-shape="rect" title="Два клика по диагонали; с Shift — квадрат"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11"/></svg>2 точки</button>
+              <button type="button" data-mm-shape="quad"><svg viewBox="0 0 24 24"><path d="M7 5h11l3 14H3z"/></svg>4 угла</button>
+              <button type="button" data-mm-shape="poly"><svg viewBox="0 0 24 24"><path d="M4 18L3 9l8-5 4 6 6-1-3 11z"/></svg>Ломаная</button>
+            </div>
+            <div class="mk-h">Как считать</div>
+            <div class="mk-seg">
+              <button type="button" data-mm-area="whole">Окно целиком</button>
+              <button type="button" data-mm-area="cells" title="Окно режется на клетки, каждая решает за себя">По клеткам</button>
+            </div>
+            <div class="mk-row" id="mmBelt" hidden><span>клетки</span><input type="number" id="mmBeltCols" min="2" max="40" value="12" title="поперёк" /> × <input type="number" id="mmBeltRows" min="2" max="40" value="16" title="вдоль" /></div>
+
+            <div class="mk-set" id="mmSetPresence" style="--k:#4ade80">
+              <b>Наличие</b>
+              <div class="mk-row" id="mmSignRow"><span>признак</span><select id="mmSign"></select></div>
+              <div class="mk-row" id="mmEmptyRow"><button type="button" class="btn-secondary md-x" id="mmEmpty">сейчас пусто</button><span id="mmEmptyState"></span></div>
+              <div id="mmEmptyShot" hidden></div>
+              <p class="net-hint" id="mmSignHelp"></p>
+            </div>
+            <div class="mk-set" id="mmSetColor" style="--k:#f472b6">
+              <b>Цвет</b>
+              <div class="mk-row"><span>образцы</span><span class="mk-swatches" id="mmSwatches"></span><button type="button" class="btn-secondary md-x" id="mmPip">пипетка</button></div>
+              <div class="mk-row"><span title="Насколько цвет может отличаться от образца">допуск</span><input type="range" id="mmTol" min="3" max="50" step="1" value="12" /><em id="mmTolV">12</em></div>
+            </div>
+            <div class="mk-set" id="mmSetMotion" style="--k:#38bdf8">
+              <b>Движение</b>
+              <div class="mk-row"><span>метрика</span><select id="mmMetric"><option value="diff">разность кадров (diff)</option><option value="flow">оптический поток (flow)</option></select></div>
+              <div class="mk-row"><span>бит 1, когда</span><select id="mmType"><option value="motion">движется</option><option value="presence">движения мало (жом идёт)</option></select></div>
+            </div>
+            <div class="mk-row"><span>название</span><input type="text" id="mmName" placeholder="Зона" /></div>
+          </div>
+
+          <div id="mmDevice" hidden>
+            <div class="mk-seg" id="mmGauge"><button type="button" data-ggk="tube" title="Уровень виден цветом: от начала шкалы «заполнено», дальше «пусто»">Столбик</button><button type="button" data-ggk="gate" title="Неподвижная линейка и цветной указатель рядом (шибер)">Стрелка</button><button type="button" data-ggk="glass" title="Два мерных стекла, уровень по модели">Стёкла</button></div>
+            <div class="mk-seg" id="mmGShape" hidden><button type="button" data-ggs="rect" title="Два клика по диагонали">Прямоугольник</button><button type="button" data-ggs="poly" title="Любое число точек, от трёх; Enter или «Готово» замыкает">Ломаная</button></div>
+            <div class="mk-row" id="mmDirBox"><span>растёт</span><select id="mmDir"><option value="up">снизу вверх</option><option value="down">сверху вниз</option><option value="right">слева направо</option><option value="left">справа налево</option></select></div>
+            <div class="mk-row" id="mmRodBox" hidden><span>радиус</span><input type="range" id="mmRodR" min="3" max="30" step="1" value="17" /><em id="mmRodRv">17 %</em></div>
+          </div>
+
+          <div id="mmPlcBox" hidden><div class="mk-h">В ПЛК</div><div id="mmPlc"></div></div>
+
+          <div class="mk-h">Размечено <em>щелчок — править</em></div>
+          <div class="mk-list" id="mmList"></div>
         </div>
-        <div class="motion-mark__gauge" id="mmBelt" hidden>
-          <label class="net-hint">клеток поперёк <input type="number" id="mmBeltCols" min="2" max="40" value="12" /></label>
-          <label class="net-hint">вдоль <input type="number" id="mmBeltRows" min="2" max="40" value="16" /></label>
-        </div>
-        <div class="motion-mark__gauge" id="mmGauge" hidden>
-          <div class="sh-seg"><button type="button" data-ggk="tube" title="Уровень виден цветом: от начала шкалы «заполнено», дальше «пусто» — магнитный указатель, стекло">Столбик</button><button type="button" data-ggk="gate" title="Неподвижная линейка и цветной указатель, который ходит рядом (шибер)">Стрелка</button></div>
-          <label class="net-hint" id="mmDirBox">растёт <select id="mmDir"><option value="up">снизу вверх</option><option value="down">сверху вниз</option><option value="right">слева направо</option><option value="left">справа налево</option></select></label>
-        </div>
-        <div class="motion-mark__stage" id="mmStage"><div class="motion-mark__frame"><img id="mmImg" alt="Кадр камеры" /><canvas id="mmCanvas"></canvas></div><canvas id="mmLoupe" class="motion-mark__loupe" hidden></canvas></div>
-        <p class="net-hint" id="mmHint">Кликайте по углам зоны. ПКМ — убрать точку. «Замкнуть» или Enter — готово (минимум 3 точки).</p>
-        <label class="net-hint motion-mark__rod" id="mmRodBox" hidden>Радиус окружности
-          <input type="range" id="mmRodR" min="3" max="30" step="1" value="17" style="flex:1" />
-          <span id="mmRodRv">17 %</span>
-        </label>
-        <div class="motion-mark__form" id="mmForm" hidden>
-          <label>Название <input type="text" id="mmName" placeholder="Лента 1" /></label>
-          <label>Тип <select id="mmType"><option value="motion">motion — движется (датчик вращения)</option><option value="presence">presence — жом идёт (низкий поток)</option></select></label>
-          <label>Метрика <select id="mmMetric"><option value="diff">diff — разность кадров</option><option value="flow">flow — оптический поток</option></select></label>
+        <div class="mk-main">
+          <div class="motion-mark__stage" id="mmStage"><img id="mmImg" alt="Кадр камеры" /><canvas id="mmCanvas"></canvas><canvas id="mmLoupe" class="motion-mark__loupe" hidden></canvas></div>
+          <p class="net-hint" id="mmHint"></p>
+          <div class="mk-live" id="mmLive" hidden></div>
+          <div class="mk-result"><span class="net-hint">В ПЛК и тренды:</span><span id="mmResult"></span></div>
         </div>
       </div>
       <div class="network-modal__footer">
+        <button type="button" class="btn-secondary" id="mmDel" hidden>Удалить</button>
+        <span class="mk-need" id="mmNeed"></span>
+        <button type="button" class="btn-secondary" id="mmCopy" hidden>Копировать зону</button>
         <button type="button" class="btn-secondary" id="mmUndo">Убрать точку</button>
         <button type="button" class="btn-secondary" id="mmCancel">Отмена (Esc)</button>
         <button type="button" class="btn-primary" id="mmClose" disabled>Замкнуть (Enter)</button>
@@ -585,6 +632,7 @@
   <script src="/static/js/multi/18-juice.js"></script>
   <script src="/static/js/multi/19-gauge.js"></script>
   <script src="/static/js/multi/20-zone-bright.js"></script>
+  <script src="/static/js/multi/21-zone-color-learn.js"></script>
   <script src="/static/js/multi/22-videorec.js"></script>
   <script src="/static/js/multi/23-sound.js"></script>
   <script src="/static/js/multi/24-voice.js"></script>
@@ -592,6 +640,7 @@
   <script src="/static/js/multi/25-wall.js"></script>
   <script src="/static/js/multi/26-panels.js"></script>
   <script src="/static/js/multi/27-belt.js"></script>
+  <script src="/static/js/multi/28-mark.js"></script>
   <script src="/static/js/multi/12-autostart.js"></script>
   <script src="/static/js/multi/13-journal.js"></script>
   <script src="/static/js/multi/14-update.js"></script>

@@ -115,6 +115,7 @@
   // плашка «Началась варка — перейти в Автомат?» (видна, пока сервер держит manual_confirm; показ — в pollOnce)
   function wireAutoConfirm() {
     const answer = async (yes) => {
+      if (yes && !window.confirm("Вы точно готовы сменить режим на микроскопе?")) return;      // переход в Автомат запускает цикл: без подтверждения не отправляем
       try {
         await api("/api/micro/" + (yes ? "confirm_auto" : "decline_auto"));
         if (yes) { const mt = $("manualToggle"); if (mt) mt.checked = false; }

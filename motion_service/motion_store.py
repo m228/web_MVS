@@ -7,6 +7,8 @@
   stat     — корзина 10 с на зону (cam, key, zone) → n, Σflow, min, max, Σdiff, min, max        — навсегда (на порядок меньше сырого)
   rec_run  — один запуск записи камеры (t0 … t1; t1 пусто — идёт); rec — строка на кадр (cam, ts в мс) → alive, status;
   rec_zone — значения зон кадра                                                                 — «сырое», хранится keep_days
+  rec_x    — добавка к кадру у части зон: признак rough / empty и цвет; rec_run_x — какие это колонки у запуска. Отдельными таблицами,
+             чтобы прежняя версия программы (откат обновления) продолжала писать в ту же базу
   shot     — сводка снимков «в один момент» (по строке на зону)                                 — навсегда (JPEG — файлами, чистятся отдельно)
 
 Запись идёт пачками: add_* кладёт строки в память, flush() пишет их одной транзакцией (раз в FLUSH_S и по сбою). Соединение одно на
@@ -125,6 +127,9 @@ class MotionStore:
             CREATE TABLE IF NOT EXISTS rec_zone (cam INTEGER NOT NULL, ts INTEGER NOT NULL, zone INTEGER NOT NULL, flow INTEGER NOT NULL,
                 diff INTEGER NOT NULL, bit INTEGER NOT NULL, tex REAL, lum REAL, rel REAL, fill INTEGER,
                 PRIMARY KEY (cam, ts, zone)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS rec_x (cam INTEGER NOT NULL, ts INTEGER NOT NULL, zone INTEGER NOT NULL, alt REAL, col REAL,
+                cbit INTEGER, PRIMARY KEY (cam, ts, zone)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS rec_run_x (run INTEGER PRIMARY KEY, cols TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS shot (ts INTEGER NOT NULL, cam INTEGER NOT NULL, zone INTEGER NOT NULL, connected INTEGER, alive INTEGER,
                 status INTEGER, fps REAL, flow REAL, diff REAL, bit REAL, photo INTEGER, PRIMARY KEY (ts, cam, zone)) WITHOUT ROWID;
         """)
@@ -136,6 +141,7 @@ class MotionStore:
         self._st: list = []
         self._rc: list = []
         self._rz: list = []
+        self._rx: list = []
         self._rec_last: dict = {}
         self._flushed = 0.0
         self._closed = False
@@ -190,19 +196,21 @@ class MotionStore:
                     c.executemany("INSERT OR REPLACE INTO rec VALUES (?,?,?,?)", self._rc)
                 if self._rz:
                     c.executemany("INSERT OR REPLACE INTO rec_zone VALUES (?,?,?,?,?,?,?,?,?,?)", self._rz)
+                if self._rx:
+                    c.executemany("INSERT OR REPLACE INTO rec_x VALUES (?,?,?,?,?,?)", self._rx)
                 c.commit()
             except sqlite3.Error:
                 try:
                     c.rollback()
                 except sqlite3.Error:
                     pass
-                for name in ("_tr", "_tp", "_sd", "_st", "_rc", "_rz"):    # диск не принимает — держим хвост в памяти, но не бесконечно
+                for name in ("_tr", "_tp", "_sd", "_st", "_rc", "_rz", "_rx"):    # диск не принимает — держим хвост в памяти, но не бесконечно
                     buf = getattr(self, name)
                     if len(buf) > MAX_BUF:
                         log.warning("буфер %s переполнен (диск не пишется): отбрасываю старые строки", name[1:])
                         del buf[:len(buf) - MAX_BUF]
                 raise
-            self._tr, self._tp, self._sd, self._st, self._rc, self._rz = [], [], [], [], [], []
+            self._tr, self._tp, self._sd, self._st, self._rc, self._rz, self._rx = [], [], [], [], [], [], []
 
     def close(self) -> None:
         with self._lock:
@@ -350,13 +358,16 @@ class MotionStore:
         return out
 
     # ───────────── записи по кадрам ─────────────
-    def rec_start(self, cam: str, zone_ids: list, fill_ids: set, t: float) -> int:
+    def rec_start(self, cam: str, zone_ids: list, fill_ids: set, t: float, extra: Optional[dict] = None) -> int:
+        """extra = {зона: ["rough" | "empty", "color"]} — добавочные колонки этого запуска."""
         with self._lock:
             c = self._id(cam)
             self.flush()
             self._c.execute("UPDATE rec_run SET t1=? WHERE cam=? AND t1 IS NULL", (t, c))
             rid = self._c.execute("INSERT INTO rec_run (cam, t0, zones, fill) VALUES (?,?,?,?)",
                                   (c, t, json.dumps(list(zone_ids)), json.dumps(sorted(fill_ids)))).lastrowid
+            if extra:
+                self._c.execute("INSERT OR REPLACE INTO rec_run_x VALUES (?,?)", (rid, json.dumps(extra)))
             self._c.commit()
             return rid
 
@@ -369,7 +380,7 @@ class MotionStore:
             self._c.commit()
 
     def rec_add(self, cam: str, ts: float, alive: Optional[int], status: str, zones: dict) -> None:
-        """Строка кадра. zones = {зона: {flow, diff, bit[, tex, lum, rel, fill]}} (у события пусто)."""
+        """Строка кадра. zones = {зона: {flow, diff, bit[, tex, lum, rel, fill][, alt, col, cbit]}} (у события пусто)."""
         with self._lock:
             c = self._id(cam)
             ms = max(int(round(ts * 1000)), self._rec_last.get(c, 0) + 1)     # одна камера — одно время на строку
@@ -378,15 +389,19 @@ class MotionStore:
             for zid, z in zones.items():
                 self._rz.append((c, ms, self._id(zid), _q(z.get("flow", 0)), _q(z.get("diff", 0)), int(z.get("bit", 0)),
                                  z.get("tex"), z.get("lum"), z.get("rel"), None if z.get("fill") is None else int(z["fill"])))
+                if "alt" in z or "col" in z:
+                    self._rx.append((c, ms, self._id(zid), z.get("alt"), z.get("col"), None if z.get("cbit") is None else int(z["cbit"])))
 
     def runs(self, since: float = 0.0) -> list:
-        """Запуски записи, которые шли после since: [{id, cam, t0, t1, zones, fill}], по камере и времени."""
+        """Запуски записи, которые шли после since: [{id, cam, t0, t1, zones, fill, extra}], по камере и времени."""
         with self._lock:
             self.flush()
             out = []
-            for rid, c, t0, t1, zs, fl in self._c.execute(
-                    "SELECT id, cam, t0, t1, zones, fill FROM rec_run WHERE COALESCE(t1, ?) >= ? ORDER BY cam, t0", (time.time(), since)):
-                out.append({"id": rid, "cam": self._name(c), "t0": t0, "t1": t1, "zones": json.loads(zs), "fill": set(json.loads(fl))})
+            for rid, c, t0, t1, zs, fl, ex in self._c.execute(
+                    "SELECT id, cam, t0, t1, zones, fill, cols FROM rec_run LEFT JOIN rec_run_x ON run=id WHERE COALESCE(t1, ?) >= ? "
+                    "ORDER BY cam, t0", (time.time(), since)).fetchall():
+                out.append({"id": rid, "cam": self._name(c), "t0": t0, "t1": t1, "zones": json.loads(zs), "fill": set(json.loads(fl)),
+                            "extra": json.loads(ex) if ex else {}})
             return out
 
     def _span(self, run: dict, since: float = 0.0) -> tuple:
@@ -430,7 +445,7 @@ class MotionStore:
         return dict(sorted(out.items(), key=lambda kv: order.get(kv[0], 99)))
 
     def write_run_csv(self, run: dict, out, since: float = 0.0) -> int:
-        """CSV запуска в прежнем виде: time;<зона>_flow;_diff;_bit[;_tex;_lum;_rel;_fill];alive;status — «;». Пишет строками в out
+        """CSV запуска: time;<зона>_flow;_diff;_bit[;_tex;_lum;_rel;_fill][;_rough|_empty][;_color;_color_bit];alive;status — «;». Пишет строками в out
         (текстовый поток) — запись за недели в память целиком не собирается. -> сколько строк."""
         with self._lock:
             self.flush()
@@ -444,11 +459,14 @@ class MotionStore:
             head += ["%s_flow" % z, "%s_diff" % z, "%s_bit" % z]
             if z in run["fill"]:
                 head += ["%s_tex" % z, "%s_lum" % z, "%s_rel" % z, "%s_fill" % z]
+            for col in run.get("extra", {}).get(z, ()):
+                head += ["%s_color" % z, "%s_color_bit" % z] if col == "color" else ["%s_%s" % (z, col)]
         w.writerow(head + ["alive", "status"])
         n = 0
         db = sqlite3.connect(str(self.path), timeout=30)
         try:
-            zrows = db.execute("SELECT ts, zone, flow, diff, bit, tex, lum, rel, fill FROM rec_zone WHERE cam=? AND ts>=? AND ts<? ORDER BY ts",
+            zrows = db.execute("SELECT z.ts, z.zone, z.flow, z.diff, z.bit, z.tex, z.lum, z.rel, z.fill, x.alt, x.col, x.cbit FROM rec_zone z "
+                               "LEFT JOIN rec_x x ON x.cam=z.cam AND x.ts=z.ts AND x.zone=z.zone WHERE z.cam=? AND z.ts>=? AND z.ts<? ORDER BY z.ts",
                                (c, lo, hi))
             pend = zrows.fetchone()
             for ms, alive, st in db.execute("SELECT r.ts, r.alive, n.name FROM rec r JOIN names n ON n.id=r.status "
@@ -464,6 +482,9 @@ class MotionStore:
                     row += ["", "", ""] if p is None else [_f(p[2]), _f(p[3]), p[4]]
                     if z in run["fill"]:
                         row += ["", "", "", ""] if p is None else ["" if v is None else v for v in (p[5], p[6], p[7], p[8])]
+                    for col in run.get("extra", {}).get(z, ()):
+                        vals = (None, None) if p is None and col == "color" else (None,) if p is None else (p[10], p[11]) if col == "color" else (p[9],)
+                        row += ["" if v is None else v for v in vals]
                 w.writerow(row + ["" if alive is None else alive, st])
                 n += 1
         finally:
@@ -501,7 +522,7 @@ class MotionStore:
             cams = [r[0] for r in self._c.execute("SELECT id FROM names").fetchall()]
         n = 0
         for c in cams:
-            for table, unit in (("trend", 10), ("tip", 1), ("sound", 1), ("rec", 1000), ("rec_zone", 1000)):
+            for table, unit in (("trend", 10), ("tip", 1), ("sound", 1), ("rec", 1000), ("rec_zone", 1000), ("rec_x", 1000)):
                 cut = int(edge * unit)
                 step = PURGE_CHUNK_S * unit
                 while True:
@@ -511,10 +532,11 @@ class MotionStore:
                             break
                         done = self._c.execute("DELETE FROM %s WHERE cam=? AND ts<?" % table, (c, min(cut, lo + step))).rowcount
                         self._c.commit()
-                        if table != "rec_zone":
+                        if table not in ("rec_zone", "rec_x"):
                             n += done
         with self._lock:
             self._c.execute("DELETE FROM rec_run WHERE t1 IS NOT NULL AND t1<?", (edge,))
+            self._c.execute("DELETE FROM rec_run_x WHERE run NOT IN (SELECT id FROM rec_run)")
             self._c.commit()
             if n and vacuum_pages:
                 self._c.execute("PRAGMA incremental_vacuum(%d)" % int(vacuum_pages)).fetchall()      # пока не выберем строки — страницы не освобождаются

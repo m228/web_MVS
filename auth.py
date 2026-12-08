@@ -1,12 +1,14 @@
-"""Режимы «Опер» и «КИП» (наладчик): кто что может в интерфейсе и в API.
+"""Режимы «Оператор» и «КИП» (наладчик): кто что может в интерфейсе и в API.
 
-* Режим хранится на сервере, привязан к cookie браузера: вошёл КИП в одном браузере, остальные остаются «Опер».
-  Состояние только в памяти: перезапуск приложения (в том числе после обновления) сбрасывает всех в «Опер».
+* Режим хранится на сервере, привязан к cookie браузера: вошёл КИП в одном браузере, остальные остаются «Оператор».
+  Состояние только в памяти: перезапуск приложения (в том числе после обновления) сбрасывает всех в «Оператор».
 * Пароль один на все заводы, в коде только его SHA-256 (слово в репозитории не читается).
 * N неверных вводов подряд с одного адреса: пауза и событие `alert` через sysmon (уйдёт в Telegram, если мониторинг настроен).
 * Таймаут КИП считается по реальным действиям (/api/auth/ping от кликов и ввода), фоновые запросы его не продлевают.
-* Middleware: запросы с cookie браузера в режиме «Опер» проверяются по списку разрешённого (запрещено всё, что не разрешено).
-  Запросы БЕЗ cookie (службы, curl) не ограничиваются: защита от случайных нажатий, не от взлома.
+* Middleware: запросы с cookie браузера в режиме «Оператор» проверяются по списку разрешённого (запрещено всё, что не разрешено).
+  Запрос БЕЗ cookie — «служба» (crash_guard, update.ps1, самопроверка), только если он пришёл с 127.0.0.1 / ::1 и без заголовков
+  браузера (Origin, Referer, Sec-Fetch-*, Cookie): такой не ограничивается. Любой другой без cookie (чужой ПК, curl с другого адреса,
+  fetch без cookie) — Оператор. Это защита от случайных нажатий, не от взлома.
   Режим работы middleware: off (ничего) / log (пишет, что оператор вызвал закрытое, но пропускает) / enforce (403).
 """
 import hashlib
@@ -18,15 +20,18 @@ import threading
 import time
 from contextvars import ContextVar
 from http.cookies import SimpleCookie
+from urllib.parse import parse_qs
 
 from paths import DATA_DIR
 
 PASSWORD_SHA256 = "a1a5936d3b0f8a69fd62c91ed9990d3bd414c5e78c603e2837c65c9f46a93eb8"
 COOKIE = "mvs_auth"
 SETTINGS_PATH = DATA_DIR / "auth_settings.json"
+_DENIED_MAX = 500
+_DENIED_SAVE_S = 30                              # новые адреса пишем сразу, счётчики — не чаще раза в 30 с
 
 DEFAULTS = {
-    "timeout_min": 5,       # через сколько минут без действий КИП возвращается в «Опер»
+    "timeout_min": 5,       # через сколько минут без действий КИП возвращается в «Оператор»
     "never": False,         # «не выходить сам»
     "max_fails": 5,         # неверных вводов подряд до паузы и сообщения
     "lock_s": 60,           # пауза после этого
@@ -36,7 +41,7 @@ MODES = ("off", "log", "enforce")
 _LIMITS = {"timeout_min": (1, 720), "max_fails": (3, 20), "lock_s": (10, 3600)}
 _MAX_SESSIONS = 200
 
-# --- что можно «Опер»: (методы, регулярка пути, только_без_query). Всё, чего тут нет, для оператора закрыто. ---
+# --- что можно «Оператор»: (методы, регулярка пути, только_без_query). Всё, чего тут нет, для оператора закрыто. ---
 # Путь без query считается безопасным чтением; GET с query у части ручек МЕНЯЕТ настройки (например /api/micro/settings?x=1),
 # поэтому такие ручки разрешены только без параметров.
 _R = [
@@ -49,19 +54,27 @@ _R = [
     ("GET", r"/api/update/(check|state)", False),
     ("GET", r"/api/ui/layout", False),
     ("GET", r"/api/autostart/status", False),
-    ("GET", r"/api/multi/(config|layout|autostart)", True),
+    ("GET", r"/api/multi/config", True),
+    ("GET", r"/api/multi/(layout|autostart)", False),                        # раскладка и автостарт /multi: пишут только свой ключ конфига, параметры нужны
+    ("PUT", r"/api/ui/layout", False),                                       # порядок блоков главной: пишет только ui_store
     ("GET", r"/api/cam/(events|report|shot)", False),
     ("GET", r"/api/micro/(telemetry|status|enabled|mode_log)", False),
     ("GET", r"/api/micro/(settings|recipe)", True),
+    ("GET", r"/api/micro/(confirm_auto|decline_auto)", True),               # «Началась варка — перейти в Автомат?»: интерфейс спрашивает подтверждение до запроса
     ("GET", r"/api/cv/(health|last|prev|samples|result|thumb|objects|overlay|trend|trend/days|trend/export|boils|report|report\.csv"
-            r"|compare|compare/around|compare/boil|others/report|anomaly/live|recompute_state|boil-zips|boil-zips/file|changes|probe_sieve|export_frame)", False),
+            r"|compare|compare/around|compare/boil|others/report|anomaly/live|recompute_state|boil-zips|boil-zips/file|changes|probe_sieve)", False),
     ("GET", r"/api/motion/(health|config|state|snapshot|history|stats|visibility|loss_map|camera_state|shafts_live|shafts_history|shafts_stats"
             r"|level_shot|level_shots|rod_mask|logs)", False),
+    ("GET", r"/api/trainer/.+", False),             # тренажёр: учебный движок и наборы, настоящие камеры и ПЛК он не трогает
+    ("POST", r"/api/trainer/.+", False),
+    ("PUT", r"/api/trainer/motion/config", False),
     ("GET", r"/api/level/health", False),
     ("GET", r"/api/voice/(health|state|events|history|report|report\.csv|events\.csv)", False),
     ("GET", r"/api/video/(health|boils|job|files|file)", False),
     ("GET", r"/api/rtsp/(attach|stream|snapshot|preview|stream_state|metrics|close_stream|close_stream_force|saved|status_video_photo)", False),
     ("GET", r"/api/rtsp/(light_state|capabilities)", False),
+    # показ GigE в /multi; закрыть остановку потока нельзя: страница при выходе зовёт close_stream_force. save=1 (сохранить параметры камеры) см. oper_allowed
+    ("GET", r"/api/camera/(stream|stream_state|metrics|status_video_photo|close_stream|close_stream_force)", False),
 ]
 _RULES = [(m, re.compile(p), noq) for m, p, noq in _R]
 
@@ -81,8 +94,30 @@ def oper_allowed(method: str, path: str, query: str = "") -> bool:
         return True
     for m, rx, noq in _RULES:
         if method == m and rx.fullmatch(path):
-            return not (noq and query)
+            if noq and query:
+                return False
+            if path == "/api/camera/stream" and _saves_camera(query):       # /multi сам шлёт сохранённые настройки, но «сохранить» (save=1) — только КИП
+                return False
+            return True
     return False
+
+
+def _saves_camera(query: str) -> bool:
+    return any(v.strip() not in ("", "0") for v in parse_qs(query or "", keep_blank_values=True).get("save", []))
+
+
+_LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
+def is_service(scope) -> bool:
+    """Служба на этом же ПК: адрес-петля и ни одного заголовка браузера. Адрес берём из сокета (scope["client"]), не из X-Forwarded-For."""
+    client = scope.get("client")
+    if not client or client[0] not in _LOOPBACK:
+        return False
+    for k, _ in scope.get("headers") or []:
+        if k in (b"origin", b"referer", b"cookie") or k.startswith(b"sec-fetch-"):
+            return False
+    return True
 
 
 def _hash(password: str) -> str:
@@ -90,8 +125,9 @@ def _hash(password: str) -> str:
 
 
 class Auth:
-    def __init__(self, settings_path=SETTINGS_PATH, report_fn=None, clock=time.monotonic, log_fn=None):
+    def __init__(self, settings_path=SETTINGS_PATH, report_fn=None, clock=time.monotonic, log_fn=None, denied_path=None):
         self._path = settings_path
+        self._denied_path = denied_path or settings_path.with_name("auth_denied.json")      # журнал закрытого лежит рядом и переживает перезапуск
         self._report = report_fn
         self._clock = clock
         self._log = log_fn
@@ -99,8 +135,10 @@ class Auth:
         self._kips: dict = {}            # токен -> время последнего действия (монотонное)
         self._fails: dict = {}           # адрес -> [неверных подряд, до какого времени пауза]
         self._denied: dict = {}          # "GET /api/x" -> [сколько раз, время последнего (unix)]
+        self._denied_saved = 0.0         # когда журнал закрытого последний раз писали на диск
         self._cfg = dict(DEFAULTS)
         self._load()
+        self._load_denied()
 
     # ---------- настройки ----------
     def _load(self) -> None:
@@ -149,19 +187,33 @@ class Auth:
             except Exception:
                 pass
 
+    def _event(self, text: str, data: dict) -> None:
+        """Вход/выход КИП: в журнал приложения и на сервер мониторинга событием уровня medium (только панель и журнал, без Telegram)."""
+        self._say(text)
+        if self._report:
+            try:
+                self._report("auth", "medium", text, data)
+            except Exception:                            # мониторинг не обязателен
+                pass
+
     # ---------- роль ----------
     def role(self, token) -> str:
         """kip, если токен вошёл и не просрочен; иначе oper."""
         if not token:
             return "oper"
+        expired = False
         with self._lock:
             last = self._kips.get(token)
             if last is None:
                 return "oper"
             if not self._cfg["never"] and self._clock() - last > self._cfg["timeout_min"] * 60:
                 self._kips.pop(token, None)
-                return "oper"
-            return "kip"
+                expired = True
+            else:
+                return "kip"
+        if expired:
+            self._event("Автовыход КИП (%d мин без действий)" % self._cfg["timeout_min"], {"why": "timeout"})
+        return "oper"
 
     def view(self, token) -> str:
         """Что показывать в интерфейсе: при выключенном режиме (off) всё, как раньше."""
@@ -184,7 +236,9 @@ class Auth:
 
     def logout(self, token) -> None:
         with self._lock:
-            self._kips.pop(token, None)
+            was = self._kips.pop(token, None) is not None
+        if was:
+            self._event("Выход КИП", {"why": "logout"})
 
     # ---------- вход ----------
     def lock_left(self, ip: str) -> int:
@@ -203,7 +257,7 @@ class Auth:
                 if len(self._kips) >= _MAX_SESSIONS:
                     self._kips.pop(min(self._kips, key=self._kips.get), None)
                 self._kips[token] = self._clock()
-            self._say("Вход КИП с %s" % ip)
+            self._event("Вход КИП с %s" % ip, {"ip": ip, "why": "login"})
             return True, None, 0
         alert = None
         with self._lock:
@@ -234,12 +288,36 @@ class Auth:
     def note_denied(self, method: str, path: str) -> None:
         key = "%s %s" % (method, _NORM_ID.sub("/{n}", path))
         with self._lock:
+            if key not in self._denied and len(self._denied) >= _DENIED_MAX:        # сканер с тысячей адресов не раздует файл
+                return
             rec = self._denied.setdefault(key, [0, 0.0])
             first = rec[0] == 0
             rec[0] += 1
             rec[1] = time.time()
+            save = first or time.time() - self._denied_saved > _DENIED_SAVE_S
         if first:
             self._say("Оператору закрыто: %s" % key, "info")
+        if save:
+            self._save_denied()
+
+    def _load_denied(self) -> None:
+        try:
+            data = json.loads(self._denied_path.read_text(encoding="utf-8"))
+            for k, v in list(data.items())[:_DENIED_MAX]:
+                self._denied[str(k)] = [int(v[0]), float(v[1])]
+        except Exception:
+            self._denied = {}
+
+    def _save_denied(self) -> None:
+        with self._lock:
+            snap = {k: list(v) for k, v in self._denied.items()}
+            self._denied_saved = time.time()
+        try:
+            tmp = self._denied_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self._denied_path)
+        except OSError as e:
+            self._say("Журнал закрытого не записался: %s" % e, "warn")
 
     def denied(self) -> list:
         with self._lock:
@@ -313,8 +391,9 @@ class AuthMiddleware:
             token = None
         VIEW.set(self.auth.view(token))
         mode = self.auth.mode()
-        # token is None: служба или самый первый запрос браузера; ограничиваем только тех, у кого cookie
-        if mode != "off" and (token is not None or (is_page and method == "GET")) and self.auth.role(token) == "oper":
+        # без cookie не ограничиваем только службу (петля 127.0.0.1 и без заголовков браузера); первый заход браузера на страницу и всё остальное — Оператор
+        service = token is None and not (is_page and method == "GET") and is_service(scope)
+        if mode != "off" and not service and self.auth.role(token) == "oper":
             query = (scope.get("query_string") or b"").decode("latin-1")
             if not oper_allowed(method, path, query):
                 self.auth.note_denied(method, path)

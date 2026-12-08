@@ -7,6 +7,7 @@
   <link rel="icon" href="/static/icon/maxvision.svg" />
   <link rel="stylesheet" href="/static/style.css" />
   <link rel="stylesheet" href="/static/brand.css" />
+  <link rel="stylesheet" href="/static/hints.css" />
   <script src="/static/js/logger.js"></script>
   <script src="/static/js/theme.js"></script>
   <script src="/static/js/brand.js" defer></script>
@@ -31,6 +32,7 @@
               <span id="plcConn" class="micro-conn-txt">ПЛК…</span>
             </span>
             <span class="micro-hero__utils">
+              <button type="button" id="hintsBtn" class="hint-btn" aria-pressed="false" title="Подсказки по странице: наведи на кружок или блок (клавиша «?»)"><span class="hint-btn__ico" aria-hidden="true">?</span>Подсказки</button>
               <label class="micro-check micro-hero__util" title="После перезапуска ПК приложение само откроет микроскоп, подключит камеру и включит «Автомат» (цикл продолжится).">
                 <input type="checkbox" id="cycleAutostartToggle" />
                 <span class="micro-check__text">Автостарт цикла</span>
@@ -985,7 +987,7 @@
                       </span>
                     </span></span><em data-v="m1.fines">—</em><em data-v="m2.fines">—</em><em data-v="m3.fines">—</em><em data-v="avg.fines">—</em><em data-v="area.fines">—</em>
                 </div>
-                <div class="micro-vol__cols">
+                <div data-kip class="micro-vol__cols">
                   <div class="micro-vol__main">
                 <div class="micro-phase" hidden>
                   <div class="micro-phase__title"><span>Фазы варки: порог муки и сита</span>
@@ -1083,10 +1085,12 @@
                     <button type="button" class="micro-trend__btn" id="cvTrendBoilNewer" title="Более новая варка">›</button>
                   </span>
                   <button type="button" class="micro-trend__btn micro-trend__btn--text" id="cvTrendStyleBtn" title="Цвет и толщина линий по сериям (сохраняется в конфиге)">Вид</button>
+                  <button type="button" class="micro-trend__btn micro-trend__btn--text" id="cvTrendTipBtn" title="Какие поля показывать в подсказке над точкой">⚙</button>
                   <button type="button" class="micro-trend__btn micro-trend__btn--text" id="cvTrendCsv" title="Скачать все пробы в CSV (рассев, причины брака, режим варки) — для разбора и обучения. Shift+клик — только выбранный день">CSV</button>
                   <span class="micro-trend__span" id="cvTrendSpan">—</span>
                 </div>
                 <div class="micro-tstyle" id="cvTrendStylePanel" hidden></div>
+                <div class="micro-tstyle" id="cvTrendTipPanel" hidden></div>
                 <div class="micro-trend__row">
                   <!-- серии столбиком: строка = серия; включена — подсвечена; справа значение под курсором -->
                   <div class="micro-trend__rows" id="cvSeries">
@@ -1362,6 +1366,7 @@
       <script src="/static/js/microscope/07-video.js"></script>
       <script src="/static/js/microscope/08-compare.js"></script>
       <script src="/static/js/microscope/04-init.js"></script>
+      <script src="/static/js/hints.js" data-page="microscope" defer></script>
     </main>
   </div>
 </body>

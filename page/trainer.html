@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Тренажёр — MaxVision</title>
+  <link rel="icon" href="/static/icon/maxvision.svg" />
+  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/brand.css" />
+  <link rel="stylesheet" href="/static/trainer.css" />
+  <script src="/static/js/theme.js"></script>
+  <script src="/static/js/brand.js" defer></script>
+  <script src="/static/js/cursor.js" defer></script>
+</head>
+<body class="tr-menu">
+  <div class="layout">
+   <main class="content">
+    <div class="app-shell">
+    <header class="topbar mv-topbar" data-brand></header>
+    <section class="card page-hero">
+      <div class="page-hero__content">
+        <p class="page-hero__eyebrow">Обучение</p>
+        <h1 class="page-hero__title">Тренажёр</h1>
+        <p class="page-hero__subtitle">Учимся на записях с завода. Настоящие камеры, настройки и ПЛК тренажёр не трогает.</p>
+      </div>
+      <div class="page-hero__actions"><a href="/multi" class="btn btn-secondary">К мультипросмотру</a></div>
+    </section>
+    <div class="tr-pack card">
+      <div class="tr-pack__row">
+        <b>Учебный набор</b><span id="packState">проверяю…</span><span class="tr-sp"></span>
+        <button type="button" id="packAll" class="btn btn-primary tr-btn" hidden>Скачать всё</button>
+        <label>Загрузить zip<input type="file" id="packFile" accept=".zip" /></label>
+      </div>
+      <div class="tr-pack__bar" id="packBar" hidden><i></i><span></span></div>
+      <p class="tr-pack__err" id="packErr" hidden></p>
+    </div>
+    <div id="lessons" class="tm-cols"></div>
+    </div>
+   </main>
+  </div>
+  <script src="/static/js/trainer/lessons.js"></script>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      let ready = {}, lessons = {}, canGet = false, busy = false, timer = 0;
+      const mb = (n) => (n / 1048576 >= 10 ? Math.round(n / 1048576) : (n / 1048576).toFixed(1)) + ' МБ';
+      const ICONS = {
+        shapes: '<circle cx="7" cy="7" r="4"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><path d="M12 21l-5-8-5 8z" transform="translate(2 0)"/><path d="M15 15h6v6h-6z" opacity=".0"/>',
+        forms: '<path d="M4 18l4-11 8 3 4 8z"/><circle cx="4" cy="18" r="1.6"/><circle cx="8" cy="7" r="1.6"/><circle cx="16" cy="10" r="1.6"/><circle cx="20" cy="18" r="1.6"/>',
+        zone: '<rect x="3" y="5" width="18" height="14" rx="2" stroke-dasharray="3 2.5"/><path d="M8 12h8M13 9l3 3-3 3"/>',
+        kiln: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.5 1 2 1.5 2.2C10 8 11 5.5 12 3z"/><path d="M5 21h14"/>',
+        juice: '<path d="M6 4h12l-1.4 15a2 2 0 0 1-2 1.8H9.400a2 2 0 0 1-2-1.800z"/><path d="M6.600 11h10.800"/><path d="M13 4l2-2"/>',
+        shafts: '<path d="M3 8h18M3 16h18"/><path d="M7 5v6M7 13v6M17 5v6M17 13v6"/><path d="M10.500 12a1.500 1.500 0 1 0 3 0 1.500 1.500 0 1 0-3 0"/>',
+        gauge: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 12h16"/><path d="M12 7v10M9.500 14.500L12 17l2.500-2.500"/><path d="M16 6h2M16 9h2" opacity=".8"/>',
+        belt: '<rect x="2" y="8" width="20" height="8" rx="4"/><circle cx="6" cy="12" r="1.600"/><circle cx="18" cy="12" r="1.600"/><path d="M9 5h6M12 3v2"/>',
+        glass: '<rect x="9" y="3" width="6" height="18" rx="3"/><path d="M9 13h6"/><path d="M5 8h2M5 12h2M5 16h2M17 8h2M17 12h2M17 16h2" opacity=".8"/>',
+        micro: '<path d="M9 3l5 3-3 5-5-3z"/><path d="M13 9l2 4"/><path d="M7 21h10M12 21v-3"/><path d="M8 17a6 6 0 0 0 9-5"/>',
+        exam: '<path d="M9 4h6l1 2h3v15H5V6h3z"/><path d="M8.500 13.500l2.500 2.500 4.500-5"/>'
+      };
+      const icon = (id) => '<span class="tm-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[id] || ICONS.exam) + '</svg></span>';
+      // кнопка раздела: подпись, замок (requires), «скачать» — всё как у обычной карточки; part — приставка у склеенных разделов («Часть 1»)
+      function button(s, part) {
+        const L = lessons[s.id], need = L && L.need > 0, done = localStorage.getItem('mvs_trainer_done_' + s.id);
+        const rd = s.id in ready ? ready[s.id] : s.joinTo ? ready[s.joinTo] : false;       // склеенная часть без своей записи в статусе берёт готовность родителя
+        const get = s.ready && !rd && canGet && need;
+        const need1 = s.requires ? window.TRAINER_SECTIONS.find((x) => x.id === s.requires) : null;
+        const locked = !!(s.ready && need1 && !localStorage.getItem('mvs_trainer_done_' + need1.id));
+        const pre = part ? part + ' · ' : '';
+        const label = locked ? '🔒 ' + (part || '') + (part ? ' · ' : '') + 'сначала ' + (part ? 'часть 1' : need1.title) : !s.ready ? 'Скоро' : rd ? pre + (done ? 'Пройти ещё раз' : 'Начать') : get ? pre + 'Скачать · ' + mb(L.need) : pre + 'нет роликов';
+        const off = !((s.ready && !locked && (rd || get) && !busy));
+        return '<button type="button" data-id="' + s.id + '" data-act="' + (get ? 'get' : 'start') + '" class="btn ' + (s.ready ? 'btn-primary' : 'btn-secondary') + '"' + (off ? ' disabled' : '') + '>' + label + '</button>';
+      }
+      // два раздела одной карточкой (joinTo): заголовок группы и две кнопки в ряд
+      function joined(s, t, num) {
+        const d1 = localStorage.getItem('mvs_trainer_done_' + s.id), d2 = localStorage.getItem('mvs_trainer_done_' + t.id);
+        const locked = !!(t.ready && s.ready && !d1);
+        return '<section class="tm-item' + (s.ready ? '' : ' is-soon') + '">' + icon(s.id.replace(/\d+$/, '')) + '<h2><span class="tm-num">' + num + '</span>' + (s.group || s.title) + (d1 && d2 ? ' <span class="tm-done">✓ пройден</span>' : '') +
+          '</h2><p>' + s.note + ' ' + t.note + '</p><div class="tm-btns">' + button(s, 'Часть 1') + button(t, 'Часть 2') + '</div></section>';
+      }
+      function card(s, num) {
+        const done = localStorage.getItem('mvs_trainer_done_' + s.id);
+        const L = lessons[s.id], need = L && L.need > 0;
+        // нет роликов, а скачать можно: кнопка «Скачать» только этого раздела (остальные не трогаем)
+        const get = s.ready && !ready[s.id] && canGet && need;
+        // requires: раздел закрыт замком, пока не пройден указанный
+        const need1 = s.requires ? window.TRAINER_SECTIONS.find((x) => x.id === s.requires) : null;
+        const locked = !!(s.ready && need1 && !localStorage.getItem('mvs_trainer_done_' + need1.id));
+        const label = locked ? '🔒 Сначала ' + need1.title : !s.ready ? 'Скоро' : ready[s.id] ? (done ? 'Пройти ещё раз' : 'Начать') : get ? 'Скачать · ' + mb(L.need) : 'нет роликов';
+        const act = get ? 'get' : 'start';
+        return '<section class="tm-item' + (s.ready && !locked ? '' : ' is-soon') + '">' + icon(s.id.replace(/\d+$/, '')) + '<h2><span class="tm-num">' + num + '</span>' + s.title + (done ? ' <span class="tm-done">✓ пройден</span>' : '') +
+          '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '" data-act="' + act + '" class="btn ' + (s.ready ? 'btn-primary' : 'btn-secondary') + '"' + ((s.ready && !locked && (ready[s.id] || get) && !busy) ? '' : ' disabled') + '>' + label + '</button></section>';
+      }
+      function paintList() {
+        $('lessons').innerHTML = window.TRAINER_CHAPTERS.map((c) => {
+          const all = window.TRAINER_SECTIONS.filter((s) => s.chapter === c.id), rows = all.filter((s) => !s.joinTo);
+          const passed = all.filter((s) => s.ready && localStorage.getItem('mvs_trainer_done_' + s.id)).length, total = all.filter((s) => s.ready).length;
+          return '<section class="tm-col card"><div class="tm-chapter"><h3>' + c.title + (total ? ' <span class="tm-count">' + passed + ' из ' + total + '</span>' : '') + '</h3><p>' + c.note + '</p></div>' +
+            '<div class="tm-list">' + rows.map((s, i) => { const t = all.find((x) => x.joinTo === s.id); return t ? joined(s, t, c.id + '-' + (i + 1)) : card(s, c.id + '-' + (i + 1)); }).join('') + '</div></section>';
+        }).join('');
+      }
+      function paintDownload(d) {
+        busy = !!(d && d.running);
+        $('packBar').hidden = !busy;
+        if (busy) {
+          const pct = d.total ? Math.min(100, Math.round(100 * d.done / d.total)) : 0;
+          $('packBar').firstElementChild.style.width = pct + '%';
+          $('packBar').lastElementChild.textContent = (d.file || '') + ' · ' + mb(d.done) + ' из ' + mb(d.total);
+        }
+        const errs = d ? Object.entries(d.errors || {}) : [];
+        $('packErr').hidden = !errs.length || busy;
+        $('packErr').textContent = errs.map(([n, e]) => n + ': ' + e).join('; ') + (errs.length ? '. Проверьте интернет или загрузите zip.' : '');
+      }
+      async function refresh(note) {
+        const st = await fetch('/api/trainer/status').then((r) => r.json()).catch(() => ({ online: false, error: 'программа не отвечает', missing: [] }));
+        ready = (st.online && st.ready) || {};
+        lessons = st.lessons || {};
+        canGet = !!st.can_download;
+        paintDownload(st.download);
+        const need = (st.missing || []).length;
+        const bytes = Object.entries(st.files || {}).filter(([, v]) => v !== 'ok').reduce((a, [n]) => a + ((st.sizes || {})[n] || 0), 0);
+        $('packAll').hidden = !(canGet && st.missing && st.missing.length && st.online);
+        $('packAll').disabled = busy;
+        $('packAll').textContent = 'Скачать всё · ' + mb(bytes);
+        $('packState').textContent = note || (!st.online ? 'Сервис КЗ не отвечает или его версия без тренажёра: ' + st.error
+          : busy ? 'Скачиваю…' : st.missing.length ? (canGet ? 'Не хватает роликов: ' + need + '. Скачайте всё или нужный раздел, либо загрузите zip.' : 'Не все ролики на этом ПК: загрузите набор (zip). Нет: ' + st.missing.join(', '))
+            : 'Учебный набор на месте.');
+        paintList();
+        clearTimeout(timer);
+        if (busy) timer = setTimeout(() => refresh(), 1000);
+      }
+      async function download(lesson) {
+        const r = await fetch('/api/trainer/pack/download?lesson=' + encodeURIComponent(lesson), { method: 'POST' }).then((x) => x.json()).catch((e) => ({ error: String(e) }));
+        refresh(r.error ? 'Не скачано: ' + r.error : '');
+      }
+      $('packAll').addEventListener('click', () => download('all'));
+      $('lessons').addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-id]');
+        if (!b) return;
+        if (b.dataset.act === 'get') download(b.dataset.id);
+        else location.href = '/trainer/' + ((window.TRAINER_SECTIONS.find((s) => s.id === b.dataset.id) || {}).page || 'multi') + '?lesson=' + b.dataset.id;
+      });
+      $('packFile').addEventListener('change', async (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        $('packState').textContent = 'загружаю…';
+        const r = await fetch('/api/trainer/pack', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: f })
+          .then((x) => x.json()).catch((err) => ({ error: String(err) }));
+        e.target.value = '';
+        refresh(r.error ? 'Набор не загружен: ' + r.error : '');
+      });
+      refresh();
+    })();
+  </script>
+</body>
+</html>

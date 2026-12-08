@@ -1,7 +1,7 @@
 // Урок «Микроскоп»: одна настоящая варка по пробам. Страница та же, что на заводе, а данные — из учебного набора (trainer_micro.py).
 // «Время варки» внизу экрана двигает пробу: страница видит только то, что к этому времени уже снято, как на живой варке.
 window.TRAINER_MICRO = (() => {
-  const S = { pack: 'a', k: 0, n: 0, meta: null, fast: 0, auto: false, timer: 0, listeners: [] };
+  const S = { pack: 'a', k: 0, n: 0, meta: null, fast: 0, held: false, auto: false, timer: 0, listeners: [] };
   const STEP_MS = 1000, TURBO_MS = 300;      // урок: проба в секунду сама, «ускорить» — втрое быстрее (в экзамене по-прежнему кнопка запускает ход)
   const $ = (id) => document.getElementById(id);
   const fmtSv = (v) => (v == null ? '—' : Number(v).toFixed(1).replace('.', ','));
@@ -62,8 +62,14 @@ window.TRAINER_MICRO = (() => {
     S.fast = on === undefined ? !S.fast : on;
     clearInterval(S.timer);
     if (S.auto) {                                  // ход идёт всегда; кнопка только меняет скорость
-      S.timer = setInterval(() => { if (S.k >= S.n - 1) clearInterval(S.timer); else setK(S.k + 1); }, S.fast ? TURBO_MS : STEP_MS);
+      S.timer = setInterval(() => { if (S.held) return; if (S.k >= S.n - 1) clearInterval(S.timer); else setK(S.k + 1); }, S.fast ? TURBO_MS : STEP_MS);
     } else if (S.fast) S.timer = setInterval(() => { if (S.k >= S.n - 1) toggleFast(false); else setK(S.k + 1); }, 1400);
+    paintBar();
+  }
+
+  // пауза хода на время шага (контуры): проба стоит, пока ученик двигает кристаллы; ползунок и «‹ ›» работают
+  function hold(on) {
+    S.held = !!on;
     paintBar();
   }
 
@@ -73,13 +79,14 @@ window.TRAINER_MICRO = (() => {
     slider.max = String(S.n - 1);
     slider.value = String(S.k);
     bar.querySelector('[data-c="fast"]').textContent = S.auto ? (S.fast ? '⏵ обычно' : '⏵ ускорить') : (S.fast ? '⏸ стоп' : '⏵ ускоренно');
-    bar.querySelector('.tr-clock__txt').textContent = 'проба ' + (S.k + 1) + ' из ' + S.n + ' · ' + clock(S.meta.t[S.k]) + ' · СВ ' + fmtSv(S.meta.sv[S.k]);
+    bar.querySelector('.tr-clock__txt').textContent = 'проба ' + (S.k + 1) + ' из ' + S.n + ' · ' + clock(S.meta.t[S.k]) + ' · СВ ' + fmtSv(S.meta.sv[S.k]) + (S.held ? ' · стоит' : '');
   }
 
   async function start(pack, auto) {
     S.auto = !!auto;
     clearInterval(S.timer);
     S.fast = 0;
+    S.held = false;
     if (!bar) build();
     const ok = await load(pack || 'a');
     if (!ok) { bar.querySelector('.tr-clock__txt').textContent = 'учебная варка не скачана: меню тренажёра → «Скачать»'; return false; }
@@ -88,7 +95,7 @@ window.TRAINER_MICRO = (() => {
     return true;
   }
 
-  return { S, start, setK, toggleFast, onMove: (f) => S.listeners.push(f), probe: () => (S.meta ? S.meta.probes[S.k] : null) };
+  return { S, start, setK, toggleFast, hold, onMove: (f) => S.listeners.push(f), probe: () => (S.meta ? S.meta.probes[S.k] : null) };
 })();
 
 window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
@@ -124,7 +131,7 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
 
   const steps = [
     {
-      title: 'Что будем делать', text: 'Перед вами настоящая варка по пробам: от заводки до готовности. Варка уже пошла сама, по пробе в секунду. Внизу «Время варки»: им можно двигать вручную, а «ускорить» гонит быстрее. Нажмите «Далее».',
+      title: 'Что будем делать', text: 'Перед вами настоящая варка по пробам: от заводки до готовности. Варка уже пошла сама, по пробе в секунду. Внизу «Время варки»: им можно двигать вручную, а «ускорить» гонит быстрее.',
       why: 'Страница та же, что на заводе, но данные записаны. Видно только то, что к выбранному времени уже снято, как на живой варке. Ничего настоящего урок не меняет.',
       target: () => [[vis(document.querySelector('.tr-clock')), 'время варки']],
     },
@@ -134,9 +141,10 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
       target: () => [[byId('winCvBtn'), 'нажмите']], point: () => byId('winCvBtn'), done: winCv,
     },
     {
-      title: 'Что значат контуры', text: 'Контур — цвет размера: малые, средние, большие кристаллы и брак (сростки, иглы, кривые). Наведите мышку на любой кристалл: появится его размер и форма. Потом «Далее».',
+      title: 'Что значат контуры', text: 'Контур — цвет размера: малые, средние, большие кристаллы и брак (сростки, иглы, кривые). Варка стоит на этой пробе: наведите мышку на кристалл, чтобы увидеть размер и форму, можно подвигать и поправить контуры.',
       why: 'Из этих контуров считаются все цифры варки: средний размер, рассев, мука, брак. Если контуры легли неверно, неверны и цифры.',
       target: () => [[byId('cvOverlay'), 'кристаллы с контурами']],
+      enter: () => M.hold(true), leave: () => M.hold(false), status: () => 'варка на паузе, проба ' + (M.S.k + 1) + ' из ' + M.S.n,
     },
     {
       title: 'Пустите варку', text: 'Подождите, пока СВ дойдёт до 83 или выше (проба 21), или нажмите «ускорить» внизу. Можно двигать ползунок рукой.',
@@ -161,7 +169,7 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
       target: () => [[vis(byId('cvTrend')), 'наведите на точку']], done: tipOn, status: () => (tipOn() ? 'подсказка видна' : 'наведите мышку на линию'),
     },
     {
-      title: 'Тренд по варкам', text: 'Над графиком «по варкам ‹ ›» переключает варки, «Последнее» растягивает график на последнюю. Здесь одна варка. Нажмите «Далее».',
+      title: 'Тренд по варкам', text: 'Над графиком «по варкам ‹ ›» переключает варки, «Последнее» растягивает график на последнюю. Здесь одна варка.',
       why: 'Тренд показывает, как менялись цифры за варку: от заводки до готовности. Смотрят на направление линии, а не на одну точку: одна проба может быть случайной.',
       target: () => [[vis(byId('cvTrendBoilBox')), 'варки'], [vis(byId('cvTrendToday')), 'последнее']],
     },
@@ -183,7 +191,7 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
       status: () => (hetOn() ? 'нужна самая высокая точка этой линии' : 'сначала включите «неоднородность»'),
     },
     {
-      title: 'Проба-выскочка', text: 'Теперь посмотрите на фиолетовую линию «средний размер». В конце одна точка резко выскочила вверх. Нажмите на неё.',
+      title: 'Проба-выскочка', text: 'Включите в списке «среднее» (фиолетовая линия). В конце одна точка резко выскочила вверх: нажмите на неё.',
       why: 'В такой пробе кристаллов вдвое меньше, а крупные попали в кадр случайно. Одна проба — не вывод: смотрят, куда идёт линия в целом.',
       target: () => [[vis(byId('cvTrend')), 'график']], done: () => !!outlierTs() && viewTs() === outlierTs(),
       status: () => 'выбранная проба: ' + (viewTs() || '—'),
@@ -194,7 +202,7 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
       target: () => [[ptab('sieve'), 'нажмите']], point: () => ptab('sieve'), done: () => ptabOn('sieve'),
     },
     {
-      title: 'Мука', text: 'Вверху блока «Мука <90 мкм»: доля самых мелких кристаллов по объёму. Рядом в скобках разброс по пробам. Нажмите «Далее».',
+      title: 'Мука', text: 'Вверху блока «Мука <90 мкм»: доля самых мелких кристаллов по объёму. Рядом в скобках разброс по пробам.',
       why: 'Мука портит готовый сахар, поэтому её смотрят на финише варки: чем меньше, тем лучше. Считается по последним пробам, где СВ близко к конечному.',
       target: () => [[vis(byId('cvVolGrid')), 'мука']],
     },
@@ -204,7 +212,7 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
       target: () => [[volBtn('по пробе'), 'нажмите']], point: () => (volOn('по пробе') ? null : volBtn('по пробе')), done: () => volOn('по пробе'),
     },
     {
-      title: 'Таблица рассева', text: 'Ниже таблица «Рассев, %»: строки — размер по 0,05 мм, колонки — доля по числу и по площади. Найдите, где сидит основная масса. Прочитали? Нажмите «Далее».',
+      title: 'Таблица рассева', text: 'Ниже таблица «Рассев, %»: строки — размер по 0,05 мм, колонки — доля по числу и по площади. Найдите, где сидит основная масса.',
       why: 'Главное здесь не сам размер, а однородность: хорошо, когда масса собрана около одного размера. Плохо, когда много и мелких, и крупных одновременно. Галочка «скрыть» оставляет только мелочь.',
       target: () => [[vis(document.querySelector('.micro-ppane[data-ppane="sieve"] .micro-sieve-card')), 'рассев по ситам']],
     },
@@ -219,7 +227,7 @@ window.TRAINER_LESSONS = Object.assign(window.TRAINER_LESSONS || {}, (() => {
       target: () => [[vis(byId('repGoBtn')), 'нажмите']], point: () => vis(byId('repGoBtn')), done: reportDone,
     },
     {
-      title: 'Прочитайте отчёт', text: 'Найдите «Мука на финише», «Размер на финише» и «Однородность». Прочитали? Нажмите «Далее».',
+      title: 'Прочитайте отчёт', text: 'Найдите «Мука на финише», «Размер на финише» и «Однородность».',
       why: 'Мука на финише: доля мелочи к концу варки, у этой 1,3 % (порог 10, чем меньше, тем лучше). Размер на финише: 214 мкм при цели 200–300. Однородность здесь тоже разброс размера: чем меньше, тем ровнее кристаллы.',
       target: () => [[vis(byId('repOut')), 'отчёт по варке']],
     },

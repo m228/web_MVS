@@ -8,6 +8,11 @@
 
   const memory = new Map();
   try { Object.keys(realStore).filter((k) => /theme/i.test(k)).forEach((k) => memory.set(k, realStore.getItem(k))); } catch (e) { /* без темы */ }
+  // урок «Микроскоп»: на тренде для начала минимум линий (мука, СВ, стадия), остальные включает ученик; ключи те же, что читает страница (02-cv.js)
+  if (new URLSearchParams(location.search).get('lesson') === 'micro') {
+    memory.set('microCvTrendSeries7', JSON.stringify(['fines_avg', 'sv', 'stage']));
+    memory.set('microCvFlatSeen', '1');
+  }
   const store = {
     getItem: (k) => (memory.has(String(k)) ? memory.get(String(k)) : null),
     setItem: (k, v) => { memory.set(String(k), String(v)); },

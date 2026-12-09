@@ -645,13 +645,14 @@ function ggPaintMark(g, u, m, sx, sy) {
   if (m.ruler) { g.strokeStyle = '#38bdf8'; g.fillStyle = 'rgba(56,189,248,.18)'; ggPath(g, m.ruler.map(at)); g.fill(); g.stroke(); ends(m.ruler); }
   g.strokeStyle = m.ruler ? '#fbbf24' : '#38bdf8'; g.fillStyle = m.ruler ? 'rgba(251,191,36,.16)' : 'rgba(56,189,248,.16)';
   let shape = null;
-  const polyMode = (m.gs || 'rect') === 'poly' && !m.edit && (m.gk === 'tube' || m.ruler);          // ломаная: рамку-прямоугольник не рисуем
+  const step1 = m.gk === 'gate' && !m.ruler && !m.edit;                                              // шаг «Линейка»: до Enter прямоугольник не рисуем, только линии
+  const polyMode = !m.edit && (((m.gs || 'rect') === 'poly' && (m.gk === 'tube' || m.ruler)) || step1);   // ломаная: рамку-прямоугольник не рисуем
   if (polyMode && m.pts.length >= 1 && m.cursor) {                                                     // вместо неё — линия от последней точки к курсору
     const last = at(m.pts[m.pts.length - 1]), cur = at(m.cursor);
     g.beginPath(); g.moveTo(last[0], last[1]); g.lineTo(cur[0], cur[1]); g.stroke();
   }
   if (!polyMode && m.pts.length === 1 && m.cursor) shape = ggRect(m.pts[0], m.cursor);      // резиновый прямоугольник: сплошной, как у зоны печи
-  else if (m.pts.length === 2 && ((m.gs || 'rect') === 'rect' || m.edit || !(m.gk === 'tube' || m.ruler))) shape = ggRect(m.pts[0], m.pts[1]);
+  else if (m.pts.length === 2 && !step1 && ((m.gs || 'rect') === 'rect' || m.edit || !(m.gk === 'tube' || m.ruler))) shape = ggRect(m.pts[0], m.pts[1]);
   else if (m.pts.length === 2) { g.beginPath(); at(m.pts[0]); g.moveTo(...at(m.pts[0])); g.lineTo(...at(m.pts[1])); g.stroke(); }
   else if (m.pts.length > 2) shape = m.pts;
   if (shape) {

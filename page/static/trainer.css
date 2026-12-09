@@ -103,6 +103,7 @@ body.tr-menu { min-height: 100vh; }
 .tm-item p { margin: 0; color: var(--muted); font-size: 14px; flex: 1; }
 .tm-item.is-soon { opacity: .6; }
 .tm-item button { align-self: flex-start; min-height: 40px; padding: 8px 16px; }
+.tm-item .btn.is-passed { opacity: .75; cursor: pointer; }
 .tm-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .tm-ico { position: absolute; left: 14px; top: 14px; width: 40px; height: 40px; border-radius: 13px; display: flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); }
 .tm-ico svg { width: 24px; height: 24px; }

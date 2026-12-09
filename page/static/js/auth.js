@@ -42,6 +42,12 @@
     padding:14px;border-radius:14px;background:var(--surface-strong,#fff);color:var(--text,#142133);
     border:1px solid var(--border,#cbd5e1);box-shadow:0 14px 34px rgba(15,23,42,.24);font:14px system-ui,sans-serif}
   .mva-pop h4{margin:0 0 8px;font-size:15px}
+  .mva-pop[data-kind=kip]{width:220px;padding:10px 12px}
+  .mva-pop[data-kind=kip][data-cfg]{width:320px}
+  .mva-pop .mva-head{display:flex;justify-content:space-between;align-items:center;margin:0 0 4px}
+  .mva-pop .mva-head h4{margin:0}
+  .mva-pop button.mva-gear{width:28px;height:28px;padding:0;margin:0;border:0;border-radius:8px;background:none;color:inherit;cursor:pointer;display:grid;place-items:center}
+  .mva-pop button.mva-gear:hover{background:rgba(100,116,139,.18)}
   .mva-pop .mva-sub{margin:0 0 10px;color:var(--muted,#5b6b81);font-size:13px}
   .mva-pop input[type=password],.mva-pop input[type=number],.mva-pop select{width:100%;box-sizing:border-box;padding:8px 10px;margin:0 0 8px;border-radius:9px;
     border:1px solid var(--border,#cbd5e1);background:var(--surface-strong,#fff);color:inherit;font:inherit}
@@ -182,14 +188,19 @@
   }
 
   function buildKip(box) {
-    box.appendChild(el('h4', '', 'Режим: КИП'));
-    const left = el('p', 'mva-sub'); left.dataset.left = '1'; box.appendChild(left);
-    const out = el('button', 'mva-b', 'Выйти в режим Оператора'); out.type = 'button';
+    const head = el('div', 'mva-head'); head.appendChild(el('h4', '', 'Режим: КИП'));
+    const cfgBtn = el('button', 'mva-gear'); cfgBtn.type = 'button'; cfgBtn.title = 'Настройки'; cfgBtn.setAttribute('aria-label', 'Настройки');
+    cfgBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
+    head.appendChild(cfgBtn);
+    const left = el('p', 'mva-sub'); left.dataset.left = '1';
+    const out = el('button', 'mva-b', 'Выйти'); out.type = 'button';
     out.addEventListener('click', async () => { await api('/api/auth/logout', 'POST'); closePop(); await refresh(); });
-    const cfgBtn = el('button', 'mva-b', 'Настройки'); cfgBtn.type = 'button';
     const area = el('div');
-    cfgBtn.addEventListener('click', () => { area.firstChild ? area.replaceChildren() : buildSettings(area); });
-    box.append(out, cfgBtn, area);
+    cfgBtn.addEventListener('click', () => {
+      if (area.firstChild) { area.replaceChildren(); delete box.dataset.cfg; }
+      else { box.dataset.cfg = '1'; buildSettings(area); }
+    });
+    box.append(head, left, out, area);
     tick();
   }
 

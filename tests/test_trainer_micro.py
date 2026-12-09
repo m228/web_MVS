@@ -171,6 +171,7 @@ def test_exam_result_screen_lists_mistakes_and_lessons():
     assert "outlier" not in exam                      # выскочки в ровной варке нет: задание про неё снято
     css = (ROOT / "page" / "static" / "trainer.css").read_text(encoding="utf-8")
     assert ".tr-miss" in css
+    assert "--seg-n: 3" in css and ".micro-tele-seg.report { --seg-i: 2; }" in css       # три вкладки урока: ползунок считает по трём ячейкам
 
 
 def _exam_trend(z):

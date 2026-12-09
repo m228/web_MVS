@@ -105,7 +105,14 @@
     return z ? Math.hypot(z.center[0] * 1200 / fs[0] - r[0], z.center[1] * 440 / fs[1] - r[1]) : null;
   };
   const skewFixed = () => { const d = skewOff(); return d !== null && d <= FIXED && saved(); };
-  const skewRow = () => { const z = skewZone(); return z ? document.querySelector('#motionMarkModal [data-mm-edit="' + z.id + '"]') : null; };
+  // путь мышки обучения по экрану: от текущего положения кружка стакана 4 к его середине (кадр -> экран через onScreen)
+  const skewScreen = () => {
+    const z = skewZone(), c = cam();
+    if (!z || !c || skewFixed()) return null;
+    const fs = c.frame_size || [1200, 440], r = REF[SKEW_NO - 1];
+    const pts = window.TRAINER_UI.onScreen([z.center, [r[0] * fs[0] / 1200, r[1] * fs[1] / 440]], c);
+    return pts ? { screen: pts, lead: true } : null;
+  };
   const juiceTab = () => document.querySelector('[data-md-tab="juice"]');
   const kindTab = () => document.querySelector('[data-mm-kind="juice"]');
   const marking = () => !!(MD.mark && MD.mark.kind === 'juice');
@@ -215,34 +222,14 @@
       done: (ctx) => ctx.sinceStep >= read && !!skewZone(), status: wait, pause: 500,
     },
     {
-      title: 'Откройте правку стакана', text: 'Нажмите «Разметить», потом «Цветомер», и в списке «Размечено» нажмите «Стакан 4».',
-      why: 'Положение кружка правят в том же окне, где его ставили: стакан открывается на правку, остальные настройки не меняются.',
-      target: () => {
-        if (!MD.mark) return [[byId('mdMark'), 'нажмите']];
-        if (!marking()) return [[kindTab(), '«Цветомер»']];
-        return [[skewRow(), 'стакан 4']];
-      },
-      point: () => (!MD.mark ? byId('mdMark') : !marking() ? kindTab() : MD.mark.edit ? null : skewRow()),
-      done: () => !!(MD.mark && MD.mark.edit && skewZone() && MD.mark.edit === skewZone().id),
-    },
-    {
-      title: 'Подвиньте кружок', text: 'Возьмите жёлтую точку в центре кружка и перетащите на середину стакана 4. Потом нажмите «Сохранить».',
-      why: 'Правится только положение: эталоны и настройки стакана остаются. Двигать можно на любом стакане, когда сдвинулся свет или камера.',
-      target: () => (MD.mark && MD.mark.edit ? [[byId('mmStage'), 'перетащите точку на середину стакана']] : [[tile(), 'кружок исправлен']]),
-      point: () => {
-        const m = MD.mark;
-        if (!m || !m.edit || !m.pts || !m.pts[0]) return null;
-        const r = REF[SKEW_NO - 1], fw = m.fw || 1200, fh = m.fh || 440, [x, y] = m.pts[0];
-        const gx = r[0] * fw / 1200, gy = r[1] * fh / 440;
-        return Math.hypot(x - gx, y - gy) <= FIXED ? byId('mmOk') : { path: [[x * 1200 / fw, y * 440 / fh], [r[0], r[1]]], lead: true };
-      },
+      title: 'Подвиньте кружок', text: 'Возьмите кружок стакана 4 мышкой прямо на камере и перетащите на середину стакана. Отпустите кнопку мыши: положение сохранится само.',
+      why: 'Кружки на картинке камеры двигаются мышкой: навели, взяли, подвинули. Правится только положение, эталоны и настройки стакана остаются. Так можно поправить любой стакан, когда сдвинулся свет или камера.',
+      target: () => [[tile(), skewFixed() ? 'кружок на месте' : 'возьмите кружок стакана 4 и перетащите на середину']],
+      point: skewScreen,
+      watch: () => shown({ [SKEW_NO]: skewOff() > FIXED ? [1, 'СЪЕХАЛ'] : [0, 'НА МЕСТЕ'] }),
       done: skewFixed,
       status: () => {
-        const d = skewOff(), m = MD.mark;
-        if (m && m.edit && m.pts && m.pts[0]) {
-          const r = REF[SKEW_NO - 1], fw = m.fw || 1200, fh = m.fh || 440;
-          if (Math.hypot(m.pts[0][0] - r[0] * fw / 1200, m.pts[0][1] - r[1] * fh / 440) <= FIXED) return 'точка на месте: нажмите «Сохранить»';
-        }
+        const d = skewOff();
         return d !== null && d > FIXED ? 'кружок стакана 4 ещё не по центру' : 'сохраняется…';
       },
     },

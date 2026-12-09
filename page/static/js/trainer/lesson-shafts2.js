@@ -1,52 +1,48 @@
 // Урок «Валы · часть 2» (раздел закрыт замком, пока не пройдена часть 1; общие помощники — window.TRAINER_SHAFTS из lesson-shafts.js).
-// Начинается, как и часть 1, с отражателей: нижняя камера, где по одному цвету палка теряется, потом метки и видимость «с метками».
-// Верхняя камера в начале урока уже размечена (оси, метки, ведение по ним: цвета меток берутся из того, что ученик выбрал в части 1).
-// Дальше: виджет «разность валов» (что в нём настраивается и чего нет), эталон, допуск, сторож подгонки.
+// Обе камеры в начале урока уже размечены так, как ученик размечал верхнюю в части 1: два вала, оси, круги, метки на концах палок, ведение по ним, группа синхронности.
+// Здесь только разность валов: вкладка «Валы» (пары), виджет «разность валов», эталон (ноль разности), допуск, сторож подгонки.
 (() => {
   const H = window.TRAINER_SHAFTS;
   if (!H) return;
-  const { UI, UP, DOWN, CAMS, AXES, RADIUS, TIP_KEY, TIP_WHITE, cam, rods, tile, rodsTab, num, saved, byId, seenCount, pair, pairCfg, CROSS, CROSS_NAME,
-    soft, seeStatus, pipOpen, pipTarget, pipPoint, tipsSet, tipsCount, tipBtn, pairBox, tabOpen, toTab, colorsChain, colorsPoint, ringMarks, insetHtml, focusStep, axesStep, addStep, leadStep } = H;
+  const { UI, UP, DOWN, CAMS, AXES, RADIUS, TIP_KEY, cam, rods, tile, rodsTab, num, saved, byId, seeStatus, pair, pairCfg, CROSS, CROSS_NAME,
+    soft, pairBox, tabOpen, toTab, ringMarks } = H;
 
-  // ---- верхняя камера из части 1: два вала с метками, ведут по ним ----
-  const YELLOW = [19, 39, 130, 255, 215, 255];        // на случай, если часть 1 не проходили: метка верхней камеры жёлтая (H≈28–31, яркость 255)
-  let seeded = false, tries = 0;
-  const seedUp = () => {
-    if (seeded || ++tries > 120) { clearInterval(seedTimer); return; }       // eslint-disable-line no-use-before-define
-    const c = cam(UP);
-    if (!c || !c.zones || typeof mdEdit !== 'function' || typeof mkFreeId !== 'function') return;
+  // ---- обе камеры из части 1: два вала с метками, ведут по ним ----
+  // Верхняя: метки из того, что ученик выбрал в части 1 (жёлтые по умолчанию). Нижняя: всегда жёлтые: замер на ролике shafts_down.mp4 показал, что
+  // белые метки («пересвет») у нижней камеры дают разворот палки на 180° (разность пары ±170…180°), а жёлтые и без меток — нет.
+  const YELLOW = [19, 39, 130, 255, 215, 255];        // метка жёлтая (H≈28–31, яркость 255)
+  let seeded = false, tries = 0, seedTimer = null;
+  const seedAll = () => {
+    if (seeded || ++tries > 120) { clearInterval(seedTimer); return; }
+    const T = window.TRAINER;
+    if (!T || T.lesson !== 'shafts2') { clearInterval(seedTimer); return; }       // заготовка только в части 2
+    const cs = CAMS.map(cam);
+    if (cs.some((c) => !c || !c.zones) || typeof mdEdit !== 'function' || typeof mkFreeId !== 'function') return;
     seeded = true;
-    clearInterval(seedTimer);                                                // eslint-disable-line no-use-before-define
-    if (rods(UP).length >= 2) return;
-    let tips = null;
-    try { tips = JSON.parse(window.TRAINER.realStore.getItem(TIP_KEY)); } catch (e) { tips = null; }
-    if (!Array.isArray(tips) || !tips.length) tips = [YELLOW];
-    const fs = c.frame_size || [1280, 720], r = (RADIUS[UP][0] + RADIUS[UP][1]) / 2 * fs[0] / 1280;
+    clearInterval(seedTimer);
+    let upTips = null;
+    try { upTips = JSON.parse(T.realStore.getItem(TIP_KEY)); } catch (e) { upTips = null; }
+    if (!Array.isArray(upTips) || !upTips.length) upTips = [YELLOW];
+    const tipsOf = { [UP]: upTips, [DOWN]: [YELLOW] };
     mdEdit(() => {
-      c.frame_size = fs;
-      const ids = [mkFreeId(c, 'rod'), null];
-      const mk = (id, name, a) => ({ id, name, enabled: true, type: 'cycle', metric: 'flow', points: [], on: 0, off: 0, invert: false, track_flow: false, smooth: 3,
-        frames_to_on: 1, frames_to_off: 1, blur: 0, flicker_comp: false, out: null, center: [a[0] * fs[0] / 1280, a[1] * fs[1] / 720], radius: r,
-        tip_hsv: tips.map((t) => t.slice()), tip_lead: true });
-      c.zones.push(mk(ids[0], 'Вал 1', AXES[UP][0]));
-      ids[1] = mkFreeId(c, 'rod');
-      c.zones.push(mk(ids[1], 'Вал 2', AXES[UP][1]));
-      c.groups = c.groups || [];
-      c.groups.push({ id: mkFreeId(c, 'sync'), name: 'Синхронность валов', type: 'mirror', zones: ids, mode: 'mirror', ref: 0, tol: 10, frames_to_on: 3, frames_to_off: 5, out: null });
+      CAMS.forEach((id) => {
+        if (rods(id).length >= 2) return;
+        const c = cam(id), tips = tipsOf[id];
+        const fs = c.frame_size || [1280, 720], r = (RADIUS[id][0] + RADIUS[id][1]) / 2 * fs[0] / 1280;
+        c.frame_size = fs;
+        const ids = [mkFreeId(c, 'rod'), null];
+        const mk = (rid, name, a) => ({ id: rid, name, enabled: true, type: 'cycle', metric: 'flow', points: [], on: 0, off: 0, invert: false, track_flow: false, smooth: 3,
+          frames_to_on: 1, frames_to_off: 1, blur: 0, flicker_comp: false, out: null, center: [a[0] * fs[0] / 1280, a[1] * fs[1] / 720], radius: r,
+          tip_hsv: tips.map((t) => t.slice()), tip_lead: true });
+        c.zones.push(mk(ids[0], 'Вал 1', AXES[id][0]));
+        ids[1] = mkFreeId(c, 'rod');
+        c.zones.push(mk(ids[1], 'Вал 2', AXES[id][1]));
+        c.groups = c.groups || [];
+        c.groups.push({ id: mkFreeId(c, 'sync'), name: 'Синхронность валов', type: 'mirror', zones: ids, mode: 'mirror', ref: 0, tol: 10, frames_to_on: 3, frames_to_off: 5, out: null });
+      });
     }, true);
   };
-  const seedTimer = setInterval(seedUp, 500);
-
-  // ---- замер: как часто обе палки нижней камеры были видны «по цвету» и «с метками» (только показываем, шаги от него не зависят) ----
-  const M = { phase: '', color: [0, 0], tips: [0, 0] };       // [секунд всего, секунд обе палки видны]
-  setInterval(() => {
-    const m = M[M.phase];
-    if (!m || rods(DOWN).length < 2) return;
-    m[0] += 1;
-    if (seenCount([DOWN]) === 2) m[1] += 1;
-  }, 1000);
-  const share = (m) => (m[0] ? Math.round(100 * m[1] / m[0]) + ' %' : '–');
-  const phase = (p) => () => { M.phase = p; };
+  seedTimer = setInterval(seedAll, 500);
 
   const lightPair = (p) => pairBox(p) && pairBox(p).querySelector('[data-f="calibavg"]');
   const widgetOpen = () => typeof SHW !== 'undefined' && !!SHW.open;
@@ -54,44 +50,14 @@
 
   const steps = [
     {
-      title: 'Две камеры: сначала метки', inset: DOWN, extra: () => insetHtml(DOWN), enter: phase(''),
-      text: 'Валы · часть 2. Начнём, как и в первой части, с отражателей, теперь на нижней камере: во врезке видно метки на концах палок (розовым подсвечены самые яркие точки). Верхняя камера уже размечена: оси, метки и ведение по ним взяты из части 1. Нажмите «Далее».',
-      why: 'Нижняя камера смотрит на палки с другой стороны: корпус бирюзовый, на валу красная шестерня. Цвет тут легко путается, и это хорошо видно, если сравнить палку без меток и с метками.',
-      target: () => [[tile(DOWN), 'нижняя камера: метки на концах палок'], [tile(UP), 'верхняя уже размечена']], watch: ringMarks(DOWN),
+      title: 'Обе камеры уже размечены',
+      text: 'Валы · часть 2. Обе камеры уже размечены так же, как вы размечали верхнюю в первой части: на каждой два вала, круги на осях, метки на концах палок, ведение по меткам. Разметку повторять не надо: займёмся тем, ради чего камер две, — разностью валов между верхним и нижним рядом. Нажмите «Далее».',
+      why: 'Валы верха и низа должны идти в такт, и по двум камерам это видно только через разность углов пар. Нижняя камера смотрит с другой стороны, поэтому ноль у пар свой: его потом задаёт эталон.',
+      target: () => [[tile(DOWN), 'нижняя камера: размечена'], [tile(UP), 'верхняя камера: размечена']], watch: ringMarks(DOWN),
     },
     UI.openPanel(),
-    focusStep(DOWN),
-    UI.openMark('rods', 'Валы', 'Нижняя камера размечается так же, как верхняя.', () => rods(DOWN).length > 0),
-    axesStep(DOWN),
-    addStep(DOWN),
     {
-      title: 'Без отражателей: только цвет', enter: phase('color'), pause: 3000,
-      text: 'У нижних валов метки пока не заданы: программа ищет палку только по цвету. Посмотрите нижнюю плитку полминуты: зелёная рамка — палка найдена, красная — нет. Урок считает, как часто обе палки были найдены.',
-      why: 'На заводе по одному цвету палки теряются: бирюзовый корпус и красная шестерня путают цвет, красно-синяя покраска помогла не сильно. Цифра ниже — не оценка вам: это то, что реально видно на этой записи.',
-      target: () => [[tile(DOWN), 'рамки и плашки нижних валов']],
-      done: soft(() => true, 25, 25),
-      status: (ctx) => seeStatus([DOWN]) + ' · обе найдены ' + share(M.color) + ' времени' + (ctx.sinceStep < 25 ? ' · смотрите ещё ' + Math.ceil(25 - ctx.sinceStep) + ' с' : ''),
-    },
-    {
-      title: 'Светоотражатели нижней камеры', inset: DOWN, extra: () => insetHtml(DOWN), enter: phase(''),
-      text: 'У нижних валов метки белые под светом. Вкладка «Валы» → «Цвета палок» → строка «Светоотражатели»: у каждого вала нажмите «+ пересвет» (белое под прожектором) или пипеткой кликните по метке, как в части 1.',
-      why: 'Метка видна там, где цвет теряется, и держит угол точнее. Неподвижные блики (люк, лампа) программа отсеивает сама, пока вал крутится.',
-      target: () => (pipOpen() ? pipTarget(DOWN) : colorsChain(() => tipBtn(DOWN, TIP_WHITE) || tipBtn(DOWN, H.TIP_PIP), 'нажмите «+ пересвет»')()),
-      point: () => (pipOpen() ? pipPoint(DOWN) : colorsPoint(() => tipBtn(DOWN, TIP_WHITE) || tipBtn(DOWN, H.TIP_PIP))()),
-      done: () => tipsSet(DOWN) && saved() && !pipOpen(),
-      status: () => 'метки заданы у ' + tipsCount(DOWN) + ' из 2 нижних валов',
-    },
-    leadStep(DOWN),
-    {
-      title: 'С отражателями: видно лучше', enter: phase('tips'), pause: 3000,
-      text: 'Те же полминуты, теперь по меткам. Смотрите нижнюю и верхнюю плитки: рамки, жёлтые точки на концах палок, скорость под каждым валом.',
-      why: 'Для сравнения: сколько времени обе нижние палки были найдены только по цвету и сколько с метками. Если на записи разницы нет, так тоже бывает: на заводе она заметна ночью и при смене света.',
-      target: () => [[tile(DOWN), 'нижние валы'], [tile(UP), 'верхние валы']],
-      done: soft(() => true, 25, 25),
-      status: (ctx) => 'по цвету обе были видны ' + share(M.color) + ', с метками ' + share(M.tips) + ' · ' + seeStatus(CAMS) + (ctx.sinceStep < 25 ? ' · ещё ' + Math.ceil(25 - ctx.sinceStep) + ' с' : ''),
-    },
-    {
-      title: 'Разность валов между рядами', enter: phase(''), pause: 4000,
+      title: 'Разность валов между рядами', pause: 4000,
       text: 'Теперь четыре вала. Прокрутите вкладку «Валы» до пар: Вал 1 верх и низ, Вал 2 верх и низ. Δ угла — на сколько градусов верхний вал отстал или убежал от нижнего.',
       why: 'Ради этого всё и затевалось: валы верха и низа должны идти в такт, и по камерам это видно только через разность. Если один вал провернуло, Δ начнёт расти. Δ скорости показывает, что один крутится быстрее.',
       target: () => (!tabOpen() ? toTab() : [[pairBox('lnv'), 'Вал 1: верх и низ'], [pairBox('rnv'), 'Вал 2: верх и низ']]),
@@ -155,8 +121,8 @@
     },
     {
       title: 'Готово', finish: true,
-      text: 'Вы разметили два ряда валов, показали программе метки, сравнили палку без меток и с ними, посмотрели виджет, сняли эталон и задали допуск. На настоящих камерах порядок тот же.',
-      why: 'Запомните: палку ведут по светоотражателям (по одному цвету она теряется), центр точно на оси, круг чуть дальше концов палки; после сдвига камеры запускают автоподгонку и снимают эталон; смотрят на Δ между рядами, а не только на скорость.',
+      text: 'Вы посмотрели разность валов между рядами, открыли виджет, сняли эталон и задали допуск. На настоящих камерах порядок тот же.',
+      why: 'Запомните: после сдвига камеры запускают автоподгонку и снимают эталон заново; смотрят на Δ между рядами, а не только на скорость.',
       target: () => [[tile(DOWN), 'итог'], [tile(UP), '']],
     },
   ];

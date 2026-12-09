@@ -262,10 +262,11 @@ function renderMotionDock() {
 
   const cams = mdCfgCams();
   // вкладки «Уровень / Сок / Валы» есть, только когда это размечено (кнопки «Разметить …» в шапке); нет разметки — нет вкладки
+  const mine = all || !cam ? cams : [cam];   // вкладки — по камере под курсором/выбранной; в «все камеры» — по всем
   const has = {
-    level: cams.some((c) => !!lvGroup(c) || c.zones.some((z) => z.type === 'level')),
-    juice: cams.some((c) => c.zones.some((z) => z.type === 'clarity')),
-    shafts: cams.some((c) => c.zones.some((z) => z.type === 'cycle') || (c.groups || []).some((g) => g.type === 'mirror')),
+    level: mine.some((c) => !!lvGroup(c) || c.zones.some((z) => z.type === 'level')),
+    juice: mine.some((c) => c.zones.some((z) => z.type === 'clarity')),
+    shafts: mine.some((c) => c.zones.some((z) => z.type === 'cycle') || (c.groups || []).some((g) => g.type === 'mirror')),
   };
   dock.querySelectorAll('[data-md-tab]').forEach((b) => { if (b.dataset.mdTab in has) b.hidden = !has[b.dataset.mdTab]; });
   if (MD.tab in has && !has[MD.tab] && MV.cfg) MD.tab = 'zones';

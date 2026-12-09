@@ -5044,6 +5044,30 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .gg-tol { display: flex; flex-direction: row; align-items: center; gap: 10px; margin: 0; font-size: 12px; color: var(--muted); }
 .gg-tol input { flex: 1; max-width: 260px; }
 .gg-tol output { min-width: 24px; color: var(--text); }
+/* компактная карточка уровнемера: одна строка + строка статуса; цвета и настройки — в окне */
+.gg-card { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.gg-line { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.gg-line input[type=text] { width: 130px; }
+.gg-line .md-gauge__v { min-width: 4.4em; }
+.gg-line canvas { flex: 1 1 160px; min-width: 120px; height: 34px; display: block; background: var(--surface-muted); border-radius: 6px; }
+.gg-dots { display: inline-flex; gap: 3px; }
+.gg-need { border-color: #fbbf24; color: #fbbf24; }
+.gg-plc { font-size: 12px; }
+.gg-sub { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: baseline; margin-top: 2px; }
+.gg-set { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin-top: 6px; }
+.gg-set input[type=number] { width: 62px; }
+.gg-ov__box { width: min(780px, 100%); overflow: auto; }
+.gg-ov__head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gg-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.gg-tab { display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 2px 10px; font-size: 12px; border-radius: 999px; border: 1px solid var(--border-strong, rgba(148, 163, 184, .35)); background: transparent; color: var(--text); cursor: pointer; }
+.gg-tab.on { background: rgba(56, 189, 248, .18); border-color: #38bdf8; }
+.gg-tab.no { border-color: #fbbf24; }
+.gg-copy { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.gg-copy select, .gg-set select { width: auto; min-width: 0; }
+.gg-set .md-lbl { white-space: nowrap; }
+.gg-ov__body { display: flex; gap: 18px; align-items: flex-start; }
+.gg-ov__body .gg-prev { flex: none; width: 130px; }
+.gg-ov__body .gg-prev img { width: 100%; max-height: 300px; object-fit: contain; }
 .motion-mark__gauge { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
 .motion-mark__gauge[hidden] { display: none; }
 .motion-mark__gauge input[type=number] { width: 70px; text-align: center; }

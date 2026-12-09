@@ -331,7 +331,7 @@ function renderMotionDock() {
 }
 
 // «Оператор»: поля и кнопки правки зон остаются на виду (значения видно), но не нажимаются; просмотр (окно статистики, раскрытие строк, графики) работает
-const MD_RO_VIEW = '[data-md="vis"],[data-md="shloss"],[data-f="view"]';
+const MD_RO_VIEW = '[data-md="vis"],[data-md="shloss"],[data-f="view"],[data-f="ggcolors"]';
 function mdLockBody(body) {
   body.querySelectorAll('[data-md],#mdGe input,#mdGe select,#mdGe textarea,#mdGe button').forEach((c) => {
     if (c.matches(MD_RO_VIEW) || !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(c.tagName)) return;
@@ -1233,7 +1233,7 @@ function mdDrawMirrorCharts(cam, h) {
 function mdDrawChart(cam, z, d, t, ok, end) {
   const cv = mdEl('md-ch-' + cam.id + '-' + z.id);
   if (!cv || !d) return;
-  if (ggIs(z)) { ggDrawChart(cv, d, t, ok); return; }
+  if (ggIs(z)) { ggDrawChart(cv, d, t, ok, z); return; }
   if (z.type === 'belt') { blDrawChart(cam, z, d, t, ok, end); return; }
   if (z.type === 'cycle') { mdDrawSeries(cv, t, d.flow.map((v, i) => (d.bit[i] ? v : null)), ok, 0, 360, { wrap: true, lines: [{ v: 180, color: '#64748b' }] }); return; }
   const colorOnly = z.color && z.motion === false && (z.fill_metric || 'off') === 'off';

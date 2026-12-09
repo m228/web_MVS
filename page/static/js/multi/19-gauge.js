@@ -211,8 +211,9 @@ function ggScenarios(camId, zoneId) {
 function ggPlcHtml(cam, z, a) {
   const list = ggScenarios(cam.id, z.id);
   const txt = list.map((s) => escapeHtml(s.name) + ' → ' + (s.out ? 'рег. ' + s.out.address : 'регистр не задан')).join('; ');
-  return `<div class="md-zone__row"><span class="md-lbl" title="В ПЛК значение пишет сценарий (вкладка «ПЛК»): × 10 (54,3 % → 543) или как есть, целые проценты (54) — выбирается в сценарии; нет данных — −1 (переменную в ПЛК объявить INT: в UINT это 65535)">в ПЛК</span>` +
-    (list.length ? `<span class="net-hint">${txt}</span>` : `<button type="button" class="btn-secondary md-x" ${a} data-f="ggsc" title="Создать сценарий записи этого уровнемера и открыть его: останется задать регистр">создать сценарий</button>`) + '</div>';
+  const help = 'В ПЛК значение пишет сценарий (вкладка «ПЛК»): × 10 (54,3 % → 543) или как есть, целые проценты (54) — выбирается в сценарии; нет данных — −1 (переменную в ПЛК объявить INT: в UINT это 65535)';
+  return list.length ? `<span class="net-hint gg-plc" title="${help}">→ ПЛК: ${txt}</span>`
+    : `<button type="button" class="btn-secondary md-x" ${a} data-f="ggsc" title="${help}. Создать сценарий записи этого уровнемера и открыть его: останется задать регистр">в ПЛК</button>`;
 }
 
 // блок «Цвета» стрелки: те же таблица, пипетка и «не ловить», что у конца палки (16-shafts.js)
@@ -243,24 +244,95 @@ function ggColorRowHtml(z, a, w) {
     `<button type="button" class="btn-secondary md-x" ${a} data-f="ggpip" data-w="${w}" title="Откроется большой кадр: кликните по цвету «${GG_CLASS[w]}» на колонке. Образцов может быть до ${GG_MAX_COLORS}: в тени, на свету, вечером">пипетка</button></div>`;
 }
 
-function ggTubeColorsHtml(cam, z, a) {
-  const k = escapeHtml(cam.id + '/' + z.id);
-  const view = ggView[cam.id + '/' + z.id] || 'mask';
-  const need = !(z.fill_colors || []).length || !(z.empty_colors || []).length;
-  const tol = ggNum(z.tol, GG_TOL_DEF);
+// ---------- окно «Цвета»: одно на все столбики камеры, вкладки — уровнемеры; пипетка, допуск и настройки внутри ----------
+const ggCol = { el: null, cam: '', zone: '' };
+const ggTubes = (cam) => cam.zones.filter((q) => ggIs(q) && q.type === 'tube');
+const ggHasColors = (z) => !!((z.fill_colors || []).length && (z.empty_colors || []).length);
+const ggDot = (list) => { const c = (list || [])[0]; return `<i class="sh-dot" style="${c ? 'background:' + ggLabCss(c) : 'border:1px dashed var(--muted)'}"></i>`; };
+function ggColZone() { const cam = mvCam(ggCol.cam); return { cam, z: cam && cam.zones.find((q) => q.id === ggCol.zone) }; }
+
+// строки настроек: у столбика живут в окне цветов, у стрелки — в раскрывающемся блоке карточки
+function ggSettingsHtml(z, a, k) {
+  const tube = z.type === 'tube';
+  const own = tube
+    ? `<span class="md-lbl" title="Сколько % строк колонки должно сходиться с картиной «до уровня заполнено, дальше пусто». Меньше — колонку не видно (закрыли, пар, блик, не те цвета): значение не берём. Сколько сходится сейчас — в строке карточки">качество от, %</span>${mdNum(a + ' data-f="ggquality"', ggNum(z.min_quality, GG_QUALITY_DEF), 'min="50" max="100" step="1"')}`
+    : `<span class="md-lbl" title="Пятно цвета меньше этого числа точек кадра за указатель не принимаем. Сколько точек у пятна сейчас — в строке карточки">пятно от</span>${mdNum(a + ' data-f="ggarea"', ggNum(z.min_area, 200), 'min="1" step="50"')}`;
+  const way = tube
+    ? `<span class="md-lbl" title="Где на разметке 0 % и куда растёт уровень">растёт</span><select ${a} data-f="ggdir">${mdSel(GG_DIRS, z.direction || 'up')}</select>`
+    : `<label class="md-lbl md-gauge__chk" title="Обычно 0 % — нижняя сторона линейки. С галочкой — верхняя"><input type="checkbox" ${a} data-f="ggflip"${z.flip ? ' checked' : ''} /> 0 % сверху</label>`;
+  return `<div class="gg-set">
+    <span class="md-lbl" title="Не видно (человек, пар, пропала картинка): столько секунд держим последнее значение, потом «нет данных» (−1)">держать, с</span>${mdNum(a + ' data-f="gghold"', ggNum(z.hold_s, GG_HOLD_DEF), 'min="0" max="3600" step="5"')}
+    ${own}
+    <span class="md-lbl" title="Значение — медиана стольких последних кадров: гасит дрожание, но запаздывает примерно на половину этих кадров">кадров</span>${mdNum(a + ' data-f="ggsmooth"', ggNum(z.smooth, 5), 'min="1" max="100" step="1"')}
+    ${way}</div>${tube ? '' : ggCalRowHtml(a, k)}`;
+}
+
+function ggColHtml(cam, z) {
+  const key = cam.id + '/' + z.id, tubes = ggTubes(cam), need = !ggHasColors(z);
+  const view = ggView[key] || 'mask', tol = ggNum(z.tol, GG_TOL_DEF);
   const seg = [['mask', 'маска', 'Красное — «заполнено», голубое — «пусто», тёмное — чужое; белая черта — уровень на этом кадре'], ['raw', 'кадр', 'Сам кадр без маски']]
-    .map(([v, t, tip]) => `<button type="button" class="${view === v ? 'on' : ''}" ${a} data-f="ggview" data-v="${v}" title="${tip}">${t}</button>`).join('');
-  return `<div id="md-gg-${escapeHtml(cam.id + '-' + z.id)}"><details class="md-det md-gauge__col"${need ? ' open' : ''}><summary>Цвета · ${escapeHtml(z.name)}</summary>
-    <div class="sh-col gg-col" data-ggcol="${k}" data-cam="${escapeHtml(cam.id)}" data-zone="${escapeHtml(z.id)}">
-      <div class="sh-col__body">
-        <div class="sh-prev gg-prev"><img alt="" data-ggprev="${k}" /><div class="sh-seg">${seg}</div></div>
-        <div class="gg-side">${ggColorRowHtml(z, a, 'fill')}${ggColorRowHtml(z, a, 'empty')}
-          <label class="gg-tol" title="Насколько цвет точки может отличаться от образца. Фон краснеет на маске — уменьшите; колонка вся тёмная — увеличьте">допуск цвета
-            <input type="range" class="sh-rng" style="--trk:linear-gradient(90deg,#334155,#a855f7)" ${a} data-f="ggtol" min="3" max="40" step="1" value="${tol}" /><output>${tol}</output></label>
-          <div class="net-hint">${need ? 'Возьмите пипеткой по одному цвету «заполнено» и «пусто» — без них значения нет.' : 'Внутри разметки колонка должна делиться на красную и голубую части, а фон — не краситься: иначе закрытая колонка прочтётся неверно. Лучше четыре точки вплотную к колонке.'}</div></div>
-      </div>
-      <div class="net-hint sh-col__note" data-ggprevn="${k}"></div>
-    </div></details></div>`;
+    .map(([v, t, tip]) => `<button type="button" class="${view === v ? 'on' : ''}" data-f="ggview" data-v="${v}" title="${tip}">${t}</button>`).join('');
+  const tabs = tubes.map((q) => `<button type="button" class="gg-tab${q.id === z.id ? ' on' : ''}${ggHasColors(q) ? '' : ' no'}" data-ggtab="${escapeHtml(q.id)}" title="${escapeHtml(q.name)}${ggHasColors(q) ? '' : ': цвета не заданы'}">${ggDot(q.fill_colors)}${ggDot(q.empty_colors)}${escapeHtml(q.name)}</button>`).join('');
+  const from = tubes.filter((q) => q.id !== z.id && ggHasColors(q));
+  const copy = from.length ? `<span class="gg-copy">взять цвета у <select data-ggsrc>${from.map((q) => `<option value="${escapeHtml(q.id)}">${escapeHtml(q.name)}</option>`).join('')}</select>` +
+    `<button type="button" class="btn-secondary md-x" data-f="ggcopy" title="Образцы «заполнено» и «пусто» и допуск этого уровнемера заменятся на чужие: удобно, когда колонки одинаковые и свет один">скопировать</button></span>` : '';
+  return `<div class="gg-ov__head"><b>Цвета</b><div class="gg-tabs">${tabs}</div><span class="md-sp"></span>${copy}<button type="button" class="btn-secondary md-x" data-ggx title="Закрыть (Esc)" aria-label="Закрыть">✕</button></div>
+    <div class="gg-ov__body gg-col" data-ggcol="${escapeHtml(key)}" data-cam="${escapeHtml(cam.id)}" data-zone="${escapeHtml(z.id)}">
+      <div class="gg-prev"><img alt="" data-ggprev="${escapeHtml(key)}" /><div class="sh-seg">${seg}</div></div>
+      <div class="gg-side">${ggColorRowHtml(z, '', 'fill')}${ggColorRowHtml(z, '', 'empty')}
+        <label class="gg-tol" title="Насколько цвет точки может отличаться от образца. Фон краснеет на маске — уменьшите; колонка вся тёмная — увеличьте">допуск цвета
+          <input type="range" class="sh-rng" style="--trk:linear-gradient(90deg,#334155,#a855f7)" data-f="ggtol" min="3" max="40" step="1" value="${tol}" /><output>${tol}</output></label>
+        <div class="net-hint">${need ? 'Возьмите пипеткой по одному цвету «заполнено» и «пусто» — без них значения нет.' : 'Внутри разметки колонка делится на красную и голубую части, а фон не красится: иначе закрытая колонка прочтётся неверно. Лучше четыре точки вплотную к колонке.'}</div>
+        ${ggSettingsHtml(z, '', key)}
+        <div><button type="button" class="btn-secondary md-x" data-f="ggremark" title="Разметить колонку заново: цвета, настройки и сценарий останутся">разметить контур заново</button></div></div>
+    </div>
+    <div class="net-hint" data-ggprevn="${escapeHtml(key)}"></div>`;
+}
+
+function ggColRender() {
+  const { z } = ggColZone();
+  if (!ggCol.el || !z) { ggColClose(); return; }
+  const box = ggCol.el.querySelector('.gg-ov__box'), cam = mvCam(ggCol.cam);
+  box.innerHTML = ggColHtml(cam, z);
+  if (mvReadOnly()) box.querySelectorAll('input, select, button[data-f], [data-ggsrc]').forEach((c) => { if (c.dataset.f !== 'ggview') c.disabled = true; });      // оператору окно только для просмотра
+  ggPrevLoad(box.querySelector('[data-ggcol]'), true);
+}
+
+function ggColAct(t) {
+  const { cam, z } = ggColZone();
+  if (!z) return;
+  if (t.dataset.f === 'ggremark') ggColClose();
+  if (ggOnZone(t, cam, z) && ggCol.el) ggColRender();
+}
+
+function ggColKey(e) { if (e.key === 'Escape' && !ggPip.el) ggColClose(); }       // пипетка поверх окна закрывается своим Esc
+
+function ggColClose() {
+  document.removeEventListener('keydown', ggColKey);
+  if (ggCol.el) ggCol.el.remove();
+  ggCol.el = null;
+}
+
+function ggColOpen(camId, zoneId) {
+  ggColClose();
+  Object.assign(ggCol, { cam: camId, zone: zoneId });
+  const el = document.createElement('div');
+  el.className = 'sh-pipov gg-ov';
+  el.innerHTML = '<div class="sh-pipov__box gg-ov__box" role="dialog" aria-label="Цвета уровнемера"></div>';
+  document.body.appendChild(el);
+  ggCol.el = el;
+  el.addEventListener('mousedown', (e) => { if (e.target === el) ggColClose(); });
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.ggx !== undefined) ggColClose();
+    else if (b.dataset.ggtab) { ggCol.zone = b.dataset.ggtab; ggColRender(); }
+    else if (b.dataset.f) ggColAct(b);
+  });
+  el.addEventListener('change', (e) => { const t = e.target; if (t.dataset && t.dataset.f && t.tagName !== 'BUTTON') ggColAct(t); });
+  el.addEventListener('input', (e) => { if (e.target.dataset && e.target.dataset.f === 'ggtol') ggOnSlide(e.target); });
+  document.addEventListener('keydown', ggColKey);
+  ggColRender();
 }
 
 // строка «подгонка» в карточке стрелки; кнопки включает ggCalPaint, пока указатель виден
@@ -274,28 +346,20 @@ function ggCardHtml(cam, z, i) {
   const a = `data-md="z" data-cam="${escapeHtml(cam.id)}" data-i="${i}"`;
   const k = escapeHtml(cam.id + '-' + z.id);
   const tube = z.type === 'tube';
-  const own = tube
-    ? `<span class="md-lbl" title="Сколько % строк колонки должно сходиться с картиной «до уровня заполнено, дальше пусто». Меньше — колонку не видно (закрыли, пар, блик, не те цвета): значение не берём. Сколько сходится сейчас — в строке выше">качество от, %</span>${mdNum(a + ' data-f="ggquality"', ggNum(z.min_quality, GG_QUALITY_DEF), 'min="50" max="100" step="1"')}`
-    : `<span class="md-lbl" title="Пятно цвета меньше этого числа точек кадра за указатель не принимаем. Сколько точек у пятна сейчас — в строке выше">пятно от</span>${mdNum(a + ' data-f="ggarea"', ggNum(z.min_area, 200), 'min="1" step="50"')}`;
-  const way = tube
-    ? `<span class="md-lbl" title="Где на разметке 0 % и куда растёт уровень">растёт</span><select ${a} data-f="ggdir">${mdSel(GG_DIRS, z.direction || 'up')}</select>`
-    : `<label class="md-lbl md-gauge__chk" title="Обычно 0 % — нижняя сторона линейки. С галочкой — верхняя"><input type="checkbox" ${a} data-f="ggflip"${z.flip ? ' checked' : ''} /> 0 % сверху</label>`;
-  return `<div class="md-zone md-gauge">
-    <div class="md-zone__ctl">
-      <div class="md-zone__row"><input type="text" ${a} data-f="name" value="${escapeHtml(z.name)}" title="${escapeHtml(z.id)}" />
-        <span class="gg-kind" title="Вид уровнемера">${GG_KIND[z.type]}</span><b class="md-gauge__v" id="md-zv-${k}" title="Уровень, % шкалы">–</b><span class="md-sp"></span>
-        <button type="button" class="btn-secondary md-x" ${a} data-f="ggremark" title="Разметить заново: цвета, настройки и сценарий останутся">разметить</button>
-        <button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить уровнемер">✕</button></div>
-      <div class="md-zstat" id="md-st-${k}"></div>
-      <div class="md-zone__row"><span class="md-lbl" title="Не видно (человек, пар, пропала картинка): столько секунд держим последнее значение, потом «нет данных» (−1)">держать, с</span>${mdNum(a + ' data-f="gghold"', ggNum(z.hold_s, GG_HOLD_DEF), 'min="0" max="3600" step="5"')}
-        ${own}
-        <span class="md-lbl" title="Значение — медиана стольких последних кадров: гасит дрожание, но запаздывает примерно на половину этих кадров">кадров</span>${mdNum(a + ' data-f="ggsmooth"', ggNum(z.smooth, 5), 'min="1" max="100" step="1"')}</div>
-      <div class="md-zone__row">${way}</div>
-      ${tube ? '' : ggCalRowHtml(a, k)}
-      ${ggPlcHtml(cam, z, a)}
-    </div>
-    <div class="md-zone__chart"><canvas id="md-ch-${k}" height="84"></canvas></div>
-  </div>${tube ? ggTubeColorsHtml(cam, z, a) : ggPointerColorsHtml(cam, z, a)}`;
+  const colors = tube
+    ? `<span class="gg-dots" title="Цвета: заполнено и пусто">${ggDot(z.fill_colors)}${ggDot(z.empty_colors)}</span><button type="button" class="btn-secondary md-x${ggHasColors(z) ? '' : ' gg-need'}" ${a} data-f="ggcolors" title="Окно цветов: пипетка, допуск и настройки; вкладки — другие уровнемеры камеры">${ggHasColors(z) ? 'цвета' : 'разметить цвета'}</button>` : '';
+  const more = tube ? ''
+    : `<details class="md-det md-gauge__col"><summary>Настройки · цвета</summary>
+        <div class="gg-set"><button type="button" class="btn-secondary md-x" ${a} data-f="ggremark" title="Разметить заново: цвета, настройки и сценарий останутся">разметить заново</button></div>
+        ${ggSettingsHtml(z, a, k)}</details>${ggPointerColorsHtml(cam, z, a)}`;
+  return `<div class="md-gauge gg-card">
+    <div class="gg-line"><input type="text" ${a} data-f="name" value="${escapeHtml(z.name)}" title="${escapeHtml(z.id)}" />
+      <span class="gg-kind" title="Вид уровнемера">${GG_KIND[z.type]}</span><b class="md-gauge__v" id="md-zv-${k}" title="Уровень, % шкалы">–</b>
+      <canvas id="md-ch-${k}" height="34"></canvas>${colors}${ggPlcHtml(cam, z, a)}
+      <button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить уровнемер">✕</button></div>
+    <div class="gg-sub"><span class="md-zstat" id="md-st-${k}"></span><span class="md-zstat gg-lost" id="md-gl-${k}" title="Провал — колонка не читается и значение держится (жёлтая полоска под графиком) либо данных нет (красная). Считается по точкам графика за выбранный период"></span></div>
+    ${more}
+  </div>`;
 }
 
 // число рядом с названием в карточке
@@ -312,9 +376,21 @@ function ggStatHtml(z, cur, st) {
   return (cur.held ? `<span style="color:var(--warning)">${ggHoldText(cur)} последнее: ${why || 'не видно'}</span>` : now) + sum;
 }
 
-function ggDrawChart(cv, d, t, ok) {
-  const vals = d.flow.map((v, i) => (d.bit[i] ? v : null));
-  mdDrawSeries(cv, t, vals, ok, 0, 100, { h: cv.height || 84, tip: (i) => (vals[i] == null ? 'нет данных' : 'уровень <b>' + ggFmt(vals[i]) + '</b>') });
+function ggDrawChart(cv, d, t, ok, z) {
+  const thr = !z ? 0 : z.type === 'tube' ? ggNum(z.min_quality, GG_QUALITY_DEF) : ggNum(z.min_area, 200);     // ниже порога значение «держится»
+  const vals = [], strip = [];
+  let n = 0, bad = 0, runs = 0, prev = false;
+  d.flow.forEach((v, i) => {
+    const live = ok[i] !== 0, on = !!d.bit[i], held = on && d.diff[i] < thr, lost = live && (!on || held);
+    vals.push(on ? v : null);
+    strip.push(!live ? '' : !on ? '#ef4444' : held ? '#fbbf24' : '#16a34a');
+    if (live) { n += 1; if (lost) { bad += 1; if (!prev) runs += 1; } }
+    prev = lost;
+  });
+  mdDrawSeries(cv, t, vals, ok, 0, 100, { mini: true, strip, h: cv.height || 34,
+    tip: (i) => (vals[i] == null ? 'нет данных' : 'уровень <b>' + ggFmt(vals[i]) + '</b>' + (strip[i] === '#fbbf24' ? ' · держу последнее' : '')) });
+  const el = document.getElementById('md-gl-' + cv.id.slice(6));
+  if (el) el.innerHTML = !n ? '' : runs ? `<span style="color:var(--warning)">провалов за ${mdFmtWin(MD.win)}: ${runs} · ${Math.round(100 * bad / n)} % времени</span>` : `без провалов за ${mdFmtWin(MD.win)}`;
 }
 
 // поля карточки; true — событие обработано
@@ -328,6 +404,12 @@ function ggOnZone(t, cam, z) {
     MD.open['sc-s' + n] = true;
     mdEdit(() => list.push({ id: 's' + n, name: cam.name + ' · ' + z.name, rule: 'value', signal: 'move', sources: [{ camera: cam.id, zone: z.id }], out: null }), false);
     MD.tab = 'plc'; MD.key = ''; renderMotionDock();
+    return true;
+  }
+  if (f === 'ggcolors') { ggColOpen(cam.id, z.id); return true; }
+  if (f === 'ggcopy') {                                       // чужие образцы и допуск: колонки одинаковые, свет один
+    const sel = t.parentElement.querySelector('[data-ggsrc]'), src = sel && cam.zones.find((q) => q.id === sel.value);
+    if (src) mdEdit(() => { z.fill_colors = src.fill_colors.map((c) => c.slice()); z.empty_colors = src.empty_colors.map((c) => c.slice()); z.tol = ggNum(src.tol, GG_TOL_DEF); }, true);
     return true;
   }
   if (f === 'ggremark') { openMarkModal('gauge', { camera: cam.id, replace: z.id }); return true; }
@@ -458,6 +540,7 @@ function ggPipClose() {
   document.removeEventListener('keydown', ggPipKey);
   if (ggPip.el) ggPip.el.remove();
   ggPip.el = null;
+  if (ggCol.el) ggColRender();
 }
 function ggPipClock() {
   const c = ggPip.el && ggPip.el.querySelector('[data-ggclock]');
@@ -556,6 +639,7 @@ function ggPipClick(e) {
   if (ggDist(lab, z[other + '_colors']) < 3) { msg('Такой же цвет уже взят как «' + GG_CLASS[other] + '»: сначала уберите тот образец'); return; }
   if (list.length >= GG_MAX_COLORS) { msg('Не больше ' + GG_MAX_COLORS + ' образцов — уберите ненужный в карточке'); return; }
   mdEdit(() => { z[w + '_colors'] = list.concat([lab]); }, true);
+  if (ggCol.el) ggColRender();
   const next = !(z[other + '_colors'] || []).length ? other : w;      // взяли первый цвет — сразу переходим ко второму
   msg('Добавлен цвет «' + GG_CLASS[w] + '»' + (next !== w ? '. Теперь кликните по «' + GG_CLASS[next] + '»' : ''));
   ggPip.w = next;

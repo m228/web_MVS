@@ -57,6 +57,7 @@ OT_RELEASE_UM = 500         # тревога снимается, когда вс
 OT_STOP_EVERY_TICKS = 5     # пока выше порога — повтор «Стоп М1» (команда стоп в очередь прошивки не встаёт)
 OT_STOP_MAX = 40            # не больше стопов за один заход
 OT_REALERT_SEC = 300.0      # повтор тревоги, пока датчик всё ещё выше порога
+ZL_TOL_UM = 300             # ноль после ребута восстановлен, когда энкодер и расчётная сошлись в пределах этого
 # защита от «ухода в ноль»: плата сама уводит голову М1 к стеклу при нормальной цели в 1253 (данные 07.12: 600 мкм -> 0 за 0,3 с,
 # цель в регистре не менялась). Расчётная резко упала к стеклу при цели выше ZG_TARGET_UM (или в пробе стоит у стекла ZG_HOLD_TICKS) ->
 # «Стоп М1», проба сорвана, тревога high; повтор за ZG_REPEAT_SEC -> Авария до ручного сброса. «Поиск 0» не запускаем (решение Макса 08.12).
@@ -279,6 +280,9 @@ class MicroscopeFSM:
         self._ot_limit = int(config.get("m1_overtravel_um", M1_OVERTRAVEL_UM) or 0)
         self._ot_active = False
         self._ot_ticks = 0
+        # после ребута платы энкодер удваивается, а расчётная = 0: ноль потерян, пока они не сойдутся (см. _zero_lost_check)
+        self._zero_lost = False
+        self._seen_restarts = getattr(plate, "restart_count", 0)
         self._ot_stops = 0
         self._ot_alert_t = 0.0
 
@@ -670,8 +674,8 @@ class MicroscopeFSM:
         lim = self._ot_limit
         if lim <= 0:
             return
-        vals = {"calc": pos1, "enc": pos_enc, "ai": pos1_ai}
-        nums = {k: v for k, v in vals.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        vals = {"calc": pos1, "enc": None if self._zero_lost else pos_enc, "ai": pos1_ai}   # энкодер после ребута платы врёт
+        nums ={k: v for k, v in vals.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
         over = {k: v for k, v in nums.items() if v > lim}
         if not over:
             self._ot_ticks = 0
@@ -716,6 +720,29 @@ class MicroscopeFSM:
             with self._lock:
                 if not self.manual and not self._fault:
                     self._raise_fault("М1 ушёл за %d мкм — послан «Стоп М1»" % lim)
+
+    def _zero_lost_check(self, pos1, pos_enc):
+        """Плата перезапустилась (аптайм упал, plate.restart_count вырос): она обнуляет расчётную, а энкодер удваивает,
+        голова при этом стоит где стояла. Пока энкодер и расчётная не сойдутся (после «Поиска 0»/автокалибровки),
+        новые пробы не стартуем, автокалибровку просим на ближайшей пропарке, энкодер в защиту от убегания не берём.
+        Вызывается ВНЕ лока."""
+        n = getattr(self.plate, "restart_count", 0)
+        if n != self._seen_restarts:
+            self._seen_restarts = n
+            if not self._zero_lost:
+                self._zero_lost = True
+                text = "Плата перезапустилась — ноль М1 потерян (энкодер сдвинут): новые пробы стоят, нужен «Поиск 0»"
+                log_event("microscope_fsm", text, "warn", {"enc": pos_enc, "calc": pos1})
+                try:
+                    import sysmon
+                    sysmon.report("m1_zero_lost", "high", text, {"enc": pos_enc, "calc": pos1})
+                except Exception as e:
+                    log_event("microscope_fsm", "Тревога о потере нуля М1 не отправлена", "warn", {"error": str(e)})
+        elif (self._zero_lost and isinstance(pos1, (int, float)) and isinstance(pos_enc, (int, float))
+              and abs(pos_enc - pos1) <= ZL_TOL_UM):
+            self._zero_lost = False
+            log_event("microscope_fsm", "Ноль М1 восстановлен: энкодер и расчётная сошлись", "info",
+                      {"enc": pos_enc, "calc": pos1})
 
     def _zero_guard(self, pos1, pos_enc):
         """Голова М1 ушла к стеклу при далёкой цели -> «Стоп М1», срыв пробы, тревога (Авария при повторе за час).
@@ -1273,6 +1300,8 @@ class MicroscopeFSM:
                     label = "Ожидание — «Автомат» выключен"
                 elif not stage_in:
                     label = "Ожидание — варка не идёт (стадия %d, нужно 3–9 или 20)" % self.stage
+                elif self._zero_lost:
+                    label = "Ожидание — плата перезапускалась, ноль М1 потерян: нужен «Поиск 0»"
                 elif self._trigger_mode == "sv":
                     if self._last_sv_shot is None:
                         label = "Ожидание — жду СВ в диапазоне %g–%g (сейчас %.1f)" % (
@@ -1411,6 +1440,7 @@ class MicroscopeFSM:
         connected = self.plate.status.get("connected", False)
 
         # защита от убегания М1 — первой, до любой логики: работает всегда (авто, ручной, калибровка)
+        self._zero_lost_check(pos1, pos_enc)
         self._overtravel_guard(pos1, pos_enc, pos1_ai)
         self._zero_guard(pos1, pos_enc)
 
@@ -1439,7 +1469,7 @@ class MicroscopeFSM:
                 if not stage11:
                     self._ac_armed = False
                 self._stage11_prev = stage11
-            if (self._ac_armed and self._ac_enabled and self._varka_count >= self._ac_every_n
+            if (self._ac_armed and self._ac_enabled and (self._varka_count >= self._ac_every_n or self._zero_lost)
                     and not self._cal_active and not self.manual and self.mode == 0 and not self.sw3 and connected):
                 self._ac_armed = False
                 self._cal_begin("пропарка")
@@ -1479,7 +1509,7 @@ class MicroscopeFSM:
             # Стадия вне диапазона -> ничего не капает, новый цикл не стартует (уже идущий доводим),
             # счётчик СВ сбрасываем (новая варка снимет заново с sv_from).
             stage_ok = self._ignore_stage or self._stage_in()
-            if self.sw0 and stage_ok and not self._cal_active:   # идёт калибровка — цикл не стартуем
+            if self.sw0 and stage_ok and not self._cal_active and not self._zero_lost:   # калибровка или потерян ноль — цикл не стартуем
                 if self.mode == 0:
                     if self._trigger_mode == "sv":
                         # запоминаем ТОЧНОЕ СВ на старте цикла и снимаем следующую пробу, когда

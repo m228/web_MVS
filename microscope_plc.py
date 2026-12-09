@@ -49,7 +49,8 @@ class PlateClient:
         # слова OUT из карты "out" — их ПК и переписывает после переподключения. Остальные
         # (1251/1252/1255/1256/1259) ПК не пишет: их смысл в прошивке не разобран, нули туда не льём.
         self._out_owned = sorted({int(i) for i in config.get("out", {}).values() if 0 <= int(i) < self._block_len})
-        self._uptime_prev = None   # прошлый аптайм платы (1523): если стал меньше — плата перезапускалась
+        self.restart_count = 0     # сколько перезапусков платы увидели (энкодер после них сдвинут — см. FSM._zero_lost_check)
+        self._uptime_prev = None   #прошлый аптайм платы (1523): если стал меньше — плата перезапускалась
         self._last_write_warn = 0.0
         self._last_read_warn = 0.0
 
@@ -461,6 +462,8 @@ class PlateClient:
         if not isinstance(up, (int, float)):
             return
         if self._uptime_prev is not None and up + 10 < self._uptime_prev:
+            if self._uptime_prev < 60000:      # не переход через 65536 — настоящий перезапуск: автомат узнает по счётчику
+                self.restart_count += 1
             log_event("microscope_plc", "Плата перезапустилась — возвращаю яркость, частоту и выходы", "info",
                       {"uptime_s": up, "was": self._uptime_prev})
             self._restore_after_restart()

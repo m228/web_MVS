@@ -76,6 +76,10 @@
 .is-trainer #trainerLink, .is-trainer #tourLink,.is-trainer #multiUpdateBtn, .is-trainer #multiAddRtspBtn { display: none !important; }
 /* микроскоп, полоса снизу: оставляем Плату, Тренды и Отчёт; остальное (ПЛК, распознавание, настройки CV, сравнение, ролик) в уроке не нужно */
 .is-trainer #telePlcBtn, .is-trainer #teleCvBtn, .is-trainer #teleCfgBtn, .is-trainer #teleCompareBtn, .is-trainer #teleVideoBtn { display: none !important; }
+/* кнопок осталось три, а не восемь: сетка и ползунок считают по трём ячейкам (Плата 0, Тренды 1, Отчёт 2) */
+.is-trainer .micro-tele-seg.micro-tele-seg { --seg-n: 3; width: 380px; }
+.is-trainer .micro-tele-seg.trend { --seg-i: 1; }
+.is-trainer .micro-tele-seg.report { --seg-i: 2; }
 
 body.tr-menu { min-height: 100vh; }
 .tr-menu .tr-pack { display: flex; flex-direction: column; gap: 10px; padding: 16px 20px; border-radius: 24px; }

@@ -345,7 +345,8 @@ def test_shafts_pipette_step_follows_the_modal_and_explains_autocal():
     one = (base / "trainer" / "lesson-shafts.js").read_text(encoding="utf-8")
     two = (base / "trainer" / "lesson-shafts2.js").read_text(encoding="utf-8")
     ui = (base / "multi" / "16-shafts.js").read_text(encoding="utf-8")
-    assert "pipOpen() ? pipTarget(id)" in one and "&& !pipOpen()" in one and "pipOpen() ? pipTarget(DOWN)" in two and "&& !pipOpen()" in two
+    assert "pipOpen() ? pipTarget(id)" in one and "&& !pipOpen()" in one and "&& !pipOpen()" in one
+    assert "pipOpen" not in two and "T.lesson !== 'shafts2'" in two          # часть 2: метки уже стоят заготовкой на обеих камерах, пипетки и заготовка только в части 2
     assert "не меньше примерно 5 минут" in one and "до 30 секунд" in one
     assert "is-trainer" in ui and "стоп-кадр включён: метка не крутится" in ui and "data-pipring" in ui and "shPipAutoTip" in ui
     assert "sh-pipov__ring" in (ROOT / "page" / "static" / "style.css").read_text(encoding="utf-8")

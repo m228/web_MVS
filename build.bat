@@ -1,5 +1,5 @@
 @echo off
-rem Build the MaxVision bundle on the build machine (needs Python 3.11 + .venv with deps).
+rem Build the MaxVision bundle on the build machine (needs isolated Python 3.12.0 + .venv with approved deps).
 rem Partial release: only components whose version is higher than in the previous release manifest are published
 rem (VERSION = main app, component_versions.json = cv/video/motion/level/voice). The main app (PyInstaller, ~90 MB) is built only if its VERSION was raised.
 rem Output: dist\<component>_v<its version>.zip + dist\components.json + dist\release_files.txt (what release.bat publishes).
@@ -10,11 +10,16 @@ cd /d "%~dp0"
 
 if not exist ".venv\Scripts\activate.bat" (
     echo [build] No .venv found. Create it and install deps:
-    echo         py -3.11 -m venv .venv
-    echo         .venv\Scripts\pip install -r requirements.txt
+    echo         py -3.12 -m venv .venv  ^(Python 3.12.0 required^)
+    echo         See BUILDING.md for the approved environment.
     exit /b 1
 )
 call ".venv\Scripts\activate.bat"
+
+".venv\Scripts\python.exe" -c "import sys; from pathlib import Path; from importlib.metadata import version; cfg = dict(line.split(' = ', 1) for line in (Path(sys.prefix) / 'pyvenv.cfg').read_text(encoding='utf-8').splitlines() if ' = ' in line); sys.exit(0 if sys.version_info[:3] == (3, 12, 0) and cfg.get('include-system-site-packages', '').lower() == 'false' and version('pyinstaller') == '6.22.3' and version('pyinstaller-hooks-contrib') == '2026.10' and version('opencv-python') == '4.13.0.92' else 1)" || (
+    echo [build] STOP: use the approved isolated environment in BUILDING.md.
+    exit /b 1
+)
 
 if not exist "dist" mkdir "dist"
 rem leftovers of an earlier build must not reach the release
@@ -32,14 +37,12 @@ if "%BUILD_main%"=="0" (
     goto services
 )
 
-python -m pip install --upgrade pyinstaller || exit /b 1
-
 rem enrollment key for monitoring auto-registration: same key as the receiver (monitor_server\data\server.json); kept out of git
 if exist "monitor_server\data\server.json" powershell -NoProfile -Command "try { $k = (Get-Content 'monitor_server\data\server.json' -Raw -Encoding UTF8 | ConvertFrom-Json).enroll_key; if ($k) { [IO.File]::WriteAllText('enroll_key.txt', $k.Trim()) } } catch { }"
 if exist "enroll_key.txt" (echo [build] enroll_key.txt found: auto-registration will work in this build) else (echo [build] WARNING: no enroll_key.txt - this build will NOT auto-register on the monitor. Start the receiver once, then rebuild.)
 
 echo [build] Building MaxVision %VER_main% ...
-pyinstaller --noconfirm web_MVS.spec || (echo [build] BUILD FAILED & exit /b 1)
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm web_MVS.spec || (echo [build] BUILD FAILED & exit /b 1)
 
 echo [build] Adding run.bat + update + UpdaterCV + UpdaterVideo + UpdaterMotion + UpdaterLevel + UpdaterVoice to the bundle ...
 copy /Y run.bat "dist\web_MVS\" >nul

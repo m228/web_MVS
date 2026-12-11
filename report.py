@@ -23,7 +23,7 @@ from typing import Optional
 
 import cv_store
 import cv_volume
-import db
+from storage import db
 import substages
 
 SIEVE_LABELS = ("дно <0,2", "0,2–0,5", "0,5–0,7", "0,7–0,8", "0,8–1", ">1")      # >1 = 1–1,2 + больше 1,2 (у маточника крупных нет)

@@ -38,7 +38,7 @@ from urllib.parse import urlparse
 
 import crash_report
 import enroll_client
-import sqlite_guard
+from storage import sqlite_guard
 import substages
 from logger import log_event, mask_secrets
 from paths import DATA_DIR, read_version
@@ -503,7 +503,7 @@ def outbox_count() -> int:
 def default_sources() -> dict:
     """Откуда берём данные. Всё — функции без аргументов, только чтение; тесты подменяют их целиком."""
     import camera_params
-    import db
+    from storage import db
     import paths
     import plate_config
     import services

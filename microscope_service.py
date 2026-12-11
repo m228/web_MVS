@@ -878,7 +878,7 @@ class MicroscopeService:
     def _log_mode(self, state, stage, first):
         """Колбэк автомата: режим сменился → в журнал режима (db.mode_log, тренд «Автомат / Ручной»). first — первый такт нового автомата:
         запуск приложения (в первый раз за процесс) или перезапуск автомата после применения настроек."""
-        import db
+        from storage import db
         booted = getattr(self, "_mode_booted", False)
         self._mode_booted = True
         text = ("Запуск приложения: " if first and not booted else "Автомат перезапущен: " if first else "") + self.MODE_LABELS.get(state, state)
@@ -886,7 +886,7 @@ class MicroscopeService:
 
     def _log_cycle_patch(self, patch):
         """Правки цикла пробы и режима камеры → в журнал режима: кто и когда тронул «стадии от…до», «СВ от…до» и т.п. (видно на тренде)."""
-        import db
+        from storage import db
         old = ((self.cfg or {}).get("probe_cycle") or {})
         new = patch.get("probe_cycle") or {}
         sm = (self.cfg or {}).get("sv_source")
@@ -910,7 +910,7 @@ class MicroscopeService:
     def _log_stage_map_change(self, old_sv, new_sv):
         """Правка карты стадий (вкладка «ПЛК») → в журнал режима: названия и состав стадий поменялись, на тренде видно когда."""
         try:
-            import db
+            from storage import db
             what = stage_map.describe_change(old_sv, new_sv)
             if what:
                 fsm = self.fsm

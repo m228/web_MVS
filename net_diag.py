@@ -308,7 +308,7 @@ def collect_local(rep: Report, facts: dict, cfg: dict) -> None:
     facts["admin"] = is_admin()
     rep.step(INFO, "права администратора: %s" % ("да" if facts["admin"] else "нет (исправления сети недоступны)"))
     facts["app_running"] = tcp_probe("127.0.0.1", 8000, 1)["ok"]
-    rep.step(OK if facts["app_running"] else WARN, "приложение web_MVS (порт 8000): %s" % ("работает" if facts["app_running"] else "не отвечает (закрыто?)"))
+    rep.step(OK if facts["app_running"] else WARN, "приложение MaxVision (порт 8000): %s" % ("работает" if facts["app_running"] else "не отвечает (закрыто?)"))
     facts["cfg"] = {"url": cfg["url"], "token_set": bool(cfg["token"]), "enabled": cfg["enabled"], "system_proxy": cfg["system_proxy"]}
     if not cfg["url"]:
         rep.step(WARN, "адрес приёмника в monitor.json не задан: проверю адреса по умолчанию")
@@ -457,7 +457,7 @@ def judge(f: dict) -> list[dict]:
         add(WARN, "Мониторинг на этом ПК не настроен/выключен",
             "Открой в приложении страницу «Мониторинг»: включи отправку, адрес приёмника и токен (или дождись авто-регистрации и нажми «Принять» в панели).")
     if f.get("app_running") is False:
-        add(WARN, "Приложение web_MVS не запущено", "Пульс шлёт само приложение. Запусти его (run.bat): без него «нет пульса» — это норма.")
+        add(WARN, "Приложение MaxVision не запущено", "Пульс шлёт само приложение. Запусти MaxVision.exe: без него «нет пульса» — это норма.")
 
     if wants_zt and zt.get("service") is None:
         add(FAIL, "ZeroTier не установлен", "Адрес приёмника лежит в сети ZeroTier, а клиента ZeroTier на ПК нет. Поставь ZeroTier One и подключись к сети.")

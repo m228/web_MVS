@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 import cv_store
-import db
+from storage import db
 import report
 from paths import DATA_DIR
 

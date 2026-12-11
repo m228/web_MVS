@@ -21,7 +21,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-import db
+from storage import db
 from logger import log_event
 
 REF_DIRNAME = "ref_set"

@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
-import sqlite_guard
+from storage import sqlite_guard
 from logger import log_event
 from paths import DATA_DIR
 

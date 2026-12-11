@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 $dir = $PSScriptRoot
 if ((Split-Path -Leaf $dir) -eq "updates" -and (Test-Path -LiteralPath (Join-Path $dir "..\run.py"))) { $dir = Split-Path -Parent $dir }
+if ((Split-Path -Leaf $dir) -eq "updates" -and ((Split-Path -Leaf (Split-Path -Parent $dir)) -eq "_internal")) { $dir = Split-Path -Parent (Split-Path -Parent $dir) }
 $h = @{ 'User-Agent' = 'web_MVS-updatelevel' }
 $repo = 'm228/web_MVS'
 

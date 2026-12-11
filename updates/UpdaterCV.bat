@@ -4,6 +4,7 @@ REM Run manually. Downloads cv_service from the latest GitHub release; first run
 REM installs torch + ultralytics (setup.bat). Not needed for camera/RTSP-only machines.
 cd /d "%~dp0"
 if exist "%~dp0..\run.py" cd /d "%~dp0.."
+for %%D in ("%~dp0..") do if /I "%%~nxD"=="_internal" cd /d "%~dp0..\.."
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0UpdaterCV.ps1"
 if errorlevel 1 (

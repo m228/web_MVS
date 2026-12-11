@@ -2,10 +2,10 @@
 rem Network diagnostic: why the monitor pulse does not reach the receiver. Report is saved as net_diag_*.txt next to this file.
 cd /d "%~dp0"
 set "EXE=MaxVision.exe"
-if not exist "%EXE%" set "EXE=web_MVS.exe"
+for %%D in ("%~dp0..") do if /I "%%~nxD"=="_internal" cd /d "%~dp0..\.."
 if not exist "%EXE%" (
-    echo [net-diag] MaxVision.exe not found next to this script.
+    echo [net-diag] MaxVision.exe not found in the MaxVision folder.
     pause
     exit /b 1
 )
-"%~dp0%EXE%" --net-diag %*
+"%CD%\%EXE%" --net-diag %*

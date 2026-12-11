@@ -82,3 +82,9 @@ sysmon.db-shm
 
 # --- данные рядом с программой: логин/пароль OPC UA (opcua_secret.json), сертификат клиента (opcua_pki) и пр. — не в git ---
 /data
+
+# Локальная оснастка релизной копии
+/build.bat
+/release.bat
+/MaxVision.spec
+/scripts/make_manifest.py

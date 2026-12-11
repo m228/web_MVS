@@ -25,6 +25,8 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
     if ($PSScriptRoot) { $Root = $PSScriptRoot }
     elseif ($PSCommandPath) { $Root = Split-Path -Parent $PSCommandPath }
     else { $Root = (Get-Location).Path }
+    if ((Split-Path -Leaf $Root) -eq "updates" -and (Test-Path -LiteralPath (Join-Path $Root "..\run.py"))) { $Root = Split-Path -Parent $Root }
+    if ((Split-Path -Leaf $Root) -eq "updates" -and ((Split-Path -Leaf (Split-Path -Parent $Root)) -eq "_internal")) { $Root = Split-Path -Parent (Split-Path -Parent $Root) }
 }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $logFile = Join-Path $Root 'uninstall.log'

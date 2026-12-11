@@ -3832,7 +3832,7 @@ def _updater_run_script():
         updater.is_frozen = lambda: True
         updater._app_dir = lambda: d
         r = updater.run_update_script(8000)
-        assert not r["ok"] and "update.ps1" in r["error"], r
+        assert not r["ok"] and "скрипт обновления MaxVision" in r["error"], r
         (d / "update.ps1").write_text("# stub", encoding="utf-8")
         updater.subprocess.Popen = fake_popen
         r = updater.run_update_script(8123)
@@ -3842,6 +3842,12 @@ def _updater_run_script():
         assert cmd[0].lower().endswith("powershell.exe") or cmd[0] == "powershell"
         assert cmd[cmd.index("-File") + 1] == str(d / "update.ps1") and cmd[cmd.index("-Root") + 1] == str(d) and cmd[cmd.index("-Port") + 1] == "8123", cmd
         assert "Hidden" in cmd and kw["creationflags"] & 0x00000010 and kw["creationflags"] & 0x00000200 and not kw["creationflags"] & 0x01000000, kw
+        nested = d / "_internal" / "updates" / "update.ps1"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("# stub", encoding="utf-8")
+        assert updater.run_update_script(8123)["ok"]
+        cmd, _ = calls[-1]
+        assert cmd[cmd.index("-File") + 1] == str(nested), cmd
     finally:
         updater.is_frozen, updater._app_dir, updater.subprocess.Popen = orig
     return "update.ps1 -Root -Port, скрытая консоль, новая группа, запасной запуск без breakaway"
@@ -4007,9 +4013,9 @@ def _updater():
 def _update_script():
     import shutil
     import subprocess
-    # update.ps1 / update.bat в сборке лежат рядом с exe, не в _internal (build.bat; оттуда же их берёт updater) —
+    # В сборке служебные скрипты входят в _internal и откатываются вместе с ним.
     # REAL_DATA_DIR: из исходников корень репозитория, из exe папка установки
-    script_dir = REAL_DATA_DIR if getattr(sys, "frozen", False) else BUNDLE_DIR / "updates"
+    script_dir = BUNDLE_DIR / "updates"
     ps1 = script_dir / "update.ps1"
     text = ps1.read_text(encoding="utf-8-sig")
     for must in ("Get-InstalledVersion", "'NaN'", "Stop-App", "Start-AppAndWait", "api/debug/info", "-ZipPath", "Move-Item", "откат"):

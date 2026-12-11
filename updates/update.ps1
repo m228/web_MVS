@@ -1,7 +1,7 @@
 ﻿# Обновление MaxVision одним запуском (update.bat): показывает установленную и последнюю версию, останавливает приложение,
 # заменяет файлы, запускает его снова и ждёт, пока оно поднимется. Если новая версия не поднялась — откатывает старую.
 # Данные (dataset\, Videos\, rtsp_cameras.json, cv_history\, cv_results\, plate_config.json) не трогает: заменяются только
-# MaxVision.exe (и его копия web_MVS.exe), _internal\ и файлы из архива (run.bat, UpdaterCV...). Работает и как первичная установка.
+# MaxVision.exe и _internal\ с приложением и служебными инструментами. Работает и как первичная установка.
 #
 # Параметры (обычно не нужны):
 #   -ZipPath <файл>   готовый архив web_MVS_v*.zip вместо скачивания (когда GitHub недоступен: скачали на другой машине)
@@ -54,6 +54,7 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
     elseif ($MyInvocation.MyCommand.Path) { $Root = Split-Path -Parent $MyInvocation.MyCommand.Path }
     else { $Root = (Get-Location).Path }
     if ((Split-Path -Leaf $Root) -eq "updates" -and (Test-Path -LiteralPath (Join-Path $Root "..\run.py"))) { $Root = Split-Path -Parent $Root }
+    if ((Split-Path -Leaf $Root) -eq "updates" -and ((Split-Path -Leaf (Split-Path -Parent $Root)) -eq "_internal")) { $Root = Split-Path -Parent (Split-Path -Parent $Root) }
 }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $logFile = Join-Path $Root 'update.log'
@@ -160,7 +161,7 @@ function Receive-Part([string]$url, [string]$part, [int64]$size, [int]$logEveryS
     $have = 0
     if (Test-Path -LiteralPath $part) { $have = (Get-Item -LiteralPath $part).Length }
     $req = [System.Net.HttpWebRequest]::Create($url)
-    $req.UserAgent = 'web_MVS-update'
+    $req.UserAgent = 'MaxVision-update'
     $req.Proxy = [System.Net.WebRequest]::DefaultWebProxy
     $req.Timeout = 60000                                  # ждать ответ сервера
     $req.ReadWriteTimeout = $stallSec * 1000              # «повисшая» связь без обрыва: чтение оборвётся, и попытка начнётся снова
@@ -413,19 +414,19 @@ function Invoke-Update {
     } else {
         Log 'смотрю последний релиз на GitHub...'
         try {
-            $rel = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing }
+            $rel = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'MaxVision-update' } -UseBasicParsing }
             $latest = ([string]$rel.tag_name).Trim().TrimStart('v', 'V')
             $script:relCache = $rel; $script:relTried = $true      # тот же ответ GitHub пригодится дополнениям
             $mv = Get-ManifestVersion 'main'                        # версия приложения по манифесту релиза; без манифеста — тег
             if ($mv) { $latest = $mv }
-            elseif (-not ($rel.assets | Where-Object { $_.name -like 'web_MVS_*.zip' })) {
+            elseif (-not ($rel.assets | Where-Object { ($_.name -like 'MaxVision_*.zip' -or $_.name -like 'web_MVS_*.zip') })) {
                 # релиз частичный (приложения в нём нет), а манифест не прочитался: версию приложения по тегу не определить
-                throw 'в последнем релизе нет web_MVS_*.zip, а components.json не прочитан — версию приложения определить нельзя'
+                throw 'в последнем релизе нет архива MaxVision, а components.json не прочитан — версию приложения определить нельзя'
             }
         } catch {
             Log 'последняя версия: NaN (не удалось определить)' 'Yellow'
             Log ("причина: " + $_.Exception.Message) 'Yellow'
-            Log 'GitHub недоступен с этой машины? Скачайте web_MVS_v*.zip на другом компьютере и запустите: update.ps1 -ZipPath <путь к архиву>' 'Yellow'
+            Log 'GitHub недоступен с этой машины? Скачайте ZIP MaxVision на другом компьютере и запустите: update.ps1 -ZipPath <путь к архиву>' 'Yellow'
             throw 'не удалось узнать последнюю версию'
         }
     }
@@ -449,7 +450,7 @@ function Invoke-Update {
     # --- скачать и проверить ---
     if (-not $zipFile) {
         $asset = Get-ComponentAsset (Get-ComponentDef 'main')       # архив приложения: по манифесту (может лежать в одном из прошлых релизов), иначе по маске в последнем
-        if (-not $asset) { throw 'не нашёл архив web_MVS_*.zip ни в последнем релизе, ни в релизе из манифеста' }
+        if (-not $asset) { throw 'не нашёл архив MaxVision ни в последнем релизе, ни в релизе из манифеста' }
         $zipFile = Join-Path $tmp $asset.name
         Log ("скачиваю {0} ({1:N1} МБ)..." -f $asset.name, ($asset.size / 1MB))
         Save-Download $asset.browser_download_url $zipFile ([int64]$asset.size) (Get-AssetSha $asset)
@@ -458,7 +459,7 @@ function Invoke-Update {
     $stage = Join-Path $tmp 'stage'
     Log 'распаковываю архив...'
     Expand-Archive -LiteralPath $zipFile -DestinationPath $stage -Force
-    if (-not (Test-Path -LiteralPath (Join-Path $stage 'web_MVS.exe')) -or -not (Test-Path -LiteralPath (Join-Path $stage '_internal'))) { throw 'в архиве нет web_MVS.exe или _internal — архив неполный' }
+    if (-not (Get-AppExe $stage) -or -not (Test-Path -LiteralPath (Join-Path $stage '_internal'))) { throw 'в архиве нет MaxVision.exe или _internal — архив неполный' }
 
     # --- остановить, заменить с откатом ---
     Stop-App
@@ -610,7 +611,7 @@ function Test-VenvBroken([string]$venvDir) {
 # Один релиз GitHub несёт все архивы одной версии: web_MVS_v*.zip, cv_service_v*.zip, video_service_v*.zip, motion_service_v*.zip, level_service_v*.zip, voice_service_v*.zip.
 # Что обновлять — выбирает меню (или -Components main,cv,video,motion,level,voice); прошлый выбор помнится в update_choice.json.
 $ComponentDefs = @(
-    @{ Key = 'main';   Title = 'Основное приложение (MaxVision)';           Dir = '';               Asset = 'web_MVS_*.zip';       Marker = '';                Heavy = $false },
+    @{ Key = 'main';   Title = 'Основное приложение (MaxVision)';           Dir = '';               Asset = 'MaxVision_*.zip';       Marker = '';                Heavy = $false },
     @{ Key = 'cv';     Title = 'CV микроскопа (cv_service)';               Dir = 'cv_service';     Asset = 'cv_service_*.zip';    Marker = 'detector.py';     Heavy = $true },
     @{ Key = 'video';  Title = 'Видео-ролик микроскопа (video_service)';   Dir = 'video_service';  Asset = 'video_service_*.zip'; Marker = 'render.py';       Heavy = $false },
     @{ Key = 'motion'; Title = 'CV RTSP / движение (motion_service)';      Dir = 'motion_service'; Asset = 'motion_service_*.zip'; Marker = 'motion_engine.py'; Heavy = $false },
@@ -635,7 +636,7 @@ function Get-Release {
     # последний релиз GitHub (один запрос на запуск); $null — недоступен
     if ($script:relTried) { return $script:relCache }
     $script:relTried = $true
-    try { $script:relCache = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing } }
+    try { $script:relCache = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'MaxVision-update' } -UseBasicParsing } }
     catch { $script:relCache = $null; Log ("релиз GitHub недоступен: " + $_.Exception.Message) 'Yellow' }
     return $script:relCache
 }
@@ -651,7 +652,7 @@ function Get-Manifest {
     $a = $rel.assets | Where-Object { $_.name -eq 'components.json' } | Select-Object -First 1
     if (-not $a) { return $null }
     try {
-        $r = Invoke-WithRetry { Invoke-WebRequest -Uri $a.browser_download_url -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing }
+        $r = Invoke-WithRetry { Invoke-WebRequest -Uri $a.browser_download_url -Headers @{ 'User-Agent' = 'MaxVision-update' } -UseBasicParsing }
         $txt = $r.Content
         if ($txt -is [byte[]]) { $txt = [System.Text.Encoding]::UTF8.GetString($txt) }
         $script:manifest = ([string]$txt).TrimStart([char]0xFEFF) | ConvertFrom-Json
@@ -684,18 +685,22 @@ function Get-ComponentAsset($d) {
         if ($rel -and ([string]$rel.tag_name) -eq $tag) { $r = $rel }
         else {
             if (-not $script:tagRelCache.ContainsKey($tag)) {
-                try { $script:tagRelCache[$tag] = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing } }
+                try { $script:tagRelCache[$tag] = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers @{ 'User-Agent' = 'MaxVision-update' } -UseBasicParsing } }
                 catch { $script:tagRelCache[$tag] = $null; Log ("релиз $tag недоступен: " + $_.Exception.Message) 'Yellow' }
             }
             $r = $script:tagRelCache[$tag]
         }
         if ($r) {
+            if ($d.Key -eq "main") {
+                $modern = $r.assets | Where-Object { $_.name -eq "MaxVision_v$($c.version).zip" } | Select-Object -First 1
+                if ($modern) { return $modern }
+            }
             $a = $r.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
             if ($a) { return $a }
         }
         Log ("архив $name в релизе $tag не найден — ищу по маске в последнем релизе") 'Yellow'
     }
-    if ($rel) { return ($rel.assets | Where-Object { $_.name -like $d.Asset } | Select-Object -First 1) }
+    if ($rel) { return ($rel.assets | Where-Object { $_.name -like $d.Asset -or ($d.Key -eq 'main' -and $_.name -like 'web_MVS_*.zip') } | Select-Object -First 1) }
     return $null
 }
 
@@ -714,7 +719,9 @@ function Get-ZipDirVersion([string]$zip) {
 function Find-ZipInDir($d) {
     if (-not $ZipDir -or -not (Test-Path -LiteralPath $ZipDir)) { return $null }
     $pat = $d.Asset -replace '_\*', '_v*'
-    return (Get-ChildItem -LiteralPath $ZipDir -Filter $pat -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+    $items = @(Get-ChildItem -LiteralPath $ZipDir -Filter $pat -File -ErrorAction SilentlyContinue)
+    if ($d.Key -eq 'main' -and !$items) { $items = @(Get-ChildItem -LiteralPath $ZipDir -Filter 'web_MVS_v*.zip' -File -ErrorAction SilentlyContinue) }
+    return ($items | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
 }
 
 function Get-LatestVersionFor($d) {

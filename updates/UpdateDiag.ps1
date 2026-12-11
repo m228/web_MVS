@@ -5,6 +5,7 @@ param([int]$Port = 8000)
 $ErrorActionPreference = 'Continue'
 $root = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 if ((Split-Path -Leaf $root) -eq "updates" -and (Test-Path -LiteralPath (Join-Path $root "..\run.py"))) { $root = Split-Path -Parent $root }
+if ((Split-Path -Leaf $root) -eq "updates" -and ((Split-Path -Leaf (Split-Path -Parent $root)) -eq "_internal")) { $root = Split-Path -Parent (Split-Path -Parent $root) }
 $out = Join-Path $root ("update_diag_{0}.txt" -f (Get-Date -Format 'yyyyMMdd_HHmm'))
 $r = New-Object System.Collections.Generic.List[string]
 function Add([string]$s) { $r.Add($s) }

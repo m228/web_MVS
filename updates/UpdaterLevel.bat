@@ -7,6 +7,7 @@ REM GitHub file downloads blocked here? Get level_service_v*.zip on another PC a
 REM   UpdaterLevel.bat -ZipPath "D:\level_service_v2.1.36.zip"
 cd /d "%~dp0"
 if exist "%~dp0..\run.py" cd /d "%~dp0.."
+for %%D in ("%~dp0..") do if /I "%%~nxD"=="_internal" cd /d "%~dp0..\.."
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0UpdaterLevel.ps1" %*
 if errorlevel 1 (

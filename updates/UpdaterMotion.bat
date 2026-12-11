@@ -6,6 +6,7 @@ REM GitHub file downloads blocked here? Get motion_service_v*.zip on another PC 
 REM   UpdaterMotion.bat -ZipPath "D:\motion_service_v2.0.0.zip"
 cd /d "%~dp0"
 if exist "%~dp0..\run.py" cd /d "%~dp0.."
+for %%D in ("%~dp0..") do if /I "%%~nxD"=="_internal" cd /d "%~dp0..\.."
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0UpdaterMotion.ps1" %*
 if errorlevel 1 (

@@ -35,9 +35,9 @@ from paths import DATA_DIR, read_version
 
 REPO = "m228/web_MVS"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
-# основной exe и копия под прежним именем: она есть в каждом архиве (старые обновлялки знают только её)
+# Старое имя используется при чтении переходных пакетов и обновлении прежних установок.
 EXE_NAME, OLD_EXE_NAME = "MaxVision.exe", "web_MVS.exe"
-ASSET_PREFIX = "web_MVS_"
+ASSET_PREFIXES = ("MaxVision_", "web_MVS_")
 MANIFEST_ASSET = "components.json"      # версии компонентов релиза (build.bat → scripts/make_manifest.py)
 URGENT_MARK = "[urgent]"                 # метка в тексте релиза: ставить сразу, без выдержки
 _latest_extra = {"published_at": "", "manifest": None}   # дополнение к ответу _fetch_latest_meta: дата выхода релиза и его манифест
@@ -53,9 +53,9 @@ _DL_LOCK = threading.Lock()
 
 
 def staged_zip():
-    """Скачанный и проверенный архив обновления (STAGING/web_MVS_*.zip) или None. Недокачанный лежит как *.part и не считается."""
+    """Скачанный и проверенный архив обновления (каталог STAGING) или None. Недокачанный лежит как *.part и не считается."""
     try:
-        zs = sorted(STAGING.glob(ASSET_PREFIX + "*.zip")) if STAGING.is_dir() else []
+        zs = sorted(p for p in STAGING.glob("*.zip") if p.name.startswith(ASSET_PREFIXES)) if STAGING.is_dir() else []
     except OSError:
         return None
     return zs[-1] if zs else None
@@ -127,7 +127,7 @@ def _fetch_latest_meta(max_age: float = 0.0):
         return _meta_cache[1]
 
     req = urllib.request.Request(API_LATEST, headers={
-        "User-Agent": "web_MVS-update",
+        "User-Agent": "MaxVision-update",
         "Accept": "application/vnd.github+json",
     })
     with urllib.request.urlopen(req, timeout=15) as resp:
@@ -136,14 +136,14 @@ def _fetch_latest_meta(max_age: float = 0.0):
     asset, manifest_asset = None, None
     for item in data.get("assets", []):
         name = str(item.get("name", ""))
-        if name.startswith(ASSET_PREFIX) and name.endswith(".zip") and asset is None:
+        if name.startswith(ASSET_PREFIXES) and name.endswith(".zip") and (asset is None or name.startswith(ASSET_PREFIXES[0])):
             asset = item
         elif name == MANIFEST_ASSET:
             manifest_asset = item
     manifest = None
     if manifest_asset is not None:                          # нет или не прочитался — работаем по-старому (одна версия на весь релиз = тег)
         try:
-            mreq = urllib.request.Request(manifest_asset["browser_download_url"], headers={"User-Agent": "web_MVS-update"})
+            mreq = urllib.request.Request(manifest_asset["browser_download_url"], headers={"User-Agent": "MaxVision-update"})
             with urllib.request.urlopen(mreq, timeout=15) as mresp:
                 manifest = parse_manifest(json.loads(mresp.read().decode("utf-8-sig")))
         except Exception as exc:
@@ -196,7 +196,7 @@ def _release_by_tag(tag: str):
     data = None
     try:
         req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/tags/{tag}", headers={
-            "User-Agent": "web_MVS-update", "Accept": "application/vnd.github+json"})
+            "User-Agent": "MaxVision-update", "Accept": "application/vnd.github+json"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
@@ -227,7 +227,11 @@ def _main_asset(manifest, asset):
         return asset
     if _version_tuple(manifest["components"]["main"]) <= _version_tuple(read_version()):
         return asset
-    found = release_asset(ent["tag"], ent["asset"])
+    modern_name = f'MaxVision_v{manifest["components"]["main"]}.zip'
+    found = (
+        asset if (asset or {}).get("name") == modern_name else
+        release_asset(ent["tag"], modern_name)
+    ) or release_asset(ent["tag"], ent["asset"])
     if found is not None:
         _latest_extra["main_notes"] = str((_release_by_tag(ent["tag"]) or {}).get("body") or "")
     return found or asset
@@ -376,7 +380,7 @@ def _download_resumable(url: str, dl_path: Path, size: int, deadline: float, max
             have = 0
         if size > 0 and have == size:
             return
-        headers = {"User-Agent": "web_MVS-update"}
+        headers = {"User-Agent": "MaxVision-update"}
         if have:
             headers["Range"] = "bytes=%d-" % have
         try:
@@ -453,15 +457,15 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
     except Exception as exc:
         return {"ok": False, "error": "Не удалось связаться с GitHub: " + str(exc)}
     if asset is None:
-        return {"ok": False, "error": "В последнем релизе нет файла web_MVS_*.zip"}
+        return {"ok": False, "error": "В последнем релизе нет ZIP-архива MaxVision"}
 
     # архив этой версии уже скачан и проверен (фоновое автообновление или прошлое нажатие) — не стираем и не качаем заново
     tag = _component_version("main", tag)               # дальше «tag» — версия основного приложения в релизе (по манифесту)
-    if staged_version() == _norm(tag) and (not extract or (STAGED / OLD_EXE_NAME).is_file()):
+    if staged_version() == _norm(tag) and (not extract or any((STAGED / name).is_file() for name in (EXE_NAME, OLD_EXE_NAME))):
         return {"ok": True, "version": _norm(tag), "already": True}
 
     # имя приходит из GitHub API — берём только basename, чтобы оно не увело файл из STAGING
-    zip_path = STAGING / Path(str(asset.get("name") or "web_MVS_new.zip")).name
+    zip_path = STAGING / Path(str(asset.get("name") or "MaxVision_new.zip")).name
     part_path = zip_path.with_name(zip_path.name + ".part")
     dl_path = zip_path.with_name(zip_path.name + ".dl")        # недокачанный полный архив: переживает обрывы и повторные нажатия
     keep = dl_path if dl_path.is_file() else None
@@ -537,7 +541,7 @@ def apply_update():
     процесс, чтобы апдейтер смог заменить файлы и перезапустить приложение."""
     if not is_frozen():
         return {"ok": False, "error": "Обновление доступно только в собранной версии (.exe)"}
-    if not (STAGED / OLD_EXE_NAME).is_file():
+    if not any((STAGED / name).is_file() for name in (EXE_NAME, OLD_EXE_NAME)):
         return {"ok": False, "error": "Сначала скачайте обновление"}
 
     app_dir = _app_dir()
@@ -745,9 +749,11 @@ def run_update_script(port: int = 8000, staged: bool = False, components=None, y
     if not is_frozen():
         return {"ok": False, "error": "Обновление доступно только в собранной версии (.exe)"}
     app_dir = _app_dir()
-    script = app_dir / "update.ps1"
+    script = app_dir / "_internal" / "updates" / "update.ps1"
     if not script.is_file():
-        return {"ok": False, "error": "update.ps1 не найден рядом с программой (%s)" % app_dir}
+        script = app_dir / "update.ps1"
+    if not script.is_file():
+        return {"ok": False, "error": "Не найден скрипт обновления MaxVision (%s)" % app_dir}
     # абсолютный путь к powershell.exe (не через PATH): запуск идёт с админ-токеном
     ps_exe = os.path.expandvars(r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe")
     if not os.path.isfile(ps_exe):

@@ -11,13 +11,13 @@ cd /d "%~dp0"
 if not exist ".venv\Scripts\activate.bat" (
     echo [build] No .venv found. Create it and install deps:
     echo         py -3.12 -m venv .venv  ^(Python 3.12.0 required^)
-    echo         See BUILDING.md for the approved environment.
+    echo         Use an isolated Python 3.12.0 environment with the approved packages.
     exit /b 1
 )
 call ".venv\Scripts\activate.bat"
 
 ".venv\Scripts\python.exe" -c "import sys; from pathlib import Path; from importlib.metadata import version; cfg = dict(line.split(' = ', 1) for line in (Path(sys.prefix) / 'pyvenv.cfg').read_text(encoding='utf-8').splitlines() if ' = ' in line); sys.exit(0 if sys.version_info[:3] == (3, 12, 0) and cfg.get('include-system-site-packages', '').lower() == 'false' and version('pyinstaller') == '6.22.3' and version('pyinstaller-hooks-contrib') == '2026.10' and version('opencv-python') == '4.13.0.92' else 1)" || (
-    echo [build] STOP: use the approved isolated environment in BUILDING.md.
+    echo [build] STOP: expected isolated Python 3.12.0, OpenCV 4.13.0.92, PyInstaller 6.22.3 and hooks 2026.10.
     exit /b 1
 )
 

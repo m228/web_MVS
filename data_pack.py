@@ -122,12 +122,15 @@ class Collector:
             return {"error": "период — 1, 3 или 0 (всё)"}
         if days not in PERIODS:
             return {"error": "период — 1, 3 или 0 (всё)"}
+        return self._launch((days, bool(video), bool(model)))
+
+    def _launch(self, args):
         with self._lock:
             if self._s["state"] == "running":
                 return {"error": "сбор уже идёт"}
             self._cancel.clear()
             self._s = {"state": "running", "step": "готовлю список", "done_bytes": 0, "total_bytes": 0, "error": "", "warnings": [], "file": "", "size": 0}
-            self._thread = threading.Thread(target=self._run, args=(days, bool(video), bool(model)), daemon=True, name="datapack")
+            self._thread = threading.Thread(target=self._run, args=args, daemon=True, name="datapack")
             self._thread.start()
         return self.status()
 

@@ -256,14 +256,16 @@ function renderMotionDock() {
   if (dock.hidden) return;
   const { source, cam } = mdCamera();
   const all = mode === 'all';
-  if (MD.tab !== 'zones' && MD.tab !== 'plc' && MD.tab !== 'cams' && MD.tab !== 'level' && MD.tab !== 'shafts' && MD.tab !== 'juice' && MD.tab !== 'config') MD.tab = 'zones';
+  if (MD.tab !== 'zones' && MD.tab !== 'plc' && MD.tab !== 'cams' && MD.tab !== 'level' && MD.tab !== 'shafts' && MD.tab !== 'juice' && MD.tab !== 'config' && MD.tab !== 'export') MD.tab = 'zones';
   const ro = mvReadOnly();
   if (ro && (MD.tab === 'plc' || MD.tab === 'config')) MD.tab = 'zones';       // вкладки настроек оператору скрыты (data-kip)
 
   const cams = mdCfgCams();
   // вкладки «Уровень / Сок / Валы» есть, только когда это размечено (кнопки «Разметить …» в шапке); нет разметки — нет вкладки
   const mine = all || !cam ? cams : [cam];   // вкладки — по камере под курсором/выбранной; в «все камеры» — по всем
+  if (all && MD.tab === 'export') MD.tab = 'zones';
   const has = {
+    export: !all && !!source,
     level: mine.some((c) => !!lvGroup(c) || c.zones.some((z) => z.type === 'level')),
     juice: mine.some((c) => c.zones.some((z) => z.type === 'clarity')),
     shafts: mine.some((c) => c.zones.some((z) => z.type === 'cycle') || (c.groups || []).some((g) => g.type === 'mirror')),
@@ -307,6 +309,8 @@ function renderMotionDock() {
     body.innerHTML = mdPlcHtml();
     mdBindPlc();
     if (MD.editGrp) { mdGeRestore(); mdSyncGroupEditor(); }
+  } else if (MD.tab === 'export' && source) {
+    renderCameraPack(body, source.serial);
   } else if (MD.tab === 'cams') {
     body.innerHTML = mdCamsTabHtml();
   } else if (MD.tab === 'config') {

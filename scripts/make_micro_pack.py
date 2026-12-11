@@ -146,7 +146,7 @@ def main() -> int:
 
         import paths
         paths.DATA_DIR = stage
-        import db
+        from storage import db
         import cv_store
         import report
         db.set_path(db_path)
@@ -191,7 +191,7 @@ def main() -> int:
         return 0
     finally:
         try:
-            import db as _db
+            from storage import db as _db
             _db.close()
         except Exception:
             pass

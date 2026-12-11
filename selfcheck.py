@@ -367,9 +367,9 @@ MODULES = [
     "camera_core.base_worker", "camera_core.gige_worker", "camera_core.rtsp_worker", "camera_core.camera_manager",
     "sdk_gige", "camera_params", "board_guard", "dahua_control", "net_tools", "rtsp_store",
     "save_settings", "plate_config", "sv_source", "opcua_client", "plc_source", "stage_map", "microscope_plc", "m1_blackbox", "microscope_fsm",
-    "microscope_service", "cv_analyzer", "cv_volume", "substages", "db", "report", "boil_compare", "cv_fracture", "cv_client", "video_client", "motion_client", "level_client", "voice_client", "services", "delta_update", "cv_store", "boil_archive", "fracture_lab", "approach_advice", "cv_pipeline", "model_check", "boil_anomaly", "other_plants", "cam_events", "cam_monitor", "cam_report", "sysmon", "motion_sync", "camera_core.mjpeg", "host_load", "perf_stats", "day_capture", "enroll_client", "data_pack",
-    "updater", "update_health", "auto_update", "autostart", "diag", "net_diag", "console_guard", "sqlite_guard", "crash_report", "crash_guard", "app", "mvsdk",
-    "scan_service", "scan_grab", "ui_store", "preview_cache", "multi_config", "auth",
+    "microscope_service", "cv_analyzer", "cv_volume", "substages", "storage.db", "report", "boil_compare", "cv_fracture", "cv_client", "video_client", "motion_client", "level_client", "voice_client", "services", "updates.delta_update", "cv_store", "boil_archive", "fracture_lab", "approach_advice", "cv_pipeline", "model_check", "boil_anomaly", "other_plants", "cam_events", "cam_monitor", "cam_report", "sysmon", "motion_sync", "camera_core.mjpeg", "host_load", "perf_stats", "day_capture", "enroll_client", "data_pack",
+    "updates.updater", "updates.update_health", "updates.auto_update", "autostart", "diag", "net_diag", "console_guard", "storage.sqlite_guard", "crash_report", "crash_guard", "app", "mvsdk",
+    "scan_service", "scan_grab", "ui_store", "preview_cache", "multi_config", "auth", "storage", "updates",
 ]
 THIRD_PARTY = ["cv2", "numpy", "fastapi", "starlette", "uvicorn", "pymodbus", "harvesters", "genicam",
                "pydantic", "multipart", "asyncua", "asyncua.sync", "cryptography"]
@@ -388,7 +388,7 @@ API = {
     "plc_source": ["normalize", "public", "conn_from_body", "modbus_read_test"],
     "plate_config": ["load", "save", "replace_all", "backup", "DEFAULTS", "CONFIG_PATH"],
     "cv_analyzer": ["analyze", "measure_objects", "summarize", "draw_overlay", "blur_score"],
-    "db": ["upsert_row", "read_rows", "rebuild_boils", "is_new_boil"],
+    "storage.db": ["upsert_row", "read_rows", "rebuild_boils", "is_new_boil"],
     "cv_volume": ["volume_cfg", "crystal_volumes", "sums_for", "add_sums", "percents"],
     "cv_fracture": ["detect_zones", "confirm", "draw", "area_pct"],
     "cv_store": ["save_sample", "list_samples", "get_last", "get_prev", "get_result", "trend",
@@ -399,9 +399,9 @@ API = {
     "rtsp_store": ["load", "save", "set_autostart", "remove", "add_found", "change_urls", "host_of"],
     "scan_service": ["job", "run_grab", "parse_prefix"],
     "save_settings": ["load", "get", "update"],
-    "updater": ["check_latest", "download_latest", "apply_update", "_version_tuple"],
-    "auto_update": ["start", "stop", "agent", "AutoUpdater", "load_config"],
-    "update_health": ["capture", "evaluate", "verdict_text", "default_sources"],
+    "updates.updater": ["check_latest", "download_latest", "apply_update", "_version_tuple"],
+    "updates.auto_update": ["start", "stop", "agent", "AutoUpdater", "load_config"],
+    "updates.update_health": ["capture", "evaluate", "verdict_text", "default_sources"],
     "autostart": ["status", "enable", "disable"],
     "net_tools": ["status", "enable_jumbo", "disable_jumbo", "enable_filter", "disable_filter"],
     "dahua_control": ["parse_rtsp_credentials", "get_capabilities", "set_white_light"],
@@ -433,7 +433,7 @@ def _modules_complete():
         raise Skip("в exe исходников нет")
     skip = {"run", "selfcheck"}
     pyfiles = {p.stem for p in BUNDLE_DIR.glob("*.py")} - skip
-    pkgs = {p.parent.name for p in BUNDLE_DIR.glob("*/__init__.py") if p.parent.name in ("mvsdk", "camera_core")}
+    pkgs = {p.parent.name for p in BUNDLE_DIR.glob("*/__init__.py") if p.parent.name in ("mvsdk", "camera_core", "storage", "updates")}
     known = set(MODULES)
     missing = (pyfiles | pkgs) - known
     assert not missing, "модули не внесены в selfcheck.MODULES: %s" % sorted(missing)
@@ -2173,7 +2173,8 @@ def _boil_metrics():
 @check("Микроскоп", "Мусор в регистре клапана (Кир, вода: 65535): значение неизвестно — не доза и не «вода да», решает провал СВ; старые пробы в базе тоже")
 def _plc_valve_garbage():
     import tempfile
-    import plate_config, cv_store, db
+    import plate_config, cv_store
+    from storage import db
     from sv_source import SvSource, valve_pct
     from microscope_service import MicroscopeService
     # 1. правило: 0–100 как есть, шум на пару % — к краю, дальше — значения нет
@@ -2357,7 +2358,7 @@ def _model_check():
     import cv2
     import numpy as np
     import cv_pipeline
-    import db
+    from storage import db
     import model_check as mc
     # допуск — чистая функция: берём финиш, нет финиша — все кадры; нет цифр — не годится
     ok_z = {"fin": {"fines_rel": -9.0, "size_rel": 1.4, "found": 87.7}}
@@ -2565,7 +2566,7 @@ def _anomaly_live():
 def _model_drift():
     import json
     import tempfile
-    import db
+    from storage import db
     import model_check as mc
     import report
     old_path = db.DB_PATH
@@ -2597,7 +2598,8 @@ def _model_drift():
 @check("Микроскоп", "Журнал изменений: добавить, поправить, удалить; чужой серийник не трогается; отчёт отдаёт изменения периода и цели маточника")
 def _changes_journal():
     import tempfile
-    import db, report
+    from storage import db
+    import report
     old_path = db.DB_PATH
     db.set_path(Path(tempfile.mkdtemp(prefix="mvs_chg_")) / "c.db")
     try:
@@ -3039,7 +3041,7 @@ def _cv_fracture_edit():
 @check("CV", "db (SQLite): строки журнала, boil_id и sv_max_run при записи, проба «в прошлое», правка, дни (отдельная база)")
 def _db_core():
     import tempfile
-    import db
+    from storage import db
     tmp = Path(tempfile.mkdtemp(prefix="mvs_db_")) / "t.db"
     old_path = db.DB_PATH
     db.set_path(tmp)
@@ -3086,7 +3088,8 @@ def _db_core():
 
 @check("CV", "cv_store: журнал проб только в SQLite — запись пробы, тренд, CSV, варки, подстадия; файл jsonl не пишется")
 def _cv_store_db_only():
-    import cv_analyzer, cv_store, db, shutil
+    import cv_analyzer, cv_store, shutil
+    from storage import db
     img, objs = synth_frame()
     res = cv_analyzer.analyze(img, objs, None, with_overlay=False, sv=90.0)
     frames = [{"file": "f0.jpg", "summary": res["summary"], "objects": res["objects"]}]
@@ -3138,7 +3141,8 @@ def _cv_list_archive():
 @check("CV", "report: отчёт по варкам за период — варки, мука с порога СВ, подстадии, недели, обрывки отброшены, CSV")
 def _report():
     import tempfile
-    import cv_store, db, report
+    import cv_store, report
+    from storage import db
     tmp = Path(tempfile.mkdtemp(prefix="mvs_rep_")) / "r.db"
     old_path = db.DB_PATH
     db.set_path(tmp)
@@ -3234,14 +3238,15 @@ def _report_summary():
     return "5 типичных из 8, мука 6 (5–7), лучшая 4 / худшая 8, 2 отрезка модели"
 
 
-import db as _db_for_path
+from storage import db as _db_for_path
 REAL_DB_PATH = _db_for_path.DB_PATH
 
 
 @check("CV", "migrate_to_sqlite: журналы + пробы из папки завода → база; дубли, битые result.json и недокачанные кадры пропускаются, повтор идемпотентен")
 def _migrate_to_sqlite():
     import json as _j, tempfile
-    import db, cv_store
+    from storage import db
+    import cv_store
     sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
     import migrate_to_sqlite as mig
     src = Path(tempfile.mkdtemp(prefix="mvs_mig_src_"))
@@ -3281,7 +3286,8 @@ def _migrate_to_sqlite():
 @check("CV", "старый журнал jsonl (версии до 1.9.0) один раз импортируется в SQLite: дубли и битые строки пропускаются, повтор идемпотентен")
 def _legacy_journal_import():
     import json as _j, shutil
-    import cv_store, db
+    import cv_store
+    from storage import db
     tag = "SELFOLD"
     hd = cv_store.HISTORY / tag
     hd.mkdir(parents=True, exist_ok=True)
@@ -3346,7 +3352,8 @@ def _fsm_fast_cycle():
 
 @check("CV", "фазы в сервисе: счётчики подкачек/ростов по ходу стадий, новая варка (сгущение) сбрасывает, перезапуск посреди варки — счётчики из журнала")
 def _service_phases():
-    import cv_store, db
+    import cv_store
+    from storage import db
     from microscope_service import MicroscopeService
     ms = MicroscopeService()
     ms._phase_ready = True                                       # без журнала: считаем только по ходу стадий
@@ -3808,7 +3815,7 @@ def _pages_static_version_query():
 @check("Обновление", "кнопка «обновить» в шапке: update.ps1 запускается отвязанно (путь, -Root, -Port, своя консоль/группа); из исходников и без update.ps1 — понятная ошибка; нет breakaway — запасной запуск")
 def _updater_run_script():
     import tempfile
-    import updater
+    from updates import updater
     orig = (updater.is_frozen, updater._app_dir, updater.subprocess.Popen)
     calls = []
 
@@ -3846,7 +3853,7 @@ def _update_two_phase():
     import io
     import tempfile
     import zipfile
-    import updater
+    from updates import updater
 
     def make_zip(version):
         buf = io.BytesIO()
@@ -3990,7 +3997,7 @@ def _scan_grab():
 
 @check("Служебные", "updater: сравнение версий (1.10.0 > 1.9.9, 1.8.0 > 1.7.28)")
 def _updater():
-    from updater import _version_tuple
+    from updates.updater import _version_tuple
     assert _version_tuple("1.10.0") > _version_tuple("1.9.9")
     assert _version_tuple("v1.8.0") > _version_tuple("1.7.28")
     return "ok"
@@ -4002,13 +4009,14 @@ def _update_script():
     import subprocess
     # update.ps1 / update.bat в сборке лежат рядом с exe, не в _internal (build.bat; оттуда же их берёт updater) —
     # REAL_DATA_DIR: из исходников корень репозитория, из exe папка установки
-    ps1 = REAL_DATA_DIR / "update.ps1"
+    script_dir = REAL_DATA_DIR if getattr(sys, "frozen", False) else BUNDLE_DIR / "updates"
+    ps1 = script_dir / "update.ps1"
     text = ps1.read_text(encoding="utf-8-sig")
     for must in ("Get-InstalledVersion", "'NaN'", "Stop-App", "Start-AppAndWait", "api/debug/info", "-ZipPath", "Move-Item", "откат"):
         assert must in text, "в update.ps1 нет: %s" % must
     import codecs
     assert ps1.read_bytes()[:3] == codecs.BOM_UTF8, "update.ps1 должен быть в UTF-8 с BOM (иначе PowerShell 5.1 ломает русский текст)"
-    bat = (REAL_DATA_DIR / "update.bat").read_bytes()
+    bat = (script_dir / "update.bat").read_bytes()
     assert all(b < 128 for b in bat), "update.bat должен быть ASCII (кириллица в .bat рвётся под cp866)"
     assert b"%*" in bat and b"update.ps1" in bat, "update.bat должен передавать параметры в update.ps1"
     ps = shutil.which("powershell")

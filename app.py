@@ -30,8 +30,8 @@ import rtsp_store
 import scan_service
 import save_settings
 import net_tools
-import updater
-import auto_update
+from updates import updater
+from updates import auto_update
 from microscope_service import micro
 import microscope_fsm
 import plc_source
@@ -56,7 +56,7 @@ import sysmon
 import substages
 import fracture_lab
 import cv_store
-import db
+from storage import db
 import autostart
 import ui_store
 import preview_cache

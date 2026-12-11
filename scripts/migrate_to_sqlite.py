@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import cv_store  # noqa: E402
-import db  # noqa: E402
+from storage import db  # noqa: E402
 
 
 def collect(src: Path) -> tuple[dict, dict]:

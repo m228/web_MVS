@@ -43,6 +43,8 @@ import trainer_api
 import level_client
 import voice_client
 import data_pack
+import camera_pack
+from fastapi import HTTPException
 import auth as mvs_auth
 from perf_stats import PERF
 import cam_events
@@ -1919,6 +1921,52 @@ def voice_events_csv():
 
 # --- «Сбор данных» (колонка «Звук»): всё для разбора распознавания одним ZIP (data_pack.py) ---
 _datapack = data_pack.Collector(DATA_DIR, _motion_url, _voice_url, read_version)
+
+
+_camera_packs = {}
+_camera_packs_lock = threading.Lock()
+
+
+def _camera_export(serial):
+    cameras = _day_capture_cams()
+    source = next((c for c in cameras if c["serial"] == serial), None)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Камера не найдена")
+    label = source.get("label") or serial
+    folder = day_capture._safe(label)
+    shared = sum(day_capture._safe(c.get("label") or c["serial"]).casefold() == folder.casefold() for c in cameras) > 1
+    with _camera_packs_lock:
+        if serial not in _camera_packs:
+            _camera_packs[serial] = camera_pack.CameraPack(DATA_DIR, serial, _motion_url)
+        pack = _camera_packs[serial]
+    return pack, label, None if shared else DATA_DIR / "day_shots" / folder
+
+
+@app.get("/api/camera-pack/{serial}")
+def camera_export_status(serial: str):
+    pack, _, _ = _camera_export(serial)
+    return pack.status()
+
+
+@app.post("/api/camera-pack/{serial}")
+def camera_export_start(serial: str, req: dict = Body(...)):
+    pack, label, daily = _camera_export(serial)
+    return pack.collect(req.get("hours"), req.get("groups"), label, daily)
+
+
+@app.post("/api/camera-pack/{serial}/estimate")
+def camera_export_estimate(serial: str, req: dict = Body(...)):
+    pack, label, daily = _camera_export(serial)
+    return pack.collect(req.get("hours"), req.get("groups"), label, daily, preview=True)
+
+
+@app.get("/api/camera-pack/{serial}/file")
+def camera_export_file(serial: str, name: str):
+    pack, _, _ = _camera_export(serial)
+    path = pack.file(name)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Архив не найден")
+    return FileResponse(str(path), media_type="application/zip", filename=day_capture._safe(serial) + "_" + path.name)
 
 
 @app.get("/api/datapack")

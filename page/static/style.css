@@ -5555,3 +5555,17 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .micro-cv-tip .tip-msg { margin-top: 5px; font-style: italic; color: #ffcf8a; }
 .micro-tstyle .micro-tipf { display: flex; align-items: center; gap: 6px; font-size: .9em; cursor: pointer; }
 .micro-tstyle .micro-tipf input { width: 15px; height: 15px; margin: 0; }
+
+/* Camera export uses the same compact checkbox as the PLC panel. */
+.camera-export { display: grid; gap: 14px; container-type: inline-size; }
+.camera-export__bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
+.camera-export__bar label { display: inline-flex; align-items: center; gap: 8px; }
+.camera-export output { margin-left: auto; font-variant-numeric: tabular-nums; }
+.camera-export [role=status], .camera-export legend { color: var(--muted); font-size: 13px; }
+.camera-export fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
+.camera-export legend { padding: 0; margin-bottom: 6px; }
+.camera-export__grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px 14px; }
+.motion-dock .camera-export__grid label.md-multi { grid-column: auto; padding: 7px 8px; border-radius: 6px; }
+.camera-export__grid label:hover, .camera-export__grid label:focus-within { background: var(--surface-strong); }
+@container (max-width: 740px) { .camera-export__grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@container (max-width: 430px) { .camera-export__grid { grid-template-columns: 1fr; } }

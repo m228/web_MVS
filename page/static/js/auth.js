@@ -109,6 +109,7 @@
     st = { ...st, ...next };
     expiresAt = st.role === 'kip' && st.left_s != null ? Date.now() + st.left_s * 1000 : null;
     lockUntil = st.lock_s ? Date.now() + st.lock_s * 1000 : 0;
+    root.dataset.authRole = st.role;
     root.dataset.role = st.view === 'kip' ? 'kip' : 'oper';
     if (wasView !== root.dataset.role) window.dispatchEvent(new CustomEvent('mvs-role', { detail: { role: st.role, view: st.view } }));   // страницы подстраиваются (вкладки и т.п.)
     const stub = document.body.dataset.authStub === '1';

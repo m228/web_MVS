@@ -134,6 +134,31 @@ def test_guard_blocks_real_api_from_trainer_page():
     assert c.get("/api/micro/estop").status_code == 200
 
 
+def test_catalog_can_read_auth_status_but_lesson_cannot():
+    app = FastAPI()
+    app.add_middleware(trainer_api.TrainerGuard)
+
+    @app.get("/api/auth/status")
+    def auth_status():
+        return {"role": "oper"}
+
+    c = TestClient(app)
+    assert c.get("/api/auth/status", headers={"Referer": "http://testserver/trainer"}).status_code == 200
+    assert c.get("/api/auth/status", headers={"Referer": "http://testserver/trainer/multi"}).status_code == 403
+
+
+def test_pack_upload_requires_kip(tmp_path, monkeypatch):
+    auth = trainer_api.mvs_auth
+    monkeypatch.setattr(auth.auth, "role", lambda token: "kip" if token == "kip-session" else "oper")
+    app = FastAPI()
+    app.include_router(trainer_api.router(ROOT / "page", tmp_path, lambda: "http://x", "1"))
+    c = TestClient(app)
+    path = "/api/trainer/pack"
+    assert c.post(path, content=b"not a zip").status_code == 403
+    c.cookies.set(auth.COOKIE, "kip-session")
+    assert c.post(path, content=b"not a zip").status_code == 400
+
+
 def test_proxy_passes_camera_state_with_empty_error(tmp_path, monkeypatch):
     answers = {"/trainer/camera_state?camera=rtsp_train": {"id": "rtsp_train", "error": "", "result": None}, "/trainer/state": {"error": "тренажёр не запущен"}}
     monkeypatch.setattr(trainer_api.motion_client, "_call", lambda url, path, *a, **k: answers[path])
@@ -240,7 +265,8 @@ def test_lessons_reference_existing_page_elements_and_menu_order():
             assert attr.replace('="', '="') in html, (name, attr)
     sections = (base / "lessons.js").read_text(encoding="utf-8")
     order = re.findall(r"id: '([a-z]+)'", sections.split("TRAINER_SECTIONS")[1])
-    assert order[:6] == ["shapes", "zone", "pulp", "belt", "plc", "juice"] and order[-2:] == ["exam", "examkz"]
+    assert order[:8] == ["tour", "microtour", "shapes", "zone", "pulp", "belt", "plc", "juice"]
+    assert order[-2:] == ["exam", "examkz"]
 
 
 

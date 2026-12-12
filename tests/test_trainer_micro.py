@@ -146,7 +146,7 @@ def test_exam_has_focus_and_odd_end_tasks():
     exam = js[js.index("TRAINER_LESSONS.exam"):]
     for key in ("probeAsk('focus'", "choiceAsk('trust'", "choiceAsk('svend'", "bad_focus", "stalled", "LIMIT = 7"):
         assert key in exam, key
-    assert exam.count("Вопрос ") == 4
+    assert "Практическая часть" in exam and "6 из 7" in exam
 
 
 def test_defocus_drops_blur_below_the_app_threshold():

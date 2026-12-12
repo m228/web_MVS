@@ -27,9 +27,10 @@
   const lesson = new URLSearchParams(location.search).get('lesson') || 'zone';
   // каждый заход на урок начинается с чистого учебного движка; запросы КЗ ждут, пока он поднимется
   // урок «Микроскоп» без учебной камеры: страница спрашивает учебную варку из набора (сервер переводит адреса, см. trainer_micro.py)
-  const MICRO = lesson === 'micro' || lesson === 'exam';
+  const MICRO = lesson === 'micro' || lesson === 'microtour' || lesson === 'exam';
   const MICRO_GET = /^\/api\/(cv\/(last|prev|samples|result|probe_sieve|thumb|overlay|objects|trend|trend\/days|boils|report|others\/report|health|settings|fracture\/settings|recompute_state|model|model_check|anomaly\/live)|micro\/telemetry|camera\/stream)$/;
-  const ready = MICRO ? Promise.resolve({ ok: true, run: 'micro' }) : realFetch('/api/trainer/start?lesson=' + encodeURIComponent(lesson === 'tour' ? 'zone' : lesson), { method: 'POST' })
+  const ready = MICRO ? Promise.resolve({ ok: true, run: 'micro' })
+    : realFetch('/api/trainer/start?lesson=' + encodeURIComponent(lesson === 'tour' ? 'zone' : lesson), { method: 'POST' })
     .then(async (r) => { const j = await r.json().catch(() => ({})); return r.ok && !j.error ? { ok: true, run: j.run } : { ok: false, error: j.error || 'HTTP ' + r.status }; })
     .catch((e) => ({ ok: false, error: String(e) }));
 
@@ -37,7 +38,7 @@
   // валы: расчёты пар, автоподгонка и превью цвета палки идут на учебный движок так же, как обычные запросы КЗ
   const MOTION = ['health', 'config', 'state', 'plc', 'camera_state', 'snapshot', 'history', 'stats', 'visibility', 'clarity_sample', 'window_sample',
     'shafts_live', 'shafts_history', 'shafts_stats', 'shafts_calibrate', 'autocal', 'autocal/cancel', 'autocal/apply', 'rod_mask', 'rod_pick'];
-  const SHAFTS = lesson === 'shafts' || lesson === 'shafts2';            // у урока про валы две учебные камеры: нижняя и верхняя
+  const SHAFTS = lesson === 'shafts' || lesson === 'shafts2' || lesson === 'examkz';            // у урока про валы две учебные камеры: нижняя и верхняя
   const CAMS = SHAFTS ? [['rtsp_train', 'Нижняя камера'], ['rtsp_train_up', 'Верхняя камера']] : [['rtsp_train', 'Учебная камера']];
   const FAKE = {
     // у каждой камеры свой адрес: страница считает камеры с одним адресом одной и той же

@@ -12,7 +12,8 @@
   if (!PAGE || !btn) return;
 
   var items = null;        // загруженные подсказки
-  var loading = false;
+  var loading = null;
+  var wantOn = false;
   var on = false;
   var layer, dim, spot, bar, card;
   var dots = [];
@@ -34,13 +35,11 @@
 
   function load(cb) {
     if (items) return cb();
-    if (loading) return;
-    loading = true;
-    fetch('/static/hints/' + PAGE + '.json', { cache: 'no-cache' })
+    if (!loading) loading = fetch('/static/hints/' + PAGE + '.json', { cache: 'no-cache' })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (j) { items = (j.items || []).map(function (it, i) { it.n = i + 1; return it; }); })
-      .catch(function (e) { console.warn('hints: не загрузились тексты', e); items = []; })
-      .then(function () { loading = false; cb(); });
+      .catch(function (e) { console.warn('hints: не загрузились тексты', e); items = []; });
+    loading.then(cb);
   }
 
   function build() {
@@ -169,9 +168,11 @@
   }
 
   function enter() {
+    wantOn = true;
+    btn.setAttribute('aria-pressed', 'true');
     load(function () {
-      if (on) return;
-      if (!items.length) return;
+      if (!wantOn || on) return;
+      if (!items.length) { exit(); return; }
       if (!layer) build();
       on = true;
       layer.style.display = '';
@@ -182,6 +183,8 @@
     });
   }
   function exit() {
+    wantOn = false;
+    btn.setAttribute('aria-pressed', 'false');
     if (!on) return;
     on = false; cancelAnimationFrame(raf);
     if (cur) hide();
@@ -190,7 +193,7 @@
     document.removeEventListener('mousemove', onMove, true);
     document.removeEventListener('mousedown', onDown, true);
   }
-  function toggle() { if (on) exit(); else enter(); }
+  function toggle() { if (wantOn) exit(); else enter(); }
 
   // счётчик на кнопке: сколько подсказок есть на экране прямо сейчас (у каждой вкладки свои), чтобы о них знали
   function badge() {

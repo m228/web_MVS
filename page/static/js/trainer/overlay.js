@@ -36,7 +36,7 @@
   card.setAttribute('aria-label', 'Тренажёр');
   card.innerHTML = '<header><span class="tr-num"></span><b class="tr-title"></b><span class="tr-ok" title="Шаг выполнен" hidden>✓</span><button type="button" class="tr-ico" data-tr="min" title="Свернуть карточку" aria-label="Свернуть">–</button>' +
     '<button type="button" class="tr-ico" data-tr="exit" title="Закончить урок: учебные настройки сотрутся" aria-label="Закрыть">✕</button></header>' +
-    '<div class="tr-body"><p class="tr-text"></p><p class="tr-clip"></p><p class="tr-status" aria-live="polite"></p><div class="tr-extra"></div>' +
+    '<div class="tr-body"><p class="tr-text"><span></span><sup class="tr-note-ref" hidden> <a href="#tr-tour-details" aria-label="К пояснению">*</a></sup></p><p class="tr-clip"></p><p class="tr-status" aria-live="polite"></p><div class="tr-extra"></div>' +
     '<footer><button type="button" data-tr="back">Назад</button>' +
     '<button type="button" data-tr="example">Покажи пример</button><span class="tr-sp"></span>' +
     '<button type="button" data-tr="next" class="tr-next">Далее</button></footer></div>';
@@ -76,7 +76,12 @@
     [dim, tags].forEach((n) => { n.style.transition = 'none'; n.style.opacity = '0'; });
     requestAnimationFrame(() => requestAnimationFrame(() => [dim, tags].forEach((n) => { n.style.transition = 'opacity .7s ease'; n.style.opacity = '1'; })));
     S.scrollKey = '';
-    if (s.finish && (!s.passed || s.passed())) { try { T.realStore.setItem('mvs_trainer_done_' + T.lesson, new Date().toISOString()); } catch (e) { /* отметка не критична */ } }
+    if (s.finish && (!s.passed || s.passed())) {
+      try {
+        const part = lesson.exam ? 'practice' : 'done';
+        T.realStore.setItem('mvs_trainer_' + part + '_' + T.lesson + (lesson.practiceVersion || ''), new Date().toISOString());
+      } catch (e) { /* отметка не критична */ }
+    }
     setClip(s.clip);
     if (s.enter) { try { s.enter(); } catch (e) { /* подготовка шага не должна ронять урок */ } }       // enter — разовая подготовка шага (например, учебная «поломка»)
     paint();
@@ -241,15 +246,18 @@
     set(q('.tr-num'), (S.i + 1) + ' / ' + lesson.steps.length);
     const val = (v) => (typeof v === 'function' ? v() : v);
     set(q('.tr-title'), val(s.title));
-    set(q('.tr-text'), val(s.text));
-    draw(q('.tr-extra'), s.extra ? s.extra() : '');          // свой блок шага: кнопки ответов экзамена
+    set(q('.tr-text > span'), val(s.text));
+    const details = s.details ? s.details() : '';
+    q('.tr-note-ref').hidden = !details;
+    draw(q('.tr-extra'), details || (s.extra ? s.extra() : ''));
     set(q('.tr-clip'), lesson.clips[S.clip] || '');
     q('.tr-clip').dataset.clip = S.clip;
     set(q('.tr-status'), status);
     q('.tr-ok').hidden = !(s.done && S.passed.has(S.i));       // галочка вверху справа вместо надписи «выполнено»
     q('.tr-status').classList.toggle('is-bad', !!S.dead);
     q('.tr-body').hidden = S.min;
-    btn('back').disabled = S.i === 0;
+    btn('back').hidden = !!lesson.linear;
+    btn('back').disabled = S.i === 0 || !!lesson.linear;
     btn('example').hidden = !s.example;
     btn('next').hidden = !!s.done && !(ok && !selfGo(s));       // шаг с действием переключается сам — кнопка только когда нужна
     btn('next').disabled = !ok || S.busy;
@@ -327,6 +335,11 @@
 
   card.addEventListener('click', (e) => {
     e.stopPropagation();                      // клик по карточке не должен снимать фокус камеры и закрывать окна страницы
+    if (e.target.closest('.tr-note-ref a')) {
+      e.preventDefault();
+      q('#tr-tour-details')?.focus();
+      return;
+    }
     const ex = e.target.closest('[data-ex]');
     if (ex && step() && step().onExtra) { step().onExtra(ex.dataset.ex); paint(); return; }
     const b = e.target.closest('[data-tr]');
@@ -334,7 +347,7 @@
     const a = b.dataset.tr;
     if (a === 'exit' || (a === 'next' && step().finish)) exit();
     else if (a === 'next') go(S.i + 1);
-    else if (a === 'back') go(S.i - 1);
+    else if (a === 'back' && !lesson.linear) go(S.i - 1);
     else { S[a] = !S[a]; paint(); }
   });
 

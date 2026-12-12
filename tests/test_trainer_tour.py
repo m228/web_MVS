@@ -6,7 +6,7 @@ import trainer_api
 
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / "page" / "static" / "js" / "trainer"
-TOUR = (JS / "lesson-tour.js").read_text(encoding="utf-8")
+TOUR, MICROTOUR = (JS / "lesson-tour.js").read_text(encoding="utf-8").split("  const micro = window.TRAINER_MICRO;", 1)
 HTML = (ROOT / "page" / "multi.html").read_text(encoding="utf-8")
 SCRIPTS = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "page" / "static" / "js" / "multi").glob("*.js"))
 
@@ -50,3 +50,13 @@ def test_top_buttons_are_accented_and_hidden_in_trainer():
         assert "hint-btn" in tag, i
     assert "/static/hints.css" in HTML
     assert "#tourLink" in (ROOT / "page" / "static" / "trainer.css").read_text(encoding="utf-8")
+
+
+def test_intro_lessons_share_existing_training_packs_and_hints():
+    sections = (JS / "lessons.js").read_text(encoding="utf-8").split("window.TRAINER_SECTIONS = [")[1]
+    ids = re.findall(r"id: '(\w+)'", sections)
+    assert ids[:3] == ["tour", "microtour", "shapes"]
+    assert "id: 'tour', pack: 'zone'" in sections
+    assert "id: 'microtour', pack: 'micro'" in sections
+    assert "lesson === 'microtour'" in (JS / "sandbox.js").read_text(encoding="utf-8")
+    assert "/static/hints/microscope.json" in MICROTOUR and "noEngine: true" in MICROTOUR

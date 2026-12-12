@@ -313,24 +313,18 @@ window.TRAINER_LESSONS.exam = (() => {
     };
   }
 
-  // проба, оставшаяся выбранной с прошлого задания, не считается ответом: нужен новый выбор уже на этом шаге
-  const base = {}, picked = {};
-  const fresh = (key) => {
-    const ts = pinned() && viewTs();
-    if (!(key in base)) base[key] = ts;
-    if (ts && ts !== base[key]) picked[key] = true;
-    return picked[key] && ts ? ts : null;
-  };
+  // Одна проба может быть верным ответом в соседних заданиях. Каждый раз требуется отдельное подтверждение.
+  const selectedProbe = () => pinned() && viewTs();
   const list = (set) => set.map(clock).join(', ');
   // проба: right(ts) — верно ли; want() — что ждали (текст для итога)
   const probeAsk = (key, right, want) => ({
     extra: () => {
       if (answered(key)) return '';
-      const ts = fresh(key);
+      const ts = selectedProbe();
       return '<span class="tr-pick">' + (ts ? 'выбрана проба ' + clock(ts) : 'проба не выбрана') + '</span><button type="button" data-ex="go"' + (ts ? '' : ' disabled') + '>Это мой ответ</button>';
     },
     onExtra: () => {
-      const ts = fresh(key);
+      const ts = selectedProbe();
       if (!ts || answered(key) || !E.truth) return;
       E.ans[key] = !!right(ts);
       E.log[key] = { given: 'проба ' + clock(ts), want: want() };
@@ -349,17 +343,17 @@ window.TRAINER_LESSONS.exam = (() => {
   });
   const yesNo = (truth) => () => (E.truth ? [{ t: 'Да', ok: truth() }, { t: 'Нет', ok: !truth() }] : []);
 
-  // экран итога: все ошибки (даже если экзамен сдан), что ждали, что ответили, куда вернуться; пересдача — «Пересдать экзамен»
+  // экран итога: все ошибки (даже если экзамен сдан), что ждали, что ответили, куда вернуться; пересдача — «Пересдать практику»
   const resultHtml = () => {
     const bad = Object.keys(E.ans).filter((k) => !E.ans[k]);
     const rows = bad.map((k) => '<div class="tr-miss"><b>' + esc(WHAT[k]) + '</b><br>Ваш ответ: ' + esc(E.log[k].given) + '<br>Ожидалось: ' + esc(E.log[k].want) +
       '<br>Вернитесь: <a href="' + LESSON.href + '">урок «' + LESSON.title + '», шаг «' + esc(BACK[k]) + '»</a></div>').join('');
-    return (rows || '<span class="tr-pick">Все ответы верны.</span>') + (passed() ? '' : '<button type="button" data-ex="retry">Пересдать экзамен</button>');
+    return (rows || '<span class="tr-pick">Все ответы верны.</span>') + (passed() ? '' : '<button type="button" data-ex="retry">Пересдать практику</button>');
   };
 
   const steps = [
     {
-      title: 'Экзамен', text: 'Это варка, которой вы не видели. Подсказок не будет, назад и выхода нет. Из семи ответов можно ошибиться один раз. Если не сдадите, в конце покажем ошибки и куда вернуться, и можно будет пересдать. Готовы? Нажмите «Далее».',
+      title: 'Практическая часть', text: 'Перед вами экзаменационная варка. Работайте с пробами, трендом и отчётом. Если нужная проба уже выбрана, подтвердите её. Для зачёта нужно 6 из 7 оценок. Разбор будет в конце.',
     },
     { title: 'Задание 1 из 6', text: 'Доведите варку до последней пробы.', done: atEnd },
     { title: 'Задание 2 из 6', text: 'Откройте окно распознавания (кнопка «Комп. зрение» над картинкой) и выберите в ленте проб любую пробу с СВ не ниже 86.', done: () => winCv() && pinned() && viewSv() >= 86 },
@@ -375,19 +369,19 @@ window.TRAINER_LESSONS.exam = (() => {
       title: 'Задание 5 из 6', text: 'В варке есть пробы, снятые не в фокусе: кадр смазан. Найдите такую в ленте проб (с окном распознавания) и нажмите «Это мой ответ».',
       ...probeAsk('focus', (ts) => E.truth.bad.includes(ts), () => 'смазаны пробы ' + list(E.truth.bad)),
     },
-    { title: 'Вопрос 1 из 4', text: 'Можно ли верить среднему размеру и муке по такой смазанной пробе?', ...choiceAsk('trust', yesNo(() => false)) },
+    { title: 'Разбор учебной варки', text: 'Можно ли верить среднему размеру и муке по такой смазанной пробе?', ...choiceAsk('trust', yesNo(() => false)) },
     {
-      title: 'Вопрос 2 из 4', text: 'Посмотрите на СВ в последних восьми пробах. Что с ним?',
+      title: 'Разбор учебной варки', text: 'Посмотрите на СВ в последних восьми пробах. Что с ним?',
       ...choiceAsk('svend', () => (E.truth ? [
         { t: 'Растёт быстрее, чем раньше', ok: E.truth.faster }, { t: 'Растёт так же, как раньше', ok: E.truth.same },
         { t: 'Почти встал на одном значении', ok: E.truth.stalled }, { t: 'Падает', ok: E.truth.falls }] : []), () => E.truth.svNote),
     },
     { title: 'Задание 6 из 6', text: 'Сформируйте отчёт по варке.', done: reportDone },
-    { title: 'Вопрос 3 из 4', text: 'Чему равна «Мука на финише» в отчёте?', ...choiceAsk('fines', () => E.q1) },
-    { title: 'Вопрос 4 из 4', text: 'Размер на финише попал в цель 200–300 мкм?', ...choiceAsk('size', yesNo(() => E.truth.size), () => E.truth.sizeNote) },
+    { title: 'Чтение отчёта', text: 'Чему равна «Мука на финише» в отчёте?', ...choiceAsk('fines', () => E.q1) },
+    { title: 'Чтение отчёта', text: 'Размер на финише попал в цель 200–300 мкм?', ...choiceAsk('size', yesNo(() => E.truth.size), () => E.truth.sizeNote) },
     {
-      finish: true, passed, title: () => (passed() ? 'Экзамен сдан' : 'Экзамен не сдан'),
-      text: () => 'Ошибок: ' + errors() + ' из ' + LIMIT + ' оценённых ответов (допустима одна). ' + (passed() ? 'Отметка «пройден» поставлена.' : 'Отметка не поставлена. Разберите ошибки ниже, повторите нужные шаги урока и пересдайте.'),
+      finish: true, passed, title: () => (passed() ? 'Практика сдана' : 'Практика не сдана'),
+      text: () => 'Ошибок: ' + errors() + ' из ' + LIMIT + ' оценённых ответов (допустима одна). ' + (passed() ? 'Результат практики сохранён.' : 'Разберите ошибки ниже и повторите практику.'),
       extra: resultHtml,
       onExtra: (i) => { if (i === 'retry') location.reload(); },
     },

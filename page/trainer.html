@@ -139,7 +139,7 @@
         }
         const errs = d ? Object.entries(d.errors || {}) : [];
         $('packErr').hidden = !errs.length || busy;
-        $('packErr').textContent = errs.map(([n, e]) => n + ': ' + e).join('; ') + (errs.length ? '. Проверьте интернет или загрузите zip.' : '');
+        $('packErr').textContent = errs.map(([n, e]) => n + ': ' + e).join('; ') + (errs.length ? '. Проверьте интернет или обратитесь к КИП для загрузки ZIP.' : '');
       }
       async function refresh(note) {
         const st = await fetch('/api/trainer/status').then((r) => r.json()).catch(() => ({ online: false, error: 'программа не отвечает', missing: [] }));
@@ -156,7 +156,7 @@
         $('packRow').hidden = !note && st.online && !busy && !need;
         $('trainerPack').hidden = $('packRow').hidden && $('packBar').hidden && $('packErr').hidden;
         $('packState').textContent = note || (!st.online ? 'Сервис КЗ не отвечает или его версия без тренажёра: ' + st.error
-          : busy ? 'Скачиваю…' : st.missing.length ? (canGet ? 'Не хватает роликов: ' + need + '. Скачайте всё или нужный раздел, либо загрузите zip.' : 'Не все ролики на этом ПК: загрузите набор (zip). Нет: ' + st.missing.join(', '))
+          : busy ? 'Скачиваю…' : st.missing.length ? (canGet ? 'Не хватает роликов: ' + need + '. Скачайте всё или нужный раздел.' : 'Не все ролики на этом ПК. Для загрузки ZIP обратитесь к КИП. Нет: ' + st.missing.join(', '))
             : 'Учебный набор на месте.');
         paintList();
         clearTimeout(timer);

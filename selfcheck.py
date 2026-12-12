@@ -338,6 +338,11 @@ def _driver_files():
 def _js_api_routes():
     import app as web
     routes = {r.path for r in web.app.routes if getattr(r, "path", None)}
+    patterns = [r.path_regex for r in web.app.routes if getattr(r, "path_regex", None)]
+
+    def route_exists(path):
+        return path in routes or any(r.startswith(path) for r in routes) or any(p.fullmatch(path) for p in patterns)
+
     unknown, seen = [], set()
     for js in sorted((BUNDLE_DIR / "page" / "static" / "js").glob("*.js")) + sorted(
             (BUNDLE_DIR / "page" / "static" / "js").glob("**/*.js")):
@@ -346,12 +351,12 @@ def _js_api_routes():
             if m in seen:
                 continue
             seen.add(m)
-            if m in routes or any(r.startswith(m) for r in routes):
+            if route_exists(m):
                 continue
             unknown.append("%s (%s)" % (m, js.name))
     for page in (BUNDLE_DIR / "page").glob("*.html"):
         for m in re.findall(r"""['"`](/api/[A-Za-z0-9_/\-]*)""", page.read_text(encoding="utf-8")):
-            if m not in seen and not (m in routes or any(r.startswith(m) for r in routes)):
+            if m not in seen and not route_exists(m):
                 unknown.append("%s (%s)" % (m, page.name))
             seen.add(m)
     assert not unknown, "в JS есть адреса без эндпоинта: %s" % unknown
@@ -1032,6 +1037,8 @@ class _FwM1:
     enc — энкодер (реальный ход). «Поиск 0» — ход в расчётную 0 на 600 шаг/с (из 0 — дожим ещё 2000 шагов), ноль в
     конце штатного хода; команды на ходу — в очередь; стоп флаг поиска не снимает, «шаги 0» снимает; блокировки
     бит 0 (у стекла расчётная := датчик при расхождении > 100) и бит 5 (энкодер < 0 → оба 0). Шаг 2,5 мкм."""
+    restart_count = 0
+    glass_expected_until = 0.0
     STEP = 2.5
 
     def __init__(self, x=2000.0, calc=2000.0, enc=2000.0, x_stop=-30.0, gain=1.0, noise=0.0):
@@ -3307,6 +3314,9 @@ def _fsm_fast_cycle():
     from microscope_fsm import MicroscopeFSM
 
     class _Plate:
+        restart_count = 0
+        glass_expected_until = 0.0
+
         def __init__(self):
             self.telemetry = {"pos1": 0, "pos1_ai": 0, "pos1_enc": 0}
             self.status = {"connected": True}

@@ -57,6 +57,9 @@ class PlateClient:
         # очередь одиночных записей вне OUT-блока (разрешение мотора #1219 и т.п.)
         self._pending = []
         self._pending_lock = threading.Lock()
+        self._m1_recovery = None
+        self._m1_recovery_result = None
+        self._m1_recovery_socket = None
 
         # снимок телеметрии (инженерные величины) + сырой блок IN
         self._telemetry = {}
@@ -152,6 +155,80 @@ class PlateClient:
     def cmd1(self, value):
         # команда мотору М1 идёт в НАТИВНЫЙ регистр (1248), одиночной записью, а не в OUT-блок
         self._write_motor_cmd_reg("1", value)
+
+    def queue_m1_recovery(self, goal, glass_limit):
+        """Запросить один goto на текущем соединении, после сверки уставки."""
+        client = self._client
+        if client is None or not self._connected:
+            return False
+        self.write_m1_sp(goal)
+        with self._pending_lock:
+            self._m1_recovery = (goal, glass_limit, client.socket, time.monotonic() + 0.5)
+            self._m1_recovery_result = None
+            self._m1_recovery_socket = client.socket
+        return True
+
+    @property
+    def m1_recovery_result(self):
+        with self._pending_lock:
+            if self._m1_recovery_result is True and (
+                self._client is None or self._client.socket is not self._m1_recovery_socket
+            ):
+                return False
+            return self._m1_recovery_result
+
+    def cancel_m1_recovery(self):
+        with self._pending_lock:
+            self._m1_recovery = None
+
+    def _invalidate_m1_recovery(self):
+        with self._pending_lock:
+            self._m1_recovery = None
+            self._m1_recovery_result = False
+            self._m1_recovery_socket = None
+
+    def _flush_m1_recovery(self):
+        with self._pending_lock:
+            request = self._m1_recovery
+        if request is None:
+            return
+        goal, glass_limit, socket, deadline = request
+        client = self._client
+        sent = False
+        try:
+            if (not self._connected or self._last_error or client is None
+                    or socket is None or client.socket is not socket or time.monotonic() >= deadline):
+                return
+            telemetry = self.telemetry
+            scale = float(self.cfg.get("sensor_display_scale", 0.1) or 0.1)
+            analog = telemetry.get("pos1_ai")
+            positions = (telemetry.get("pos1"), telemetry.get("pos1_enc"),
+                         None if analog is None else analog * scale)
+            if (time.time() - telemetry.get("_sample_time", 0) > 0.5
+                    or not all(v is not None and -glass_limit <= v <= glass_limit for v in positions)):
+                return
+            target_reg = int(self._motor["pos_set"]["1"])
+            reply = client.read_holding_registers(target_reg, count=1, slave=self._unit)
+            if reply.isError() or reply.registers != [goal // 10]:
+                return
+            with self._pending_lock:
+                still_pending = self._m1_recovery is request
+            if still_pending and client.socket is socket and time.monotonic() < deadline:
+                reg = int(self._motor["cmd_reg"]["1"])
+                code = self.motor_code(1, "goto")
+                reply = client.write_register(reg, code, slave=self._unit)
+                if reply.isError():
+                    raise IOError("плата не приняла goto")
+                sent = True
+                if self._blackbox is not None:
+                    self._blackbox.note_write(reg, code)
+        except Exception as e:
+            self._warn_write("Ошибка отвода М1 после ухода в ноль", {"error": str(e)})
+        finally:
+            with self._pending_lock:
+                if self._m1_recovery is request:
+                    self._m1_recovery = None
+                    self._m1_recovery_result = sent
 
     def cmd2(self, value):
         self._write_motor_cmd_reg("2", value)
@@ -277,6 +354,7 @@ class PlateClient:
     # ---------- внутреннее ----------
 
     def _close_client(self):
+        self._invalidate_m1_recovery()
         if self._client is not None:
             try:
                 self._client.close()
@@ -462,6 +540,7 @@ class PlateClient:
         if not isinstance(up, (int, float)):
             return
         if self._uptime_prev is not None and up + 10 < self._uptime_prev:
+            self._invalidate_m1_recovery()
             if self._uptime_prev < 60000:      # не переход через 65536 — настоящий перезапуск: автомат узнает по счётчику
                 self.restart_count += 1
             log_event("microscope_plc", "Плата перезапустилась — возвращаю яркость, частоту и выходы", "info",
@@ -550,9 +629,10 @@ class PlateClient:
                 if rr.isError():
                     raise IOError("read error: %r" % rr)
                 telem = self._parse_telemetry(rr.registers)
+                telem["_sample_time"] = time.time()
                 with self._telemetry_lock:
                     self._telemetry = telem
-                self._last_ok = time.time()
+                self._last_ok = telem["_sample_time"]
                 self._poll_count += 1
                 backoff_i = 0
                 read_fails = 0
@@ -578,6 +658,7 @@ class PlateClient:
                         pc_sp = self._out[self._m1_sp_idx] if self._m1_sp_idx < len(self._out) else None
                     self._blackbox.feed(rr.registers, ext_now, pc_sp)
             except Exception as e:
+                self._invalidate_m1_recovery()
                 read_fails += 1
                 self._last_error = str(e)
                 self._warn_read("Ошибка чтения платы (команды всё равно шлём; проверь unit/второй мастер)",
@@ -586,6 +667,7 @@ class PlateClient:
             # 2) ЗАПИСЬ команд/выходов — ВСЕГДА, даже если чтение не прошло (кнопки должны работать).
             self._write_changed_out()
             self._flush_pending()
+            self._flush_m1_recovery()
 
             # 3) сокет мёртв (много неудач чтения подряд) -> пересоздать соединение
             if read_fails >= 5:

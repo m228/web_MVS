@@ -57,7 +57,7 @@ def test_no_reboot_no_flag(fsm):
 
 
 def _plc(prev):
-    p = object.__new__(microscope_plc.PlateClient)
+    p = microscope_plc.PlateClient(plate_config.DEFAULTS)
     p.restart_count, p._uptime_prev = 0, prev
     p._restore_after_restart = lambda: None
     return p

@@ -21,6 +21,7 @@
 СВ и стадию подаёт сервис из ПЛК аппарата (SvSource → set_sv/set_stage); без ПЛК берутся
 manual_sv/manual_stage из конфига. Без СВ подвод идёт по SP[1].
 """
+import math
 import threading
 import time
 from collections import deque
@@ -60,7 +61,7 @@ OT_REALERT_SEC = 300.0      # повтор тревоги, пока датчик
 ZL_TOL_UM = 300             # ноль после ребута восстановлен, когда энкодер и расчётная сошлись в пределах этого
 # защита от «ухода в ноль»: плата сама уводит голову М1 к стеклу при нормальной цели в 1253 (данные 07.12: 600 мкм -> 0 за 0,3 с,
 # цель в регистре не менялась). Расчётная резко упала к стеклу при цели выше ZG_TARGET_UM (или в пробе стоит у стекла ZG_HOLD_TICKS) ->
-# «Стоп М1», проба сорвана, тревога high; повтор за ZG_REPEAT_SEC -> Авария до ручного сброса. «Поиск 0» не запускаем (решение Макса 08.12).
+# «Стоп М1», проба сорвана, тревога high; повтор за ZG_REPEAT_SEC -> авария с одной попыткой отвода. «Поиск 0» не запускаем.
 ZG_TARGET_UM = 300          # цель М1 выше этого — «далеко от стекла»
 ZG_GLASS_UM = 50            # расчётная не выше — у стекла
 ZG_ENC_UM = 200             # и энкодер не выше (на нуле он «пилит» до ~120)
@@ -71,6 +72,9 @@ ZG_REARM_UM = 200           # после срабатывания ждём, по
 ZG_REPEAT_SEC = 3600.0      # второй уход за этот срок — Авария
 ZG_STOP_EVERY_TICKS = 5     # повтор «Стоп М1» (очередь прошивки может держать старый goto)
 ZG_STOP_MAX = 3
+ZG_RECOVERY_TIMEOUT_S = 15.0
+ZG_RECOVERY_STABLE_S = 1.5
+ZG_RECOVERY_FRESH_S = 0.5
 CAL_ATTEMPTS = 3          # «Поисков 0» подряд, пока на отводе не сойдётся
 CAL_FAR_TOL_UM = 100      # на отводе: |датчик − энкодер| и |датчик − расчётная| не больше, иначе повтор «Поиска 0»
 CAL_STILL_TICKS = 15      # «мотор стоит»: расчётная и энкодер не сдвинулись больше 10 мкм за 1,5 с
@@ -293,6 +297,11 @@ class MicroscopeFSM:
         self._zg_hold = 0
         self._zg_last_t = None
         self._zg_stops = 0
+        self._zg_last_recovery = None
+        self._zg_recovery_target = None
+        self._zg_recovery_sent = False
+        self._zg_recovery_sample = None
+        self._zg_recovery_stable = None
 
         # автокалибровка нуля М1 (раз в every_n варок на пропарке — стадия 11)
         ac = config.get("autocal", {}) or {}
@@ -450,6 +459,8 @@ class MicroscopeFSM:
 
     def set_cyclic(self, on):
         with self._lock:
+            if not on:
+                self._cancel_zero_recovery()
             self.sw0 = bool(on)
 
     def set_trigger_mode(self, mode):
@@ -798,7 +809,19 @@ class MicroscopeFSM:
                 self._photo_request = False
             if repeat or not connected:
                 why = "повторный уход за %d мин" % (ZG_REPEAT_SEC // 60) if repeat else "нет связи с платой"
-                self._raise_fault("М1 ушёл в ноль (%s) — автомат остановлен, нужен ручной сброс" % why)
+                goal = self._retract_pos // 10 * 10
+                recover = (
+                    repeat and connected and self.sw0 and not self.sw3
+                    and (self._ignore_stage or self._stage_in())
+                    and ZG_REARM_UM + CAL_FAR_TOL_UM < goal <= 5000
+                    and goal + CAL_FAR_TOL_UM < self._ot_limit
+                    and (self._zg_last_recovery is None or now - self._zg_last_recovery >= ZG_REPEAT_SEC)
+                )
+                detail = "ожидаю безопасного отвода" if recover else "нужен ручной сброс"
+                self._raise_fault("М1 ушёл в ноль (%s) — %s" % (why, detail))
+                if recover:
+                    self._zg_last_recovery = now
+                    self._zg_recovery_target = goal
                 action = "АВАРИЯ (%s)" % why
             else:
                 action = "проба сорвана"
@@ -813,9 +836,84 @@ class MicroscopeFSM:
         except Exception as e:
             log_event("microscope_fsm", "Тревога об уходе М1 в ноль не отправлена", "warn", {"error": str(e)})
 
+    def _cancel_zero_recovery(self):
+        """Под локом: отменить отвод и оставить аварию для оператора."""
+        if self._zg_recovery_target is None:
+            return
+        if self._zg_recovery_sent:
+            self.plate.cancel_m1_recovery()
+            self.plate.motor_stop(1)
+        self._zg_recovery_target = None
+        self._zg_recovery_sent = False
+        self._zg_recovery_sample = None
+        self._zg_recovery_stable = None
+        self._fault_msg = "М1 ушёл в ноль — автоматический отвод прерван, нужен ручной сброс"
+
+    def _zero_recovery_tick(self, positions, last_ok, connected):
+        """Под локом: одна команда отвода после стопа и подтверждения уставки."""
+        goal = self._zg_recovery_target
+        if goal is None:
+            return
+        now = time.monotonic()
+        if (
+            now - self._zg_last_recovery >= ZG_RECOVERY_TIMEOUT_S
+            or self._ot_active or self._zero_lost or not connected
+            or last_ok is None or not 0 <= time.time() - last_ok <= ZG_RECOVERY_FRESH_S
+            or not (self._ignore_stage or self._stage_in())
+            or not all(type(v) in (int, float) and math.isfinite(v)
+                       and -ZG_ENC_UM <= v <= goal + CAL_FAR_TOL_UM for v in positions)
+        ):
+            self._cancel_zero_recovery()
+            return
+        if self._halt or any(self._unflag.values()) or now - self._zg_last_recovery < 1:
+            return
+        if not self._zg_recovery_sent:
+            if max(positions) > ZG_ENC_UM:
+                self._cancel_zero_recovery()
+                return
+            self._zg_recovery_sent = self.plate.queue_m1_recovery(goal, ZG_ENC_UM)
+            if not self._zg_recovery_sent:
+                self._cancel_zero_recovery()
+            return
+        accepted = self.plate.m1_recovery_result
+        if accepted is False:
+            self._cancel_zero_recovery()
+        if accepted is not True:
+            return
+        sample = self._zg_recovery_sample
+        if sample is not None and last_ok <= sample[0]:
+            return
+        self._zg_recovery_sample = (last_ok, positions)
+        if not all(abs(v - goal) <= CAL_FAR_TOL_UM for v in positions):
+            self._zg_recovery_stable = None
+            return
+        if (sample is None or last_ok - sample[0] > ZG_RECOVERY_FRESH_S
+                or any(abs(a - b) > 10 for a, b in zip(positions[:2], sample[1][:2]))):
+            self._zg_recovery_stable = None
+        if self._zg_recovery_stable is None:
+            self._zg_recovery_stable = (last_ok, positions[:2])
+            return
+        stable_at, stable_pos = self._zg_recovery_stable
+        if any(abs(a - b) > 10 for a, b in zip(positions[:2], stable_pos)):
+            self._zg_recovery_stable = (last_ok, positions[:2])
+        elif last_ok - stable_at >= ZG_RECOVERY_STABLE_S:
+            self._zg_recovery_target = None
+            self._zg_recovery_sent = False
+            self._zg_recovery_sample = None
+            self._zg_recovery_stable = None
+            self._fault = False
+            self._fault_msg = ""
+            self.sw3 = False
+            self.sw0 = True
+            self._m1_timeouts = 0
+            self.m1_sp = self.m1_sp_old = goal
+            self._zg_armed = True
+            log_event("microscope_fsm", "М1 подтверждён на отводе, автомат возобновлён", "info",
+                      {"positions": positions, "target_um": goal})
+
     def _raise_fault(self, msg):
         """Авария (вызывается ПОД локом): стоп цикла + авто-цикла + аварийный стоп моторов.
-        Держится, пока оператор не снимет (clear_fault). Видно в UI (label)."""
+        Сбрасывается оператором или после подтверждённого отвода М1. Видно в UI (label)."""
         self._fault = True
         self._fault_msg = msg
         self.mode = 0
@@ -851,6 +949,7 @@ class MicroscopeFSM:
         """Сброс аварии оператором: снять запрет движения, погасить флаг. «Автомат» остаётся выключенным —
         оператор проверяет мотор и включает его сам."""
         with self._lock:
+            self._cancel_zero_recovery()
             self._fault = False
             self._fault_msg = ""
             self.sw3 = False
@@ -1183,6 +1282,7 @@ class MicroscopeFSM:
         """Кнопка «Сброс»: прервать цикл — в Ожидание, закрыть клапаны, погасить повтор
         (мотор перестаёт получать goto и останавливается). Ручной режим/запрет не трогаем."""
         with self._lock:
+            self._cancel_zero_recovery()
             self.mode = 0
             self.t = 0
             self.cycle_t = 0
@@ -1216,6 +1316,7 @@ class MicroscopeFSM:
         Снимает циклический режим и сбрасывает состояние цикла в БЕЗОПАСНОЕ — чтобы после выхода
         из ручного мотор не «доехал» к старой уставке и не сработала подвисшая команда ВУ."""
         with self._lock:
+            self._cancel_zero_recovery()
             self.manual = bool(on)
             if on:
                 self.sw0 = False
@@ -1244,6 +1345,7 @@ class MicroscopeFSM:
         """Наш «Стоп движения» = SW.3. При True запрещаем движение и требуем немедленной
         остановки (цель моторов = текущая позиция), т.к. плата движется к последней уставке."""
         with self._lock:
+            self._cancel_zero_recovery()
             self.sw3 = bool(on)
             if on:
                 self._halt = True
@@ -1445,6 +1547,7 @@ class MicroscopeFSM:
         self._zero_guard(pos1, pos_enc)
 
         with self._lock:
+            self._zero_recovery_tick((pos1, telem.get("pos1_enc"), pos1_ai), telem.get("_sample_time"), connected)
             # 0) подтверждение перехода из ручного: фронт входа стадии в рабочую зону (3..9),
             # пока стоит Ручной режим -> просим оператора подтвердить переход в Автомат.
             # Флаг держится, пока не подтвердят/отклонят или стадия не выйдет из зоны.
@@ -1509,7 +1612,7 @@ class MicroscopeFSM:
             # Стадия вне диапазона -> ничего не капает, новый цикл не стартует (уже идущий доводим),
             # счётчик СВ сбрасываем (новая варка снимет заново с sv_from).
             stage_ok = self._ignore_stage or self._stage_in()
-            if self.sw0 and stage_ok and not self._cal_active and not self._zero_lost:   # калибровка или потерян ноль — цикл не стартуем
+            if self.sw0 and stage_ok and not self._cal_active and not self._zero_lost and self._zg_recovery_target is None:   # калибровка или потерян ноль — цикл не стартуем
                 if self.mode == 0:
                     if self._trigger_mode == "sv":
                         # запоминаем ТОЧНОЕ СВ на старте цикла и снимаем следующую пробу, когда
@@ -1574,7 +1677,9 @@ class MicroscopeFSM:
             # «запустить цикл») не даёт фронта и не срабатывает второй раз.
             if self.cmd != self.cmd_old:
                 c = self.cmd // 100
-                if c in (1, 2) and self._cal_active:
+                if c in (1, 2, 4) and self._zg_recovery_target is not None:
+                    pass
+                elif c in (1, 2) and self._cal_active:
                     pass                               # идёт автокалибровка — М1 занят, пробу/отвод не начинаем
                 elif c == 1:
                     self.mode = 20                     # «Взять пробу» / произвести цикл

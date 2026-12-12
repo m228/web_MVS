@@ -23,8 +23,11 @@
         <h1 class="page-hero__title">Тренажёр</h1>
         <p class="page-hero__subtitle">Учимся на записях с завода. Настоящие камеры, настройки и ПЛК тренажёр не трогает.</p>
       </div>
-      <div class="page-hero__actions tr-pack__actions">
-        <label class="tr-pack__upload btn btn-secondary">Загрузить ZIP<input type="file" id="packFile" accept=".zip" /></label>
+      <div class="page-hero__actions">
+        <button type="button" class="btn btn-secondary" id="resetProgress" disabled>Сбросить прогресс</button>
+        <div class="tr-pack__actions">
+          <label class="tr-pack__upload btn btn-secondary">Загрузить ZIP<input type="file" id="packFile" accept=".zip" /></label>
+        </div>
       </div>
     </section>
     <div class="tr-pack card" id="trainerPack">
@@ -47,6 +50,8 @@
       const $ = (id) => document.getElementById(id);
       const examId = new URLSearchParams(location.search).get('test');
       if (window.TRAINER_QUIZ.open(examId)) return;
+      const isProgressKey = (key) => /^mvs_trainer_(done|test|practice)_/.test(key);
+      const progressKeys = () => Object.keys(localStorage).filter(isProgressKey);
       const completed = (s) => s.chapter === 3 ? window.TRAINER_QUIZ.passed(s.id) : localStorage.getItem('mvs_trainer_done_' + s.id);
       let ready = {}, lessons = {}, canGet = false, busy = false, timer = 0;
       const mb = (n) => (n / 1048576 >= 10 ? Math.round(n / 1048576) : (n / 1048576).toFixed(1)) + ' МБ';
@@ -122,6 +127,7 @@
           '</h2><p>' + s.note + '</p><button type="button" data-id="' + s.id + '" data-act="' + act + '" class="btn ' + (s.ready && !passed ? 'btn-primary' : 'btn-secondary') + (passed ? ' is-passed' : '') + '"' + (passed ? ' title="Пройти ещё раз"' : '') + ((s.ready && !locked && (available || get) && !busy) ? '' : ' disabled') + '>' + label + '</button></section>';
       }
       function paintList() {
+        $('resetProgress').disabled = progressKeys().length === 0;
         $('lessons').innerHTML = window.TRAINER_CHAPTERS.map((c) => {
           const all = window.TRAINER_SECTIONS.filter((s) => s.chapter === c.id), rows = all.filter((s) => !s.joinTo);
           const passed = all.filter((s) => s.ready && completed(s)).length, total = all.filter((s) => s.ready).length;
@@ -166,6 +172,14 @@
         const r = await fetch('/api/trainer/pack/download?lesson=' + encodeURIComponent(lesson), { method: 'POST' }).then((x) => x.json()).catch((e) => ({ error: String(e) }));
         refresh(r.error ? 'Не скачано: ' + r.error : '');
       }
+      $('resetProgress').addEventListener('click', () => {
+        if (!window.confirm('Сбросить все отметки об уроках и результаты экзаменов в этом браузере?')) return;
+        progressKeys().forEach((key) => localStorage.removeItem(key));
+        paintList();
+      });
+      window.addEventListener('storage', (event) => {
+        if (event.key === null || isProgressKey(event.key)) paintList();
+      });
       $('packAll').addEventListener('click', () => download('all'));
       $('lessons').addEventListener('click', (e) => {
         const b = e.target.closest('button[data-id]');

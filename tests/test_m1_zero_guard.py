@@ -14,6 +14,15 @@ class Plate(FakePlate):
     def __init__(self):
         super().__init__()
         self.steps_calls = []
+        self.recovery_calls = []
+        self.m1_recovery_result = True
+
+    def queue_m1_recovery(self, goal, glass_limit):
+        self.recovery_calls.append(goal)
+        return True
+
+    def cancel_m1_recovery(self):
+        pass
 
     def motor_steps(self, m, n):
         self.steps_calls.append((m, n))
@@ -142,3 +151,96 @@ def test_missing_values_do_not_crash(fsm):
     fsm.plate.telemetry.update({"pos1": None, "pos1_enc": None, "pos1_ai": None})
     fsm.tick()
     assert fsm.sent == []
+
+
+@pytest.fixture
+def recover(fsm, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(microscope_fsm.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(microscope_fsm.time, "time", lambda: now[0])
+
+    def tick(calc=2, enc=15, ai=40, n=1, fresh=True):
+        fsm.plate.telemetry.update(pos1=calc, pos1_enc=enc, pos1_ai=ai)
+        for _ in range(n):
+            now[0] += 0.1
+            if fresh:
+                fsm.plate.telemetry["_sample_time"] = now[0]
+            fsm.tick()
+
+    fsm._sensor_scale = 1.0
+    fsm._retract_pos = 3000
+    fsm.set_stage(5)
+    fsm.set_cyclic(True)
+    fsm._pause_sec = 1000
+    fsm._zg_last_t = now[0] - 25
+    # Последнее падение из blackbox 12.12 13:46 (1274/1285 в единицах по 10 мкм).
+    fsm.m1_sp = fsm.m1_sp_old = 700
+    for calc, enc, ai in [(700, 830, 749), (520, 710, 551), (280, 490, 326),
+                          (150, 240, 77), (10, 80, 0), (20, 90, 37)]:
+        tick(calc, enc, ai)
+    assert fsm.mode_state() == "fault"
+    assert fsm.plate.stop_calls
+    fsm.plate.cmd1_calls.clear()
+    return fsm, tick, now
+
+
+def test_recovery_requires_three_stable_positions(recover):
+    fsm, tick, now = recover
+    goal = fsm._retract_pos
+    tick(n=15)
+    assert fsm.plate.recovery_calls == [goal]
+    tick(goal, goal, goal - 250, n=20)
+    assert fsm.mode_state() == "fault"
+    tick(goal, goal, goal, n=5)
+    now[0] += 2  # один свежий отсчёт после паузы не завершает выдержку
+    tick(goal, goal, goal)
+    assert fsm.mode_state() == "fault"
+    tick(goal, goal, goal, n=20)
+    assert fsm.mode_state() == "auto" and not fsm.sw3
+    assert fsm.plate.recovery_calls == [goal] and fsm.plate.cmd1_calls == []
+    assert not fsm._cal_active
+
+
+@pytest.mark.parametrize("failure", ["stop", "manual", "reset", "link", "stale", "encoder", "overshoot", "timeout", "rejected"])
+def test_failed_recovery_keeps_fault_and_stops(failure, recover):
+    fsm, tick, now = recover
+    goal = fsm._retract_pos
+    tick(n=15)
+    assert fsm.plate.recovery_calls == [goal] and fsm.plate.cmd1_calls == []
+    fsm.plate.stop_calls.clear()
+    if failure == "stop":
+        fsm.set_movement_inhibit(True)
+    elif failure == "manual":
+        fsm.set_manual(True)
+    elif failure == "reset":
+        fsm.reset_cycle()
+    elif failure == "link":
+        fsm.plate.status["connected"] = False
+    elif failure == "stale":
+        tick(n=6, fresh=False)
+    elif failure == "encoder":
+        tick(goal, None, goal)
+    elif failure == "rejected":
+        fsm.plate.m1_recovery_result = False
+    elif failure == "overshoot":
+        tick(goal + 200, goal, goal)
+    else:
+        now[0] += microscope_fsm.ZG_RECOVERY_TIMEOUT_S
+    tick()
+    fsm.plate.status["connected"] = True
+    tick(goal, goal, goal, n=20)
+    assert fsm.mode_state() == "fault" and not fsm.sw0
+    assert fsm.plate.stop_calls and fsm.plate.recovery_calls == [goal]
+
+
+def test_second_recovery_is_blocked_within_an_hour(recover):
+    fsm, tick, _ = recover
+    goal = fsm._retract_pos
+    tick(n=15)
+    tick(goal, goal, goal, n=20)
+    assert fsm.mode_state() == "auto"
+    fsm.m1_sp = fsm.m1_sp_old = 700
+    tick(700, 700, 700, n=3)
+    tick(20, 90, 37, n=20)
+    assert fsm.mode_state() == "fault"
+    assert fsm.plate.recovery_calls == [goal]

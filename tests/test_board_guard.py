@@ -273,3 +273,39 @@ def test_sysmon_plate_reboot_event_notes_guard(sm):
     box["up"] = 3
     rb = [e for e in ag.tick(16.0) if e["kind"] == "plate_reboot"]
     assert rb and "защиты от чёрного кадра" in rb[0]["text"]
+
+
+@pytest.mark.parametrize("scenario", ["ok", "zero", "reconnect", "cancel", "read_error", "moved"])
+def test_m1_recovery_command_checks_plate_target_and_connection(scenario):
+    import time
+    from unittest.mock import Mock
+
+    import plate_config
+
+    pc = PlateClient(plate_config.DEFAULTS)
+    client = Mock()
+    pc._client = client
+    pc._connected = True
+    client.read_holding_registers.return_value.isError.return_value = scenario == "read_error"
+    client.read_holding_registers.return_value.registers = [0 if scenario == "zero" else 300]
+    client.write_register.return_value.isError.return_value = False
+    pc._telemetry = {
+        "_sample_time": time.time(), "pos1": 3500 if scenario == "moved" else 20,
+        "pos1_enc": 150, "pos1_ai": 400,
+    }
+    assert pc.queue_m1_recovery(3000, 200)
+    if scenario == "reconnect":
+        client.socket = object()
+    if scenario == "cancel":
+        pc.cancel_m1_recovery()
+    pc._flush_m1_recovery()
+    pc._flush_m1_recovery()
+    if scenario == "ok":
+        client.read_holding_registers.assert_called_once_with(1253, count=1, slave=pc._unit)
+        client.write_register.assert_called_once_with(1248, 0x1006, slave=pc._unit)
+        assert pc.m1_recovery_result is True
+        client.socket = object()
+        assert pc.m1_recovery_result is False
+    else:
+        client.write_register.assert_not_called()
+        assert pc.m1_recovery_result is (None if scenario == "cancel" else False)

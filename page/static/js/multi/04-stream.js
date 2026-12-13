@@ -11,8 +11,7 @@ function updateToolbar() {
   setDisabled('multiConnectBtn', !hasSource || tile.connected);
   setDisabled('multiDisconnectBtn', !connected);
   // фото/видео — для любой подключённой камеры (FPS/масштаб теперь в карточке источника)
-  setDisabled('multiPhotoBtn', !connected);
-  setDisabled('multiVideoBtn', !connected);
+  setDisabled('multiCaptureBtn', !connected);
   // оптика (зум/фокус) — только для подключённой RTSP-камеры (CGI-управление)
   const rtspOn = connected && source && source.kind === 'rtsp';
   setDisabled('multiOpticBtn', !rtspOn);

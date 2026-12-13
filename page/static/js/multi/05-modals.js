@@ -46,6 +46,11 @@ function readMultiProjectName(inputId) {
 }
 
 // выставить число + единицу (сек/мин) по значению в секундах: кратное 60 показываем в минутах
+function updateCaptureChoice(button) {
+  const labels = { seconds: 'сек', minutes: 'мин', png: 'PNG', jpg: 'JPG' };
+  button.textContent = labels[button.value];
+}
+
 function setMultiInterval(inputId, unitId, seconds) {
   if (seconds == null || seconds === '') return;
   const input = document.getElementById(inputId);
@@ -58,6 +63,7 @@ function setMultiInterval(inputId, unitId, seconds) {
   } else if (unitSel) {
     unitSel.value = 'seconds';
   }
+  if (unitSel) updateCaptureChoice(unitSel);
   input.value = value;
 }
 
@@ -76,6 +82,7 @@ async function prefillMultiSaveSettings(serial, kind) {
   setMultiInterval('multiVideoDuration', 'multiVideoUnit', s.video_duration);
   // формат фото (png/jpg) — запоминаем между запусками
   setVal('multiPhotoFormat', s.photo_format);
+  updateCaptureChoice(document.getElementById('multiPhotoFormat'));
 }
 
 

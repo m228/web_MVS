@@ -42,23 +42,20 @@ function initToolbar() {
   document.getElementById('multiOpticCard')?.addEventListener('click', (e) => e.stopPropagation());
 
   // фото / видео: popup под иконкой
-  multiPhotoPopup = UIHelpers.createPopupController(
-    document.getElementById('multiPhotoCard'), document.getElementById('multiPhotoBtn'));
-  multiVideoPopup = UIHelpers.createPopupController(
-    document.getElementById('multiVideoCard'), document.getElementById('multiVideoBtn'));
-  document.getElementById('multiPhotoBtn')?.addEventListener('click', (e) => { e.stopPropagation(); openPhotoPopup(); });
-  document.getElementById('multiVideoBtn')?.addEventListener('click', (e) => { e.stopPropagation(); openVideoPopup(); });
-  document.getElementById('multiDayCapRestart')?.addEventListener('click', restartDayCapture);
-  document.getElementById('multiPhotoCard')?.addEventListener('click', (e) => e.stopPropagation());
-  document.getElementById('multiVideoCard')?.addEventListener('click', (e) => e.stopPropagation());
-  document.addEventListener('click', (e) => {
-    [[multiPhotoPopup, 'multiPhotoCard', 'multiPhotoBtn'], [multiVideoPopup, 'multiVideoCard', 'multiVideoBtn']]
-      .forEach(([p, cardId, btnId]) => {
-        if (!p || !p.isOpen()) return;
-        const card = document.getElementById(cardId), btn = document.getElementById(btnId);
-        if (card && !card.contains(e.target) && btn && !btn.contains(e.target)) p.close();
-      });
+  const captureCard = document.getElementById('multiCaptureCard');
+  const captureBtn = document.getElementById('multiCaptureBtn');
+  multiCapturePopup = UIHelpers.createPopupController(captureCard, captureBtn);
+  captureBtn.addEventListener('click', (e) => { e.stopPropagation(); openCapturePopup(); });
+  captureCard.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => multiCapturePopup.close());
+  captureCard.querySelectorAll('.capture-choice').forEach(button => {
+    const first = button.value;
+    button.addEventListener('click', () => {
+      button.value = button.value === first ? button.dataset.alternate : first;
+      updateCaptureChoice(button);
+    });
   });
+  document.getElementById('multiDayCapRestart').addEventListener('click', restartDayCapture);
 
   // подсветка / изображение: popup под иконкой
   multiLightPopup = UIHelpers.createPopupController(

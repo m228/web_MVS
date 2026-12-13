@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+from data_layout import location
 import contextlib
 import json
 import sqlite3
@@ -22,7 +23,7 @@ from typing import Optional
 
 from paths import DATA_DIR
 
-DB_PATH = DATA_DIR / "mvs.db"
+DB_PATH = location(DATA_DIR, "mvs.db")
 SCHEMA_VERSION = 1
 
 # --- граница варки (единственное место правил; cv_store и тренд берут boil_id отсюда) ---

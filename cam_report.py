@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from data_layout import location
 import os
 import re
 from datetime import datetime, timedelta
@@ -119,7 +120,7 @@ def count_files(serial: str, t0: float, t1: float) -> dict:
     tag = _camera_tag(serial)
     out = {}
     for key, root, exts in (("photos", "dataset", PHOTO_EXT), ("videos", "Videos", VIDEO_EXT)):
-        base = Path(paths.DATA_DIR) / root
+        base = location(paths.DATA_DIR, root)
         dirs = [base / tag]
         try:
             dirs += [p / tag for p in base.iterdir() if p.is_dir()]

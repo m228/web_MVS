@@ -1,3 +1,4 @@
+from data_layout import location
 import warnings
 # websockets не используем (стрим через MJPEG/HTTP); гасим DeprecationWarning от uvicorn+websockets 14+
 warnings.filterwarnings("ignore", message=r".*websockets\.legacy is deprecated.*")
@@ -100,7 +101,7 @@ _load_meter = host_load.LoadMeter(workers_fn=_rtsp_workers_snapshot, cameras_fn=
 
 # новая RTSP-камера: сутки кадров раз в 20 минут (data\day_shots), см. day_capture.py
 day_cap = day_capture.DayCapture(_day_capture_cams, lambda c: manager.grab_rtsp_frame(c["serial"], c["url"]),
-                                 DATA_DIR / "day_capture.json", DATA_DIR / "day_shots")
+                                 location(DATA_DIR, "day_capture.json"), location(DATA_DIR, "day_shots"))
 
 
 def _reopen_page_after_crash() -> None:
@@ -1939,7 +1940,7 @@ def _camera_export(serial):
         if serial not in _camera_packs:
             _camera_packs[serial] = camera_pack.CameraPack(DATA_DIR, serial, _motion_url)
         pack = _camera_packs[serial]
-    return pack, label, None if shared else DATA_DIR / "day_shots" / folder
+    return pack, label, None if shared else location(DATA_DIR, "day_shots") / folder
 
 
 @app.get("/api/camera-pack/{serial}")

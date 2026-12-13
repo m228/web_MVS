@@ -5,7 +5,7 @@
 получены сегодняшние цифры (manifest.measure_cfg) — они фиксированы и от живых настроек формы не зависят.
 
 usage: py -3 scripts/make_ref_set.py --out E:\\kir\\ref_set [--ann tmp/cv_accuracy/ann] [--flat tmp/cv_accuracy/tools/flat.npy] [--zone-lv 0.6]
-Папку потом один раз копируют на ПК завода рядом с mvs.db (model_check ищет <папка базы>\\ref_set). Не входит в пакет программы.
+Папку ref_set копируют в корень установки MaxVision. Она не входит в пакет программы.
 """
 import argparse
 import json

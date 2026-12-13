@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+from data_layout import location
 import ctypes
 import ipaddress
 import json
@@ -43,8 +44,8 @@ import substages
 from logger import log_event, mask_secrets
 from paths import DATA_DIR, read_version
 
-DB_PATH = DATA_DIR / "sysmon.db"
-CONFIG_PATH = DATA_DIR / "monitor.json"
+DB_PATH = location(DATA_DIR, "sysmon.db")
+CONFIG_PATH = location(DATA_DIR, "monitor.json")
 
 SCHEMA = 1
 DEFAULTS = {"enabled": False, "url": "", "token": "", "plant": "", "interval_s": 300, "system_proxy": True, "no_probe_min": 30, "auto_off_min": 10, "allow_http": False,
@@ -549,7 +550,7 @@ def default_sources() -> dict:
     def motion_episodes():
         """Остановки лент и сбои камер движения за 5 суток из базы сервиса движения (только чтение). Сервис не установлен — None."""
         import motion_sync
-        d = paths.DATA_DIR / "motion_service" / "data"
+        d = location(paths.DATA_DIR, "motion_service/data")
         return motion_sync.collect(d / "motion.db", d / "motion_config.json") if (d / "motion.db").is_file() else None
 
     return {

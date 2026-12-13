@@ -8,6 +8,7 @@
 Раскладка регистров — родная, из проекта M580:
 плата 192.168.1.153:502, WRITE holding 1250..1259 (OUT[0..9]), READ 1270..1279 (IN[0..9]).
 """
+from data_layout import location
 import json
 import os
 import shutil
@@ -18,11 +19,11 @@ from copy import deepcopy
 from logger import log_event
 from paths import DATA_DIR
 
-CONFIG_PATH = DATA_DIR / "plate_config.json"
-BACKUP_PATH = DATA_DIR / "plate_config.backup.json"   # копия «before-import» перед загрузкой дампа
-LAST_GOOD_PATH = DATA_DIR / "plate_config.last_good.json"   # последняя УДАЧНО записанная копия (на случай битого файла)
-CORRUPT_PATH = DATA_DIR / "plate_config.corrupt.json"       # что осталось от битого файла (для разбора вручную)
-SNAP_DIR = DATA_DIR / "config_backups"                      # автокопии настроек с датой (откат на вкладке «Дамп»)
+CONFIG_PATH = location(DATA_DIR, "plate_config.json")
+BACKUP_PATH = location(DATA_DIR, "plate_config.backup.json")   # копия «before-import» перед загрузкой дампа
+LAST_GOOD_PATH = location(DATA_DIR, "plate_config.last_good.json")   # последняя УДАЧНО записанная копия (на случай битого файла)
+CORRUPT_PATH = location(DATA_DIR, "plate_config.corrupt.json")       # что осталось от битого файла (для разбора вручную)
+SNAP_DIR = location(DATA_DIR, "config_backups")                      # автокопии настроек с датой (откат на вкладке «Дамп»)
 SNAP_KEEP = 60                                              # сколько последних копий хранить
 SNAP_MIN_GAP_S = 60                                         # не чаще одной копии в минуту
 

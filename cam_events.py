@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+from data_layout import location
 import re
 import shutil
 import sqlite3
@@ -28,7 +29,7 @@ import sqlite_guard
 from logger import log_event
 from paths import DATA_DIR
 
-DB_PATH = DATA_DIR / "cam_events.db"
+DB_PATH = location(DATA_DIR, "cam_events.db")
 # Эпизоды журнала храним год — для разбора долгих простоев лент (решение Макса 18.11). Объём по ленте: ~0,8 МБ базы в сутки,
 # ≈ 300 МБ в год. Снимки событий тяжелее (до ~5 МБ в сутки на камеру) — их держим SHOT_RETENTION_DAYS, у эпизода старше
 # снимок гасится (поле shot = '').
@@ -167,7 +168,7 @@ def episodes(cam: Optional[str] = None, t_from: Optional[float] = None, t_to: Op
 
 # ---------- кадры событий (снимок в момент остановки зоны / зависания) ----------
 def shots_dir() -> Path:
-    return DB_PATH.parent / "event_shots"
+    return location(DATA_DIR, "event_shots") if DB_PATH == location(DATA_DIR, "cam_events.db") else DB_PATH.parent / "event_shots"
 
 
 def open_id(cam: str, kind: str, zone: str = "") -> Optional[int]:

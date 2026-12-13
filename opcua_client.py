@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+from data_layout import location
 import datetime
 import ipaddress
 import json
@@ -25,7 +26,7 @@ from typing import Optional
 
 from paths import DATA_DIR
 
-SECRET_PATH = DATA_DIR / "data" / "opcua_secret.json"
+SECRET_PATH = location(DATA_DIR, "data/opcua_secret.json")
 PKI_DIR = DATA_DIR / "data" / "opcua_pki"
 CERT_PATH = PKI_DIR / "web_mvs_client.der"
 KEY_PATH = PKI_DIR / "web_mvs_client_key.pem"

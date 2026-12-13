@@ -45,6 +45,8 @@ echo [build] Building MaxVision %VER_main% ...
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm web_MVS.spec || (echo [build] BUILD FAILED & exit /b 1)
 
 echo [build] Adding run.bat + update + UpdaterCV + UpdaterVideo + UpdaterMotion + UpdaterLevel + UpdaterVoice to the bundle ...
+copy /Y data_layout.py "dist\web_MVS\" >nul || exit /b 1
+copy /Y DataMaintenance.bat "dist\web_MVS\" >nul || exit /b 1
 copy /Y run.bat "dist\web_MVS\" >nul
 copy /Y UpdaterCV.bat "dist\web_MVS\" >nul
 copy /Y UpdaterCV.ps1 "dist\web_MVS\" >nul

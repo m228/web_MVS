@@ -3,6 +3,7 @@
 Отдельный файл data/ui_layout.json, а не plate_config.json: перестановка блоков не должна плодить снимки и записи
 журнала настроек микроскопа.
 """
+from data_layout import location
 import json
 import os
 import threading
@@ -10,7 +11,7 @@ import threading
 from logger import log_event
 from paths import DATA_DIR
 
-STORE = DATA_DIR / "data" / "ui_layout.json"
+STORE = location(DATA_DIR, "data/ui_layout.json")
 GROUPS = ("nav", "grid")
 _MAX_ITEMS, _MAX_NAME = 40, 32
 

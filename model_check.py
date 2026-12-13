@@ -1,6 +1,6 @@
 """model_check — единая проверка качества CV-модели («единая правда»).
 
-Эталонный набор (папка ref_set рядом с mvs.db, собирается scripts/make_ref_set.py) — кадры + контуры кристаллов, как их отметил Макс.
+Эталонный набор (папка ref_set в корне установки, собирается scripts/make_ref_set.py) — кадры + контуры кристаллов, как их отметил Макс.
 Проверка гоняет кадры через ТЕКУЩИЕ настройки (cv_pipeline — тот же путь, что у живой пробы), меряет результат теми же формулами
 и сравнивает с эталоном: сдвиг муки по объёму, сдвиг среднего размера, доля найденных кристаллов. Вне допуска — «не годится».
 Результат пишется в mvs.db (таблица model_checks) вместе с «подписью» настроек: сменилась модель / порог / нарезка — проверка устарела.
@@ -22,6 +22,7 @@ from typing import Callable, Optional
 import numpy as np
 
 import db
+import paths
 from logger import log_event
 
 REF_DIRNAME = "ref_set"
@@ -41,7 +42,7 @@ STATE = {"running": False, "done": 0, "total": 0, "error": None, "cancel": False
 # --- эталон ---
 def ref_dir(cv: Optional[dict]) -> Path:
     custom = str((cv or {}).get("ref_set_dir") or "").strip()
-    return Path(custom) if custom else db.DB_PATH.parent / REF_DIRNAME
+    return Path(custom) if custom else paths.DATA_DIR / REF_DIRNAME
 
 
 _ref_cache: dict = {}

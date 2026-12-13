@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from contextlib import closing
 import argparse
 import io
 import json
@@ -22,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from data_layout import location
 
 FAKE_SERIAL = "TR-0001"
 SCALE_KEYS = ("poly", "bbox", "cx", "cy", "contour", "pts", "points")
@@ -123,7 +125,10 @@ def main() -> int:
             (dst / "result.json").write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
         # база: только журнал и режимы автомата за варку
         db_path = stage / "mvs.db"
-        shutil.copy2(plant / "mvs.db", db_path)
+        source = location(plant, "mvs.db").resolve()
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src_db:
+            with closing(sqlite3.connect(db_path)) as staging_db:
+                src_db.backup(staging_db)
         c = sqlite3.connect(db_path)
         t0 = c.execute("select min(t) from journal where serial=? and ts>=? and ts<=?", (serial, a.first, a.last)).fetchone()[0]
         t1 = c.execute("select max(t) from journal where serial=? and ts>=? and ts<=?", (serial, a.first, a.last)).fetchone()[0]

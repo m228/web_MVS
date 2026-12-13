@@ -51,6 +51,7 @@ from typing import Callable, Optional
 
 from fastapi import Body, FastAPI, HTTPException, Response
 
+MV_DATA_LAYOUT_VERSION = 2
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 # «Stream timeout triggered…» от ffmpeg на каждой попытке подключения к мёртвой камере — шум; о смене состояния камеры пишем сами
@@ -494,7 +495,11 @@ class Manager:
 
 
 def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open_capture, client_factory=None, level_post=None) -> FastAPI:
-    data_dir = Path(data_dir or os.environ.get("MOTION_DATA") or HERE / "data")
+    if not data_dir and (HERE.parent / ".maxvision-transfer.json").exists():
+        raise RuntimeError("Незавершённое обслуживание данных MaxVision")
+    default_data = (HERE.parent / "data" / "motion" if (HERE.parent / ".maxvision-data-v2").is_file()
+                    else HERE / (os.environ.get("MOTION_DATA") or "data"))
+    data_dir = Path(data_dir or default_data)
     ring = RingLog()
     logging.getLogger("motion").addHandler(ring)
     # автозапись, снимки раз в 20 мин, сырое 60 суток и JPEG снимков 10 суток — по умолчанию; MOTION_AUTORECORD=0 / MOTION_SHOTS_MIN=0 / MOTION_KEEP_DAYS=N / MOTION_SHOTS_KEEP_DAYS=N меняют
@@ -1030,7 +1035,14 @@ def main():
     host = os.environ.get("MOTION_HOST", "127.0.0.1")
     port = int(os.environ.get("MOTION_PORT", "8768"))
     log.info("motion_service %s -> http://%s:%d", SERVICE_VERSION, host, port)
-    uvicorn.run(create_app(), host=host, port=port, log_level="warning")
+    root = HERE.parent
+    if (root / "data_layout.py").is_file():
+        sys.path.insert(0, str(root))
+        from data_layout import installation_lock
+        with installation_lock(root, False):
+            uvicorn.run(create_app(), host=host, port=port, log_level="warning")
+    else:
+        uvicorn.run(create_app(), host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

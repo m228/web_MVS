@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -39,6 +40,7 @@ from cls_model import MODEL_EXTS
 from listener import Hub, motion_cameras
 from store import Store
 
+MV_DATA_LAYOUT_VERSION = 2
 BASE_DIR = Path(__file__).resolve().parent
 log = logging.getLogger("voice")
 
@@ -59,10 +61,14 @@ def default_factory(path: str):
 def create_app(model_dir: Optional[Path] = None, data_dir: Optional[Path] = None, model_factory: Callable = default_factory,
                cameras: Optional[Callable[[], list]] = None, listen: bool = True) -> FastAPI:
     """Приложение. model_factory(path) → объект с .info() и .predict(картинка) — в тестах подменяется заглушкой без torch."""
+    if not data_dir and (BASE_DIR.parent / ".maxvision-transfer.json").exists():
+        raise RuntimeError("Незавершённое обслуживание данных MaxVision")
+    default_data = (BASE_DIR.parent / "data" / "voice" if (BASE_DIR.parent / ".maxvision-data-v2").is_file()
+                    else BASE_DIR / "data")
     mdir = Path(model_dir or (BASE_DIR / "model"))
     mdir.mkdir(parents=True, exist_ok=True)
-    store = Store(Path(data_dir or (BASE_DIR / "data")) / "voice.db")
-    kilns_file = Path(data_dir or (BASE_DIR / "data")) / "kilns.json"
+    store = Store(Path(data_dir or default_data) / "voice.db")
+    kilns_file = Path(data_dir or default_data) / "kilns.json"
     joiner = kilns.Joiner(kilns.load_config(kilns_file))
     join_lock = threading.RLock()                # события приходят из потока модели, отметки микрофонов — из потока присмотра
     last_file = mdir / "last_model.json"
@@ -293,7 +299,14 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     port = int(os.environ.get("VOICE_PORT", "18775"))
     host = os.environ.get("VOICE_HOST", "127.0.0.1")
-    uvicorn.run(create_app(), host=host, port=port, log_level="warning")
+    root = BASE_DIR.parent
+    if (root / "data_layout.py").is_file():
+        sys.path.insert(0, str(root))
+        from data_layout import installation_lock
+        with installation_lock(root, False):
+            uvicorn.run(create_app(), host=host, port=port, log_level="warning")
+    else:
+        uvicorn.run(create_app(), host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

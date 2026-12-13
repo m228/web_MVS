@@ -1,0 +1,178 @@
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+import data_maintenance as maintenance
+from data_layout import MARKER, PENDING, installation_lock, location
+
+
+def plant(root):
+    db = root / "cam_events.db"
+    with sqlite3.connect(db) as con:
+        con.execute("create table episodes(id integer, shot text)")
+        con.executemany("insert into episodes values(?,?)", [(1, "cam/a.jpg"), (2, "gone.jpg")])
+    con.close()
+    for name in ("event_shots/cam/a.jpg", "data/opcua_pki/client.der", "smena_test.csv"):
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"example")
+    (root / "monitor.json").write_text("{}")
+
+
+def test_season_restore_and_migration(tmp_path):
+    plant(tmp_path)
+    dest = tmp_path / "backups/snapshots/season"
+    maintenance.snapshot(tmp_path, dest)
+    rows, found, missing = maintenance.migrate(tmp_path)
+    assert rows["data/core/cam_events.db"]["episodes"] == 2
+    assert (found, missing) == (1, 1)
+    assert (location(tmp_path, "event_shots") / "cam/a.jpg").is_file()
+    assert maintenance.migrate(tmp_path) == (rows, found, missing)
+    (tmp_path / "smena_test.csv").write_bytes(b"new")
+    (tmp_path / "data/opcua_pki/client.der").unlink()
+    maintenance.restore(tmp_path, dest)
+    assert not (tmp_path / MARKER).exists()
+    assert (tmp_path / "smena_test.csv").read_bytes() == b"example"
+    assert (tmp_path / "data/opcua_pki/client.der").read_bytes() == b"example"
+    (dest / "files/monitor.json").write_text("null")
+    with pytest.raises(ValueError):
+        maintenance.restore(tmp_path, dest)
+    assert (tmp_path / "monitor.json").read_text() == "{}"
+
+
+def test_resume_after_rename(tmp_path, monkeypatch):
+    plant(tmp_path)
+    original = maintenance.atom
+    calls = 0
+
+    def power_loss(path, data):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("interrupted after rename")
+        original(path, data)
+
+    monkeypatch.setattr(maintenance, "atom", power_loss)
+    with pytest.raises(OSError):
+        maintenance.migrate(tmp_path)
+    assert (tmp_path / PENDING).exists()
+    assert not (tmp_path / MARKER).exists()
+    monkeypatch.setattr(maintenance, "atom", original)
+    assert maintenance.migrate(tmp_path)[1:] == (1, 1)
+
+
+def test_partial_download_and_conflict(tmp_path):
+    plant(tmp_path)
+    partial = tmp_path / "motion_service/data/motion.db-wal.download"
+    partial.parent.mkdir(parents=True)
+    partial.touch()
+    with pytest.raises(ValueError, match="загрузка"):
+        maintenance.migrate(tmp_path)
+    partial.unlink()
+    dst = tmp_path / "data/core/cam_events.db"
+    dst.parent.mkdir(parents=True)
+    dst.touch()
+    with pytest.raises(ValueError, match="назначение"):
+        maintenance.migrate(tmp_path)
+    assert not (tmp_path / PENDING).exists()
+
+
+@pytest.mark.skipif(maintenance.os.name != "nt", reason="Windows handle sharing")
+def test_maintenance_and_runtime_exclude_each_other(tmp_path):
+    with installation_lock(tmp_path, False), installation_lock(tmp_path, False):
+        with pytest.raises(OSError), installation_lock(tmp_path, True):
+            pass
+    with installation_lock(tmp_path, True):
+        with pytest.raises(OSError), installation_lock(tmp_path, False):
+            pass
+
+def test_native_motion_history(tmp_path):
+    from motion_service.motion_store import MotionStore
+    db = MotionStore(tmp_path / "motion_service/data/motion.db")
+    db.add_sound("cam", 123, 1.5, 1)
+    db.close()
+    maintenance.migrate(tmp_path)
+    db = MotionStore(location(tmp_path, "motion_service/data") / "motion.db")
+    try:
+        assert db.sound_history("cam", 120, 130, 1)
+        db.add_sound("cam", 124, 2.0, 2)
+        db.flush()
+        assert len(db.sound_history("cam", 120, 130, 1)) == 2
+    finally:
+        db.close()
+
+
+def test_restore_refuses_old_service_before_writing(tmp_path):
+    plant(tmp_path)
+    maintenance.migrate(tmp_path)
+    dest = tmp_path / "backups/snapshots/season"
+    maintenance.snapshot(tmp_path, dest)
+    server = tmp_path / "voice_service/server.py"
+    server.parent.mkdir(exist_ok=True)
+    server.write_text("# old version")
+    with pytest.raises(ValueError, match="voice_service"):
+        maintenance.restore(tmp_path, dest)
+    assert not (tmp_path / PENDING).exists()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_upgraded_exe_keeps_legacy_paths_until_manual_transfer(tmp_path, monkeypatch, existing):
+    import run
+    from data_layout import MOVED
+
+    if existing:
+        plant(tmp_path)
+    monkeypatch.setattr(run, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(run.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(run.sys, "argv", ["MaxVision.exe", "--diag"])
+    calls = []
+    monkeypatch.setattr(run, "run_diag", lambda: calls.append(True))
+
+    def start(modern):
+        run.main()
+        for old, new in MOVED.items():
+            assert location(tmp_path, old) == tmp_path / (new if modern else old)
+        assert (tmp_path / MARKER).is_file() == modern
+
+    start(False)
+    if not existing:
+        plant(tmp_path)
+    backup = tmp_path / "backups/snapshots/before"
+    maintenance.snapshot(tmp_path, backup)
+    start(False)
+    maintenance.migrate(tmp_path)
+    start(True)
+    maintenance.restore(tmp_path, backup)
+    start(False)
+    (tmp_path / PENDING).touch()
+    with pytest.raises(SystemExit, match="DataMaintenance"):
+        run.main()
+    assert len(calls) == 4
+
+
+def test_motion_override_is_legacy_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOTION_DATA", "../external")
+    assert location(tmp_path, "motion_service/data").resolve() == tmp_path / "external"
+    with pytest.raises(ValueError, match="MOTION_DATA"):
+        maintenance.migrate(tmp_path)
+    monkeypatch.setenv("MOTION_DATA", "data")
+    maintenance.migrate(tmp_path)
+    monkeypatch.setenv("MOTION_DATA", "../external")
+    assert location(tmp_path, "motion_service/data") == tmp_path / "data/motion"
+
+def test_reference_set_stays_available_after_transfer_and_restore(tmp_path, monkeypatch):
+    import model_check
+    import paths
+
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    ref = tmp_path / "ref_set" / "frame.jpg"
+    ref.parent.mkdir()
+    ref.write_bytes(b"reference")
+    backup = tmp_path / "backups/snapshots/legacy"
+    maintenance.snapshot(tmp_path, backup)
+    maintenance.migrate(tmp_path)
+    assert model_check.ref_dir({}) == ref.parent
+    ref.unlink()
+    maintenance.restore(tmp_path, backup)
+    assert (model_check.ref_dir({}) / ref.name).read_bytes() == b"reference"

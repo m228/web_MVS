@@ -118,6 +118,16 @@ def run_net_diag():
 
 
 def main():
+    from data_layout import installation_lock
+    with installation_lock(DATA_DIR, False):
+        _run()
+
+
+def _run():
+    from data_layout import PENDING
+    if (DATA_DIR / PENDING).exists():
+        sys.exit("Запустите DataMaintenance.bat и завершите перенос данных.")
+
     # дочерний процесс сканера камер (scan_service.grab_command): один кадр и выход — до журналов, камер и сервера
     if "--scan-grab" in sys.argv:
         import scan_grab

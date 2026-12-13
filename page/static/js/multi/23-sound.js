@@ -1,15 +1,15 @@
 // ---------- КЗ: звук камеры в раскрытой карточке — колонка «Звук», график уровня с этапами, карточка камеры без окон ----------
 // Микрофон у камеры один: колонка во всех её окнах показывает одно и то же вычисление «этапы по звуку» (группа kiln_sound).
 // Уровень по секундам и этап копит сервис движения (data\motion.db) и отдаёт в /api/motion/history полем sound.
-const MD_SND_STAGE = ['ожидание', 'сброс', 'засыпка', 'долгий шум', 'печь не грузит'];          // номер этапа из истории звука
+const MD_SND_STAGE = ['ожидание', 'сброс', 'засыпка', 'долгий шум', 'нет загрузки'];          // номер этапа из истории звука
 const MD_SND_COLOR = ['#64748b', '#f59e0b', '#4ade80', '#a78bfa', '#ef4444'];
 const MD_SND_KEY = { drop: 1, load: 2, noise: 3, stall: 4 };                            // этап из состояния камеры → тот же номер
 const MD_SND_THR = 30;
-const MD_SND_STALL = 6;                                                       // минут без засыпки — «печь не грузит»; 0 — не считать
+const MD_SND_STALL = 6;                                                       // минут без засыпки — «нет загрузки»; 0 — не считать
 const mdSndStallMin = (g) => (g && g.stall_min != null ? g.stall_min : MD_SND_STALL);
-const MD_SND_HELP = 'Звук камеры: уровень в полосе камней (2–8 кГц) над фоном. Громче порога не меньше 1 с — событие: первое — сброс, следующее через 8–45 с — засыпка. Картинка не нужна — работает и ночью. Первые 30 с слушает фон.\n' +
+const MD_SND_HELP = 'Звук камеры: уровень в полосе 2–8 кГц над фоном. Громче порога не меньше 1 с — событие: первое — сброс, следующее через 8–45 с — засыпка. Картинка не нужна — работает и ночью. Первые 30 с слушает фон.\n' +
   'Микрофон у камеры один: настройка общая для всех её окон. В ПЛК этап пишет сценарий (вкладка «ПЛК»), коды этапов — там же, в вычислении «этапы по звуку».\n' +
-  'График — по секундам, пунктир — порог; полоска под ним: жёлтый — сброс, зелёный — засыпка, красный — печь не грузит, серый — ожидание. Хранится вместе с трендами.\n' +
+  'График — по секундам, пунктир — порог; полоска под ним: жёлтый — сброс, зелёный — засыпка, красный — нет загрузки, серый — ожидание. Хранится вместе с трендами.\n' +
   'Если работает Voice_Service, цветные полосы на графике и подписи печей — по модели; полоска снизу — этап по громкости, он и пишется в ПЛК.';
 const MD_SND_LEGEND = `<span class="md-snd-lg">${[1, 2, 4].map((i) => `<span><i style="background:${MD_SND_COLOR[i]}"></i>${MD_SND_STAGE[i]}</span>`).join('')}</span>`;
 
@@ -20,7 +20,7 @@ const mdHasWindows = (cam) => cam.zones.some((z) => !['cycle', 'level', 'clarity
 const mdSndOwnCard = (cam, all) => !mdHasWindows(cam) && (!all || !!mdSndGroup(cam));
 
 function mdSndSwitch(cam, a) {
-  return `<div class="md-zr__sw"><label class="md-lbl" title="Слушать звук камеры и считать этапы печи по звуку"><input type="checkbox" ${a} data-f="on"${mdSndGroup(cam) ? ' checked' : ''} /> <span class="md-zr__t">Звук</span></label>${mdHelp(MD_SND_HELP)}</div>`;
+  return `<div class="md-zr__sw"><label class="md-lbl" title="Слушать звук камеры и считать этапы цикла по звуку"><input type="checkbox" ${a} data-f="on"${mdSndGroup(cam) ? ' checked' : ''} /> <span class="md-zr__t">Звук</span></label>${mdHelp(MD_SND_HELP)}</div>`;
 }
 
 // колонка «Звук»: галочка в заголовке, порог, текущий уровень и этап, счётчики, ошибка
@@ -30,7 +30,7 @@ function mdSndColHtml(cam) {
   const v = (name) => `data-sv="${name}" data-sndcam="${c}"`;
   return `<div class="md-zr__col md-sndcol">${mdSndSwitch(cam, a)}` + (g ? `
         <div class="md-zone__row"><span class="md-lbl" title="На сколько звук должен быть громче фона, чтобы это было событием">порог</span>${mdNum(a + ' data-f="thr"', g.threshold_db || MD_SND_THR, 'min="10" max="60" step="1"')}<span class="md-lbl">дБ над фоном</span></div>
-        <div class="md-zone__row"><span class="md-lbl" title="Если с последней засыпки прошло больше — «печь не грузит» (и код этапа в ПЛК). 0 — не считать. Считается по Voice_Service">простой</span>${mdNum(a + ' data-f="stall"', mdSndStallMin(g), 'min="0" max="240" step="1"')}<span class="md-lbl">мин</span></div>
+        <div class="md-zone__row"><span class="md-lbl" title="Если с последней засыпки прошло больше — «нет загрузки» (и код этапа в ПЛК). 0 — не считать. Считается по Voice_Service">простой</span>${mdNum(a + ' data-f="stall"', mdSndStallMin(g), 'min="0" max="240" step="1"')}<span class="md-lbl">мин</span></div>
         <div class="md-zone__row"><span class="md-snd-pill" ${v('pill')}>–</span><span class="md-lbl" ${v('lvl')}></span></div>
         <div class="md-gl md-gl--wide"><i ${v('bar')}></i></div>
         <div class="md-snd-cnt" ${v('cnt')}></div>
@@ -133,7 +133,7 @@ function mdSndPaint(cam) {
     head: code === 4 ? stage + ' · ' + mdKilnTime(s.since_s) : stage,
     lvl: level == null ? (live ? 'копится фон' : '') : Math.round(level) + ' дБ над фоном',
     cnt: s ? 'сбросов ' + s.drops + ' · засыпок ' + s.loads + (s.drop_ago_s == null ? '' : ' · сброс ' + mdKilnTime(s.drop_ago_s) + ' назад') : '',
-    full: live && s.full_ago_s != null ? 'двойной сброс ' + mdKilnTime(s.full_ago_s) + ' назад — колокол не закрылся, вероятно, печь полная' : '',
+    full: live && s.full_ago_s != null ? 'двойной сброс ' + mdKilnTime(s.full_ago_s) + ' назад — зафиксирован повторный сброс' : '',
     err: !MV.online ? 'сервис КЗ не запущен' : s && !live ? s.error || 'нет звука' : '',
   };
   document.querySelectorAll('#mdBody [data-sv]').forEach((el) => {

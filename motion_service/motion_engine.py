@@ -833,7 +833,7 @@ def _norm_group(g: dict, cam_id: str, zone_ids: list, cycle_ids=(), level_ids=()
         if any(x not in known for x in zs):
             raise ValueError("%s: этапам печи нужны зоны с движением (тип motion, движение не выключено)" % where)
         if not any(known[x].get("fill_metric", "off") != "off" and known[x].get("enabled", True) for x in zs):
-            raise ValueError("%s: включите у зоны признак «вид окна» (лучше «яркость к металлу») — по нему виден сброс" % where)
+            raise ValueError("%s: включите у зоны признак «вид окна» (лучше «яркость относительно фона») — по нему виден сброс" % where)
         codes = g.get("codes") or {}
         if not isinstance(codes, dict):
             raise ValueError("%s: коды этапов — объект «этап: число»" % where)
@@ -1299,7 +1299,7 @@ class ZoneRT:
         self.tex = self.lum = self.rel = 0.0    # сглаженные зернистость, яркость и яркость относительно металла (считаются, пока признак вида окна включён)
         self.ring = self._build_ring(pts, W, H) if self.fill_metric in ("rel", "empty") else None
         self.rough = self.empty = 0.0
-        self.ring_now: Optional[float] = None   # яркость металла вокруг на последнем кадре
+        self.ring_now: Optional[float] = None   # яркость области вокруг окна на последнем кадре
         self.watch = motion_color.EmptyWatch() if self.fill_metric == "empty" and zcfg.get("empty") else None
         self._ir: Optional[bool] = None
         self._ir_t = -1e9

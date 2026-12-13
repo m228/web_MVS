@@ -171,8 +171,8 @@
           <div class="motion-dock__tabs" role="tablist" aria-label="Разделы КЗ">
             <button type="button" class="md-tab is-active" role="tab" data-md-tab="zones">Зоны · тренды</button>
             <button data-kip type="button" class="md-tab" role="tab" data-md-tab="plc">ПЛК · сценарии · группы</button>
-            <button type="button" class="md-tab" role="tab" data-md-tab="level" title="Уровень жидкости по YOLO-модели: декантатор">Уровень</button>
-            <button type="button" class="md-tab" role="tab" data-md-tab="juice" title="Прозрачность сока в стаканах: мутность 0–100 по цвету">Сок</button>
+            <button type="button" class="md-tab" role="tab" data-md-tab="level" title="Уровень жидкости по YOLO-модели">Уровень</button>
+            <button type="button" class="md-tab" role="tab" data-md-tab="juice" title="Мутность по цвету в размеченных зонах, от 0 до 100">Цветомер</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="shafts" title="Скорости и разности четырёх валов: НЛВ, НПВ, ВЛВ, ВПВ">Валы</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="cams">Камеры</button>
             <button data-kip type="button" class="md-tab" role="tab" data-md-tab="config" title="Настройки мультипросмотра: посмотреть, сохранить в файл, загрузить">Конфиг</button>
@@ -511,8 +511,8 @@
         <div class="mk-side">
           <div class="mk-seg" id="mmTabs" role="tablist" aria-label="Что размечаем">
             <button type="button" class="is-active" data-mm-kind="zone" title="Окно на кадре: наличие, цвет, движение — в любом сочетании">Зона</button>
-            <button type="button" data-mm-kind="juice" title="Стаканы с соком: кружок на каждом, по цвету считается мутность 0–100">Цветомер</button>
-            <button type="button" data-mm-kind="rods" title="Два вала диффузии с палками: углы красного конца и рассинхрон">Валы</button>
+            <button type="button" data-mm-kind="juice" title="Мутность от 0 до 100 по цвету внутри каждой круглой зоны">Цветомер</button>
+            <button type="button" data-mm-kind="rods" title="Два вала с цветовыми метками: углы красного конца и рассинхрон">Валы</button>
             <button type="button" data-mm-kind="gauge" title="Уровень: столбик, стрелка у линейки или два мерных стекла">Уровень</button>
           </div>
 
@@ -553,7 +553,7 @@
             <div class="mk-set" id="mmSetMotion" style="--k:#38bdf8">
               <b>Движение</b>
               <div class="mk-row"><span>метрика</span><select id="mmMetric"><option value="diff">разность кадров (diff)</option><option value="flow">оптический поток (flow)</option></select></div>
-              <div class="mk-row"><span>бит 1, когда</span><select id="mmType"><option value="motion">движется</option><option value="presence">движения мало (жом идёт)</option></select></div>
+              <div class="mk-row"><span>бит 1, когда</span><select id="mmType"><option value="motion">движется</option><option value="presence">движения мало</option></select></div>
             </div>
             <div class="mk-row"><span>название</span><input type="text" id="mmName" placeholder="Зона" /></div>
           </div>

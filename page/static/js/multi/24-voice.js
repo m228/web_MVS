@@ -39,7 +39,7 @@ function voiceKinds(items) {
 // как подписать печь: own — имя камеры; n — имя камеры соседней печи: единственной, чьё имя отличается только номером («ИОП» и «ИОП 2»),
 // такой нет или их несколько — «сосед»
 function voiceFurnace(who, cid) {
-  const own = (mvCam(cid) || {}).name || 'своя печь';
+  const own = (mvCam(cid) || {}).name || 'основной источник';
   if (who === 'own') return own;
   const stem = (name) => String(name || '').replace(/[\s№#-]*\d+$/, '').trim().toLowerCase();
   const twins = ((MV.cfg && MV.cfg.cameras) || []).filter((c) => c.id !== cid && c.name !== own && stem(c.name) === stem(own));
@@ -203,19 +203,19 @@ async function voiceTrendRefresh(force) {
 // какая печь слышна этой камере: «своя» — для печи микрофон главный; «слышит» — печь соседа, которую он слышит громко (подтверждает и отсеивает её звуки)
 function voiceKilnHtml(cid, a) {
   const cam = ((VOICE.state && VOICE.state.cameras) || []).find((c) => c.id === cid) || {};
-  const opts = (v) => ['', '1', '2'].map((k) => `<option value="${k}"${String(v || '') === k ? ' selected' : ''}>${k ? 'печь ' + k : '—'}</option>`).join('');
-  return `<span class="md-lbl">печь</span><select ${a} data-f="kiln_own" title="Печь, для которой этот микрофон главный. «—» — камера работает сама по себе, как раньше">${opts(cam.kiln)}</select>
-    <span class="md-lbl">слышит</span><select ${a} data-f="kiln_hears" title="Печь соседа, которую этот микрофон слышит громко (по ней подтверждает и отсеивает чужие звуки). «—» — не слышит">${opts(cam.hears)}</select>`;
+  const opts = (v) => ['', '1', '2'].map((k) => `<option value="${k}"${String(v || '') === k ? ' selected' : ''}>${k ? 'источник ' + k : '—'}</option>`).join('');
+  return `<span class="md-lbl">источник</span><select ${a} data-f="kiln_own" title="Основной источник этого микрофона. «—» — камера работает сама по себе, как раньше">${opts(cam.kiln)}</select>
+    <span class="md-lbl">слышит</span><select ${a} data-f="kiln_hears" title="Дополнительный источник, слышимый этим микрофоном. «—» — не слышит">${opts(cam.hears)}</select>`;
 }
 
 async function voiceKilnSave(cid, field, value) {
   const cams = {};
   for (const c of (VOICE.state && VOICE.state.cameras) || []) if (c.kiln || c.hears) cams[c.id] = { kiln: c.kiln || null, hears: c.hears || null };
   cams[cid] = { ...(cams[cid] || { kiln: null, hears: null }), [field]: value ? Number(value) : null };
-  VOICE.msg = 'печи: сохраняю…';
+  VOICE.msg = 'источники: сохраняю…';
   voicePaint();
   const r = await mvApi('/api/voice/kilns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cameras: cams }) });
-  VOICE.msg = r && r.status === 'ok' ? '✓ печи сохранены' : 'Печи не сохранились: ' + ((r && (r.error || r.detail)) || 'нет ответа');
+  VOICE.msg = r && r.status === 'ok' ? '✓ источники сохранены' : 'Источники не сохранились: ' + ((r && (r.error || r.detail)) || 'нет ответа');
   voiceRefresh(true);
 }
 
@@ -243,7 +243,7 @@ function voiceBody(cid) {
   if (s.error) out += line(s.error, 'md-snd-err');
   else if (cam && !cam.ok) out += line(cam.error || cam.state, 'md-snd-err');
   else if (cam && cam.state !== 'слушаю') out += line(cam.state, 'md-snd-cnt');
-  if (cam && cam.kiln) out += line('микрофон печи ' + cam.kiln + (cam.hears ? ' · слышит и печь ' + cam.hears : ''), 'md-snd-cnt');       // привязка камера → печь (data\kilns.json)
+  if (cam && cam.kiln) out += line('микрофон источника ' + cam.kiln + (cam.hears ? ' · также слышит источник ' + cam.hears : ''), 'md-snd-cnt');       // привязка камера → печь (data\kilns.json)
   if (cam && cam.mic_fail) out += line('микрофон не слышит: ' + cam.mic_fail, 'md-snd-err');       // два микрофона печей (voice_service/kilns.py)
   const old = (VOICE.events[cid] || []).filter((e) => !VOICE_HIDDEN.includes(e.cls)).reverse(), kinds = voiceKinds(old);   // пары соседа — от старых к новым
   const list = old.map((e, i) => voiceTime(e.ts) + ' · ' + voiceName(kinds[i], cid) + ' · ' + Math.round(e.conf * 100) + ' %').reverse().slice(0, 5);
@@ -270,14 +270,14 @@ function voiceReportHtml(cid) {
   const a = `data-md="snd" data-cam="${escapeHtml(cid)}"`, r = SHIFT.data[cid];
   const line = (text, cls) => `<div class="${cls || 'md-snd-cnt'}">${escapeHtml(text)}</div>`;
   const opts = SHIFT_BACK.map((t, i) => `<option value="${i}"${i === SHIFT.back ? ' selected' : ''}>${t}</option>`).join('');
-  let out = `<div class="md-zone__row"><span class="md-lbl">отчёт за смену</span>${mdHelp('Смены 08–20 и 20–08. Загрузка — «засыпка», названная моделью. Простой — без засыпки дольше, чем задано выше. Пока звук не принимался — «нет данных», а не простой. Двойной сброс — колокол не закрылся, вероятно, печь полная.')}</div>
+  let out = `<div class="md-zone__row"><span class="md-lbl">отчёт за смену</span>${mdHelp('Смены 08–20 и 20–08. Загрузка — «засыпка», названная моделью. Простой — без засыпки дольше, чем задано выше. Пока звук не принимался — «нет данных», а не простой. Два сброса подряд отмечаются отдельно.')}</div>
     <div class="md-zone__row"><select ${a} data-f="shift_back" title="Какая смена">${opts}</select><button type="button" class="btn-secondary md-x" ${a} data-f="shift_csv">CSV</button></div>`;
   if (!r) return out + line('считаю…');
   if (r.error) return out + line(r.error, 'md-snd-err');
   out += line(r.title) + line('загрузок ' + r.loads + ' · в час ' + shiftNum(r.per_hour) + ' · цикл ' + (r.cycle_s ? r.cycle_s + ' с' : '–'), 'md-voice__last') +
     line('простоев ' + r.stall_count + ' · всего ' + r.stall_minutes + ' мин');
   const full = r.full || [];
-  if (full.length) out += line('вероятно, печь полная: ' + full.length + ' раз (' + full.slice(-6).map(shiftClock).join(', ') + (full.length > 6 ? ' — последние 6' : '') + ')', 'md-snd-err');
+  if (full.length) out += line('повторный сброс: ' + full.length + ' раз (' + full.slice(-6).map(shiftClock).join(', ') + (full.length > 6 ? ' — последние 6' : '') + ')', 'md-snd-err');
   out += r.stalls.slice(-5).reverse().map((s) => line(shiftClock(s.from) + '–' + (s.open ? 'идёт' : shiftClock(s.to)) + ' · ' + shiftNum(s.minutes) + ' мин' + (s.kind === 'простой' ? '' : ' · ' + s.kind))).join('');
   if (r.no_data_minutes) out += line('звук не принимался ' + r.no_data_minutes + ' мин', 'md-snd-err');
   if (r.unknown_minutes) out += line('за ' + r.unknown_minutes + ' мин смены приём не отмечался (записи до обновления)');

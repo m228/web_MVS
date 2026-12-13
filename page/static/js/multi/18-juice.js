@@ -11,7 +11,7 @@ const JC_LABELS = [['', '— не задана'], ['clear', 'прозрачны�
 const JC_BASE_STEPS = [[1, '1 мин'], [2, '2 мин'], [5, '5 мин'], [10, '10 мин']];
 const JC_SEC_KEY = 'mvs_jc_sec';
 const jcLoadSec = () => { try { const v = Number(localStorage.getItem(JC_SEC_KEY)); if (JC_SEC.some(([x]) => x === v)) return v; } catch (e) { /* не критично */ } return 30; };
-const JC = { sec: jcLoadSec(), msg: {}, hist: {}, stats: {}, at: 0, busy: false, open: {} };   // open — у каких стаканов раскрыты настройки (по шестерёнке)
+const JC = { sec: jcLoadSec(), msg: {}, hist: {}, stats: {}, at: 0, busy: false, open: {} };   // open — у каких участков раскрыты настройки (по шестерёнке)
 const JC_SMOOTH_S = 30, JC_HOLD_S = 20;                         // сглаживание цвета (медиана, с) и выдержка смены состояния (с) по умолчанию, как в сервисе
 const JC_T_TURB = 20, JC_T_DIRTY = 66;                       // пороги по умолчанию (как в сервисе, шкала 10/90): мутный с 20, грязный с 66 из 100
 const JC_SPREAD_WARN = 6;                                    // разброс цвета за период (Lab) больше — цвет плавал, эталон шаткий
@@ -63,14 +63,14 @@ function jcMarkSave(m, cam, fw, fh) {
     cam.frame_size = fs;
     const n0 = jcNextNumber(cam);
     pts.forEach((p, i) => cam.zones.push({
-      id: 'j' + (n0 + i), name: 'Стакан ' + (n0 + i), enabled: true, type: 'clarity', metric: 'flow', points: [],
+      id: 'j' + (n0 + i), name: 'Участок ' + (n0 + i), enabled: true, type: 'clarity', metric: 'flow', points: [],
       on: 0, off: 0, invert: false, track_flow: false, smooth: 15, frames_to_on: 1, frames_to_off: 1, blur: 0, flicker_comp: false, out: null,
       center: [Math.round(p[0] * fs[0] / fw), Math.round(p[1] * fs[1] / fh)], radius: mdRodRadius(fs, m.rodPct),
       core: 0.7, glare_pct: 10, off_max: 1, clean: null, dirty: null, dirty_mode: 'shared',
       t_turb: JC_T_TURB, t_dirty: JC_T_DIRTY, hyst: 2, scale: 2,
     }));
   }, true);
-  log.success('КЗ: стаканы добавлены', { serial: cam.id, count: pts.length });
+  log.success('КЗ: участки добавлены', { serial: cam.id, count: pts.length });
   closeMarkModal();
   MD.tab = 'juice';
   MD.key = '';
@@ -78,7 +78,7 @@ function jcMarkSave(m, cam, fw, fh) {
 }
 
 // ---- вкладка ----
-const jcShared = (cam) => cam.clarity_refs !== 'own';          // один «чистый» и один «грязный» на все стаканы (по умолчанию)
+const jcShared = (cam) => cam.clarity_refs !== 'own';          // один «чистый» и один «грязный» на все участки (по умолчанию)
 const jcMed = (arrs) => [0, 1, 2].map((k) => { const v = arrs.map((c) => c[k]).sort((x, y) => x - y), m = v.length >> 1; return Math.round((v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2) * 100) / 100; });
 // общий «чистый» камеры; нет — медиана «чистых» стаканов (как в сервисе)
 const jcBaseClean = (cam) => {
@@ -127,13 +127,13 @@ function jcRowHtml(cam, z) {
   return `<div class="jc-row" id="jc-r-${k}">
     <div class="jc-l">
       <div class="jc-l1"><span class="jc-state" id="jc-i-${k}" title="Нет значения"></span>
-        <input type="text" class="jc-name" ${a} data-f="name" value="${escapeHtml(z.name)}" title="Название сборника. Двойной клик по кружку на кадре тоже переименует" />
+        <input type="text" class="jc-name" ${a} data-f="name" value="${escapeHtml(z.name)}" title="Название участка. Двойной клик по кружку на кадре тоже переименует" />
         <span class="jc-v" id="jc-v-${k}" title="Мутность 0–100: «чистый» эталон = 10, «грязный» = 90; чище — ниже, грязнее — выше">—</span><span class="jc-trk"><i id="jc-b-${k}"></i></span>
-        <button type="button" class="jc-ib jc-x" ${a} data-f="del" title="Удалить стакан">${jcIcon('x')}</button></div>
+        <button type="button" class="jc-ib jc-x" ${a} data-f="del" title="Удалить участок">${jcIcon('x')}</button></div>
       <div class="jc-l2">
-        <button type="button" class="jc-ib" ${a} data-f="clean" title="В этом стакане сейчас чистый сок: его цвет за последние ${JC.sec} с запомнится как «чистый» (10)${shared ? ' — один на все стаканы' : ''}. ${jcHasClean(cam, z) ? 'Задан' : 'Не задан'}">${jcIcon('drop')}${jcCk(jcHasClean(cam, z))}</button>${jcPalette(a, 'clean_pick', jcBaseClean(cam) && (shared ? jcBaseClean(cam) : (z.clean || jcBaseClean(cam))), 'Задать цвет «чистого» руками: темнее или светлее. Сейчас показан текущий эталон')}
-        <button type="button" class="jc-ib" ${a} data-f="dirty" title="В этом стакане сейчас самый мутный сок (90). ${shared ? 'Цвет запомнится как «грязный» для всех стаканов' : own ? 'Цвет запомнится как «грязный» только этого стакана' : 'Запомнится сдвиг цвета от «чистого» этого стакана — он общий для всех стаканов в режиме «общий»'}. ${jcHasDirty(cam, z) ? 'Задан' : 'Не задан'}">${jcIcon('half')}${jcCk(jcHasDirty(cam, z))}</button>${jcPalette(a, 'dirty_pick', jcDirtyLab(cam, z), 'Задать цвет «грязного» руками: чем он дальше от «чистого», тем шире шкала 10–90. Сейчас показан текущий эталон')}
-        <label class="jc-ib jc-lab" title="Ваша метка стакана для базы: что в нём на самом деле. Пишется в index.csv вместе с цветом, потом сравним с авто-состоянием${z.label ? ' (сейчас: ' + (JC_LABELS.find((x) => x[0] === z.label) || [0, z.label])[1] + ')' : ''}" ${labCol ? `style="color:${labCol}"` : ''}>${jcIcon('tag')}<select ${a} data-f="label">${mdSel(JC_LABELS, z.label || '')}</select></label>
+        <button type="button" class="jc-ib" ${a} data-f="clean" title="В зоне сейчас чистый образец: его цвет за последние ${JC.sec} с запомнится как «чистый» (10)${shared ? ' — один на все участки' : ''}. ${jcHasClean(cam, z) ? 'Задан' : 'Не задан'}">${jcIcon('drop')}${jcCk(jcHasClean(cam, z))}</button>${jcPalette(a, 'clean_pick', jcBaseClean(cam) && (shared ? jcBaseClean(cam) : (z.clean || jcBaseClean(cam))), 'Задать цвет «чистого» руками: темнее или светлее. Сейчас показан текущий эталон')}
+        <button type="button" class="jc-ib" ${a} data-f="dirty" title="В зоне сейчас самый мутный образец (90). ${shared ? 'Цвет запомнится как «грязный» для всех участков' : own ? 'Цвет запомнится как «грязный» только этого участка' : 'Запомнится сдвиг цвета от «чистого» этого участка — он общий для всех участков в режиме «общий»'}. ${jcHasDirty(cam, z) ? 'Задан' : 'Не задан'}">${jcIcon('half')}${jcCk(jcHasDirty(cam, z))}</button>${jcPalette(a, 'dirty_pick', jcDirtyLab(cam, z), 'Задать цвет «грязного» руками: чем он дальше от «чистого», тем шире шкала 10–90. Сейчас показан текущий эталон')}
+        <label class="jc-ib jc-lab" title="Ваша метка участка для базы: что в нём на самом деле. Пишется в index.csv вместе с цветом, потом сравним с авто-состоянием${z.label ? ' (сейчас: ' + (JC_LABELS.find((x) => x[0] === z.label) || [0, z.label])[1] + ')' : ''}" ${labCol ? `style="color:${labCol}"` : ''}>${jcIcon('tag')}<select ${a} data-f="label">${mdSel(JC_LABELS, z.label || '')}</select></label>
         <button type="button" class="jc-ib${open ? ' is-on' : ''}" ${a} data-f="gear" title="Положение, отбор точек, ПЛК">${jcIcon('gear')}</button>
         ${z.out ? `<span class="jc-plc" title="Мутность уходит в регистр ${z.out.address} (0–100, пусто — 0, нет данных — 65535)">${jcIcon('plug')}${z.out.address}</span>` : ''}</div>
       <div class="jc-st" id="jc-s-${k}"></div>
@@ -141,21 +141,21 @@ function jcRowHtml(cam, z) {
     <div class="jc-charts">
       <div class="jc-cw" data-cam="${escapeHtml(cam.id)}" data-i="${cam.zones.indexOf(z)}" data-kind="turb"><canvas id="jc-ch-${k}" height="${JC_H_TURB}"></canvas>
         <span class="jc-cap" title="Мутность за 2 часа">${jcIcon('drop')}</span>
-        ${jcTag('turb', 'Мутный от — общий порог всех стаканов камеры. Тяните мышью, двойной клик — ввести число')}${jcTag('dirty', 'Грязный от — общий порог всех стаканов камеры. Тяните мышью, двойной клик — ввести число')}</div>
+        ${jcTag('turb', 'Мутный от — общий порог всех участков камеры. Тяните мышью, двойной клик — ввести число')}${jcTag('dirty', 'Грязный от — общий порог всех участков камеры. Тяните мышью, двойной клик — ввести число')}</div>
       ${rg ? `<div class="jc-cw" data-cam="${escapeHtml(cam.id)}" data-i="${cam.zones.indexOf(z)}" data-kind="rough"><canvas id="jc-rg-${k}" height="${JC_H_RG}"></canvas>
-        <span class="jc-cap" title="Неоднородность в кружке: типичный перепад яркости между соседними точками. Сок ровный — мало, в пустом стакане видно шершавое дно и тень — много. Выше ${JC_ROUGH_TOP} на графике прижимается к верху">${jcIcon('grain')}<b id="jc-rgv-${k}"></b></span>
-        ${jcTag('hi', 'Выше — стакан пуст (мутность 0, серый кружок). Тяните мышью, двойной клик — ввести число')}${jcTag('lo', 'Ниже — сок есть. Между метками состояние не меняется. Тяните мышью, двойной клик — ввести число')}</div>` : ''}
+        <span class="jc-cap" title="Неоднородность в кружке: типичный перепад яркости между соседними точками. На однородном участке значение ниже, на контрастном фоне выше. Выше ${JC_ROUGH_TOP} на графике прижимается к верху">${jcIcon('grain')}<b id="jc-rgv-${k}"></b></span>
+        ${jcTag('hi', 'Выше — участок пуст (мутность 0, серый кружок). Тяните мышью, двойной клик — ввести число')}${jcTag('lo', 'Ниже — есть. Между метками состояние не меняется. Тяните мышью, двойной клик — ввести число')}</div>` : ''}
     </div>
     <div class="jc-set" id="jc-set-${k}"${open ? '' : ' hidden'}>
       <div class="jc-card">
         ${jcLbl('pin', 'Центр кружка на кадре (пиксели кадра разметки). Двигать можно и мышью прямо на картинке', `x${jcNum(a, 'cx', Math.round(z.center[0]), 'min="0" step="1"')} y${jcNum(a, 'cy', Math.round(z.center[1]), 'min="0" step="1"')}`)}
         ${jcLbl('core', 'Радиус кружка, пиксели кадра разметки', 'r' + jcNum(a, 'radius', z.radius, 'min="3" step="1"'))}
-        ${jcLbl('core', 'Какая часть радиуса берётся для цвета, %: меньше — дальше от стенки стакана', '<em>%</em>' + jcNum(a, 'core', Math.round((z.core || 0.7) * 100), 'min="20" max="100" step="5"'))}
+        ${jcLbl('core', 'Какая часть радиуса берётся для цвета, %: меньше — дальше от границы участка', '<em>%</em>' + jcNum(a, 'core', Math.round((z.core || 0.7) * 100), 'min="20" max="100" step="5"'))}
         ${jcLbl('sun', 'Сколько самых ярких точек круга отбросить, % (блики, пена). 0 — ничего не отбрасывать', jcNum(a, 'glare', z.glare_pct == null ? 10 : z.glare_pct, 'min="0" max="50" step="1"'))}
         ${jcLbl('ruler', 'Цвет дальше от шкалы «чистый — грязный», чем столько её длин, не считается мутностью (рука, чужой предмет). 0 — не проверять', jcNum(a, 'offmax', z.off_max == null ? 1 : z.off_max, 'min="0" max="100" step="0.1"'))}
-        ${shared ? '' : `<select ${a} data-f="dmode" title="«Грязный» общий: один сдвиг цвета от «чистого» на все стаканы (мутный сок нужен лишь в одном). «Свой»: у этого стакана собственный цвет «грязного»">${mdSel([['shared', 'грязный: общий'], ['own', 'грязный: свой']], z.dirty_mode || 'shared')}</select>`}
+        ${shared ? '' : `<select ${a} data-f="dmode" title="«Грязный» общий: один сдвиг цвета от «чистого» на все участки (достаточно одного измерения). «Свой»: у этого участка собственный цвет «грязного»">${mdSel([['shared', 'грязный: общий'], ['own', 'грязный: свой']], z.dirty_mode || 'shared')}</select>`}
       </div>
-      <div class="jc-card jc-card--plc" title="Куда уходит мутность этого стакана: 0–100; пустой стакан (видно дно) — 0; нет значения (нет эталонов, кадра, цвет не на шкале) — 65535, чтобы не спутать с «чистый»">
+      <div class="jc-card jc-card--plc" title="Куда уходит мутность этого участка: 0–100; пустой участок (видно дно) — 0; нет значения (нет эталонов, кадра, цвет не на шкале) — 65535, чтобы не спутать с «чистый»">
         ${jcIcon('plug')}${mdOutCell(z.out, a, false, 'o', [['', 'нет'], ['holding', 'регистр']])}<span class="jc-hint">0–100 · пусто 0 · нет данных 65535</span>
       </div>
     </div>
@@ -166,21 +166,21 @@ function jcCamHtml(cam, all) {
   const zs = jcZones(cam), cid = escapeHtml(cam.id), c = `data-md="jc" data-cam="${cid}"`;
   const jb = cam.juice_base || { on: false, every_min: 2 }, rg = jcRoughOn(cam);
   const sw = (f, on, label, tip) => `<label class="switch-toggle md-sw md-sw--sm" title="${escapeHtml(tip)}"><span class="switch"><input type="checkbox" ${c} data-f="${f}"${on ? ' checked' : ''} /><span class="switch-track"></span></span><span class="md-lbl md-lbl--on" style="white-space:nowrap">${label}</span></label>`;
-  const refs = (() => { const b = jcBaseClean(cam), d = cam.clarity_shift; return (b ? 'чистый: L ' + b[0].toFixed(0) + ' a ' + b[1].toFixed(0) + ' b ' + b[2].toFixed(0) : 'чистый не задан') + ' · ' + (Array.isArray(d) ? 'грязный: ΔL ' + d[0].toFixed(0) + ' Δa ' + d[1].toFixed(0) + ' Δb ' + d[2].toFixed(0) : 'грязный не задан — нажмите «грязный» на мутном стакане'); })();
+  const refs = (() => { const b = jcBaseClean(cam), d = cam.clarity_shift; return (b ? 'чистый: L ' + b[0].toFixed(0) + ' a ' + b[1].toFixed(0) + ' b ' + b[2].toFixed(0) : 'чистый не задан') + ' · ' + (Array.isArray(d) ? 'грязный: ΔL ' + d[0].toFixed(0) + ' Δa ' + d[1].toFixed(0) + ' Δb ' + d[2].toFixed(0) : 'грязный не задан — нажмите «грязный» на участке с мутным образцом'); })();
   return (all ? `<div class="md-camhead"><b>${escapeHtml(cam.name)}${mdIpTag(cam.url)}</b></div>` : '') +
     `<div class="jc-bar">
       ${jcLbl('clock', 'За сколько последних секунд берётся цвет для эталона — медиана', `<select data-md="jc" data-f="sec">${mdSel(JC_SEC, JC.sec)}</select>`)}
       ${jcLbl('wave', 'Инерция цвета, с. Цвет подтягивается к измеренному медленно, а если отклонение держится — разгоняется. Пар, блик, рука не успевают его сдвинуть. 0 — без сглаживания', jcNum(c, 'tsmooth', jcT(zs[0], 'smooth_s', JC_SMOOTH_S), 'min="0" max="600" step="5"'))}
       ${jcLbl('clock', 'Состояние (прозрачный / мутный / грязный) меняется, только если новое держится столько секунд подряд. 0 — сразу', jcNum(c, 'thold', jcT(zs[0], 'hold_s', JC_HOLD_S), 'min="0" max="3600" step="5"'))}
-      <button type="button" class="jc-ib" ${c} data-f="cleanall" title="Налейте во все стаканы чистый сок, подождите и нажмите: цвет каждого стакана запомнится как «чистый» (10)">${jcIcon('drop')}все</button>
+      <button type="button" class="jc-ib" ${c} data-f="cleanall" title="Когда во всех зонах виден чистый образец, нажмите: цвет каждого участка запомнится как «чистый» (10)">${jcIcon('drop')}все</button>
       <span class="jc-sep"></span>
-      ${sw('jbon', jb.on, jcIcon('db'), 'Раз в N минут сервис пишет кадр и цвет, мутность, состояние и вашу метку каждого стакана в папку data\\juice_base\\' + cam.id + '\\<день>. Для набора базы, например на ночь. Старше 14 суток удаляется')}
+      ${sw('jbon', jb.on, jcIcon('db'), 'Раз в N минут сервис пишет кадр и цвет, мутность, состояние и вашу метку каждого участка в папку data\\juice_base\\' + cam.id + '\\<день>. Для набора базы, например на ночь. Старше 14 суток удаляется')}
       <select ${c} data-f="jbstep" title="Как часто писать базу">${mdSel(JC_BASE_STEPS, jb.every_min)}</select>
-      ${sw('refs', jcShared(cam), 'один эталон', 'Включено: один «чистый» и один «грязный» на все стаканы — снимаются кнопками на любом стакане. Выключено: у каждого стакана свои. ' + refs)}
+      ${sw('refs', jcShared(cam), 'один эталон', 'Включено: один «чистый» и один «грязный» на все участки — снимаются кнопками на любом участке. Выключено: у каждого участка свои. ' + refs)}
       <span class="jc-sep"></span>
-      ${sw('rgon', rg, 'пусто по неоднородности', 'Включено: в кружке видно шершавое дно и тень — стакан пуст (серый кружок «пусто», мутность 0, в ПЛК 0); картинка ровная — сок есть, мутность считается по цвету. Для стаканов, из которых временно убрали сок')}
+      ${sw('rgon', rg, 'пусто по неоднородности', 'Включено: в кружке видно шершавое дно и тень — участок пуст (серый кружок «пусто», мутность 0, в ПЛК 0); картинка ровная — есть, мутность считается по цвету. Для участков, которые периодически пустеют')}
       ${rg ? `${jcLbl('wave', 'Медиана неоднородности за столько секунд: короткие всплески (рука, фонарь) не меняют значение. 0 — без сглаживания', jcNum(c, 'rgsmooth', jcT(zs[0], 'rough_smooth_s', JC_ROUGH_SMOOTH_S), 'min="0" max="600" step="5"'))}
-      ${jcLbl('clock', '«Сок есть» / «пусто» меняется, только если новое состояние держится столько секунд подряд. Сок вводят постепенно — резко он не пропадает. 0 — сразу', jcNum(c, 'rghold', jcT(zs[0], 'rough_hold_s', JC_ROUGH_HOLD_S), 'min="0" max="3600" step="5"'))}` : ''}
+      ${jcLbl('clock', '«Есть» / «пусто» меняется, только если новое состояние держится столько секунд подряд. 0 — сразу', jcNum(c, 'rghold', jcT(zs[0], 'rough_hold_s', JC_ROUGH_HOLD_S), 'min="0" max="3600" step="5"'))}` : ''}
       <span class="jc-msg" id="jc-m-${cid}">${escapeHtml(JC.msg[cam.id] || '')}</span>
     </div>` + zs.map((z) => jcRowHtml(cam, z)).join('');
 }
@@ -189,8 +189,8 @@ function jcTabHtml(mode, cam) {
   if (mode !== 'all' && !(cam && cam.enabled)) return '<p class="net-hint">Включите КЗ переключателем справа сверху — для этой камеры появятся зоны.</p>';
   const cams = mdShownCams().filter((c) => jcZones(c).length);
   if (!cams.length) {
-    return '<p class="net-hint">Стаканов нет. Выберите камеру со стаканами, нажмите «Разметить стаканы» и кликните по центру каждого по порядку. ' +
-      'Дальше: налейте чистый сок и нажмите каплю («чистый») у стакана или «все» в шапке, потом на мутном — полукаплю («грязный»).</p>';
+    return '<p class="net-hint">Участков нет. Выберите камеру, откройте разметку и выберите «Цветомер». Отметьте центр каждого участка. ' +
+      'Дальше: поместите чистый образец в зону и нажмите каплю («чистый») у участка или «все» в шапке, потом на мутном — полукаплю («грязный»).</p>';
   }
   return `<div class="md-zones jc-zones">${cams.map((c) => jcCamHtml(c, mode === 'all')).join('')}</div>`;
 }
@@ -214,22 +214,22 @@ async function jcCalibrate(cam, ids, kind) {
       if (!s || s.error) { bad.push(z.name + ': ' + ((s && s.error) || 'нет данных')); return; }
       if (s.spread > JC_SPREAD_WARN) shaky.push(z.name);
       if (kind === 'clean') {
-        if (shared) cleans.push(s.lab);                    // общий режим: один «чистый» на все стаканы (по нескольким стаканам — медиана)
-        else { z.clean = s.lab; if (!Array.isArray(cam.clarity_clean)) cam.clarity_clean = s.lab; }   // свой; первый снятый становится общим для стаканов без своего
+        if (shared) cleans.push(s.lab);                    // общий режим: один «чистый» на все участки (по нескольким участкам — медиана)
+        else { z.clean = s.lab; if (!Array.isArray(cam.clarity_clean)) cam.clarity_clean = s.lab; }   // свой; первый снятый становится общим для участков без своего
         done.push(z.name);
         return;
       }
       if (!shared && z.dirty_mode === 'own') { z.dirty = s.lab; done.push(z.name); return; }
       const cl = shared ? jcBaseClean(cam) : (z.clean || jcBaseClean(cam));
-      if (!cl) { bad.push(z.name + ': сначала снимите «чистый» хотя бы у одного стакана'); return; }
-      cam.clarity_shift = s.lab.map((v, k) => Math.round((v - cl[k]) * 100) / 100);        // общий сдвиг «грязного» от «чистого» этого стакана
+      if (!cl) { bad.push(z.name + ': сначала снимите «чистый» хотя бы у одного участка'); return; }
+      cam.clarity_shift = s.lab.map((v, k) => Math.round((v - cl[k]) * 100) / 100);        // общий сдвиг «грязного» от «чистого» этого участка
       done.push(z.name);
     });
     if (cleans.length) cam.clarity_clean = jcMed(cleans);
   }, true);
   const what = kind === 'clean' ? '«чистый»' : '«грязный»';
   const parts = [];
-  if (done.length) parts.push(what + ' задан: ' + (done.length > 3 ? done.length + ' стаканов' : done.join(', ')));
+  if (done.length) parts.push(what + ' задан: ' + (done.length > 3 ? done.length + ' участков' : done.join(', ')));
   if (shaky.length) parts.push('цвет плавал за период (' + shaky.join(', ') + ') — подождите и повторите');
   if (bad.length) parts.push(bad.join('; '));
   jcSay(cam.id, parts.join(' · ') || 'нечего задавать', !done.length || !!bad.length);
@@ -252,7 +252,7 @@ function jcApplyThr(cam, z, w, v, clamp) {
   const hi = jcT(z, 'rough_hi', JC_ROUGH_HI), lo = jcT(z, 'rough_lo', JC_ROUGH_LO);
   const [mn, mx] = w === 'hi' ? [lo + 0.2, 1000] : [0, hi - 0.2];
   v = Math.round(v * 10) / 10;
-  if (v < mn || v > mx) { if (!clamp) return w === 'hi' ? '«пусто» должно быть выше «сок есть» (' + lo.toFixed(1) + ')' : '«сок есть» должен быть ниже «пусто» (' + hi.toFixed(1) + ')'; v = Math.round(Math.max(mn, Math.min(mx, v)) * 10) / 10; }
+  if (v < mn || v > mx) { if (!clamp) return w === 'hi' ? '«пусто» должно быть выше «есть» (' + lo.toFixed(1) + ')' : '«есть» должен быть ниже «пусто» (' + hi.toFixed(1) + ')'; v = Math.round(Math.max(mn, Math.min(mx, v)) * 10) / 10; }
   z.rough_hi = w === 'hi' ? v : hi;
   z.rough_lo = w === 'lo' ? v : lo;
   return '';
@@ -398,19 +398,19 @@ function jcOnEvent(t) {
   const cam = mvCam(t.dataset.cam);
   if (!cam) return;
   if (f === 'cleanall') { jcCalibrate(cam, jcZones(cam).map((z) => z.id), 'clean'); return; }
-  if (f === 'rgon') {                                         // определение «сок есть / пусто» — на всю камеру
+  if (f === 'rgon') {                                         // определение «есть / пусто» — на всю камеру
     mdEdit(() => jcZones(cam).forEach((z) => { z.rough_on = !!t.checked; }), true);
     jcSay(cam.id, t.checked ? 'неоднородность определяется: подождите ~' + JC_ROUGH_SMOOTH_S / 2 + ' с' : 'определение «пусто» выключено');
     return;
   }
-  if (f === 'rgsmooth' || f === 'rghold') {                   // сглаживание и выдержка — одним числом на все стаканы камеры
+  if (f === 'rgsmooth' || f === 'rghold') {                   // сглаживание и выдержка — одним числом на все участки камеры
     const key = f === 'rgsmooth' ? 'rough_smooth_s' : 'rough_hold_s', v = Math.max(0, Math.min(f === 'rgsmooth' ? 600 : 3600, parseFloat(t.value) || 0));
     mdEdit(() => jcZones(cam).forEach((z) => { z[key] = v; }), false);
     t.value = v;
     jcSay(cam.id, '');
     return;
   }
-  if (f === 'refs') { mdEdit(() => { cam.clarity_refs = t.checked ? 'shared' : 'own'; }, true); jcSay(cam.id, t.checked ? 'один эталон на все стаканы' : 'у каждого стакана свой эталон'); return; }
+  if (f === 'refs') { mdEdit(() => { cam.clarity_refs = t.checked ? 'shared' : 'own'; }, true); jcSay(cam.id, t.checked ? 'один эталон на все участки' : 'у каждого участка свой эталон'); return; }
   if (f === 'jbon' || f === 'jbstep') {                       // сбор базы: на всю камеру
     mdEdit(() => {
       const jb = cam.juice_base = Object.assign({ on: false, every_min: 2 }, cam.juice_base);
@@ -419,7 +419,7 @@ function jcOnEvent(t) {
     jcSay(cam.id, f === 'jbon' ? (t.checked ? 'база пишется' : 'база выключена') : '');
     return;
   }
-  if (f === 'tsmooth' || f === 'thold') {                     // сглаживание и выдержка: одним числом на все стаканы камеры
+  if (f === 'tsmooth' || f === 'thold') {                     // сглаживание и выдержка: одним числом на все участки камеры
     const key = f === 'tsmooth' ? 'smooth_s' : 'hold_s', v = Math.max(0, Math.min(f === 'tsmooth' ? 600 : 3600, parseFloat(t.value) || 0));
     mdEdit(() => jcZones(cam).forEach((z) => { z[key] = v; }), false);
     t.value = v;
@@ -430,7 +430,7 @@ function jcOnEvent(t) {
   if (!z || z.type !== 'clarity') return;
   if (f === 'clean' || f === 'dirty') { jcCalibrate(cam, [z.id], f); return; }
   if (f === 'clean_pick' || f === 'dirty_pick') { jcPick(cam, z, f === 'clean_pick' ? 'clean' : 'dirty', jcHexToLab(t.value)); return; }
-  if (f === 'gear') {                                         // настройки стакана: показать / спрятать, состояние помним до перезагрузки страницы
+  if (f === 'gear') {                                         // настройки участка: показать / спрятать, состояние помним до перезагрузки страницы
     const k = cam.id + '-' + z.id, box = mdEl('jc-set-' + k);
     JC.open[k] = !JC.open[k];
     if (box) box.hidden = !JC.open[k];
@@ -486,14 +486,14 @@ function jcPaintLive() {
         const has = !!(z && z.juice != null);
         rgv.textContent = has ? Number(z.rough).toFixed(1) : alive ? '…' : '';
         rgv.style.color = has ? (z.juice ? 'var(--success)' : '#94a3b8') : '';
-        rgv.title = has ? (z.juice ? 'сок есть' : 'пусто') : 'неоднородность считается (' + Math.round(jcT(zc, 'rough_smooth_s', JC_ROUGH_SMOOTH_S) / 2) + ' с после включения)';
+        rgv.title = has ? (z.juice ? 'есть' : 'пусто') : 'неоднородность считается (' + Math.round(jcT(zc, 'rough_smooth_s', JC_ROUGH_SMOOTH_S) / 2) + ' с после включения)';
       }
       if (s) {
         const st = sr && sr.zones && sr.zones[zc.id] && sr.zones[zc.id].flow;
         const stat = st ? ` · за 2 ч: ср ${jcFmt(st.avg)} · мин ${jcFmt(st.min)} · макс ${jcFmt(st.max)}` : '';
         const lab = z && z.lab ? 'цвет L ' + z.lab[0].toFixed(0) + ' a ' + z.lab[1].toFixed(0) + ' b ' + z.lab[2].toFixed(0) : '';
         const txt = ok ? lab + stat
-          : empty ? 'нет сока' + (lab ? ' · ' + lab : '')
+          : empty ? 'пусто' + (lab ? ' · ' + lab : '')
           : !alive ? (res && (res.reason || 'нет данных')) || 'нет данных' : z ? z.reason + (z.lab ? ' · ' + lab : '') : 'зона ещё не считается (ждём кадр)';
         s.textContent = txt;
         s.title = txt;

@@ -6,14 +6,14 @@
 const MK_THR_COLOR = [20, 16];
 const MK_PRESETS = {
   belt: { label: 'Лента', name: 'Лента', mm: ['presence', 'motion'], shape: 'quad', area: 'cells' },
-  stone: { label: 'Камень в скипе', name: 'Камень в скипе', mm: ['presence', 'motion'], shape: 'poly', area: 'whole', sign: 'tex' },
-  shaft: { label: 'Шахта жома', name: 'Шахта жома', mm: ['presence', 'motion'], shape: 'quad', area: 'whole', sign: 'rel' },
+  stone: { label: 'Наличие по текстуре', name: 'Наличие по текстуре', mm: ['presence', 'motion'], shape: 'poly', area: 'whole', sign: 'tex' },
+  shaft: { label: 'Наличие по яркости', name: 'Наличие по яркости', mm: ['presence', 'motion'], shape: 'quad', area: 'whole', sign: 'rel' },
 };
-const MK_SIGNS = [['empty', 'сравнить с пустым'], ['lum', 'яркость'], ['rel', 'яркость к металлу'], ['tex', 'зернистость'], ['rough', 'неоднородность']];
+const MK_SIGNS = [['empty', 'сравнить с пустым'], ['lum', 'яркость'], ['rel', 'яркость относительно фона'], ['tex', 'зернистость'], ['rough', 'неоднородность']];
 const MK_SIGN_HELP = {
   empty: 'Нажмите «сейчас пусто», пока в окне ничего нет: всё, что заметно отличается от этого снимка, — наличие.',
   lum: 'Средний свет в окне. Пороги задаются в карточке зоны («обучить»).',
-  rel: 'Яркость окна, делённая на яркость металла вокруг: свет и солнце почти не мешают. Пороги — в карточке зоны.',
+  rel: 'Яркость окна, делённая на яркость области вокруг окна: свет и солнце почти не мешают. Пороги — в карточке зоны.',
   tex: 'Резкость мелких деталей: волокна, крошка. Пороги — в карточке зоны.',
   rough: 'Перепады яркости между соседними точками: гладкая поверхность мало, куски и осадок много. Пороги — в карточке зоны.',
 };
@@ -117,7 +117,7 @@ function mdMarkSetKind(kind) {
     live: null, liveAgain: false, moved: false, outs: {}, plcSig: null });
   if (gauge) ggMarkReset(m, m.opts);
   if (zone) { mdEl('mmName').value = ''; mdEl('mmType').value = 'motion'; mdEl('mmMetric').value = 'diff'; mdEl('mmBeltCols').value = 12; mdEl('mmBeltRows').value = 16; }
-  m.rodPct = juice ? 2 : 17;                 // стакан — маленький кружок (2 % ширины кадра: ролик 19.11, 1920 px — стакан ≈ 40 px), вал — большая окружность
+  m.rodPct = juice ? 2 : 17;                 // участок — маленький кружок (2 % ширины кадра: ролик 19.11, 1920 px — участок ≈ 40 px), вал — большая окружность
   mdEl('mmRodR').min = juice ? 1 : 3;
   mdEl('mmRodR').step = juice ? 0.5 : 1;
   mdEl('mmRodR').value = m.rodPct; mdEl('mmRodRv').textContent = m.rodPct + ' %';
@@ -147,7 +147,7 @@ function mkHint(m) {
   if (m.pip) return 'Пипетка: кликните по нужному цвету на кадре.';
   if (m.gauge) return ggMarkHint(m);
   if (m.edit) return MK_EDIT_HINT;
-  if (m.juice) return 'Кликайте по центру каждого стакана по порядку: первый клик — стакан 1, и так далее. ПКМ — убрать последнюю точку. Радиус кружка — ползунком слева (кружок должен лежать внутри стакана, на соке, без стенки). Enter — готово.';
+  if (m.juice) return 'Кликайте по центру каждого участка по порядку. ПКМ — убрать последнюю точку. Радиус кружка — ползунком слева (кружок должен лежать целиком внутри измеряемой области). Enter — готово.';
   if (m.rods) return 'Кликните по оси левого вала (красная точка в центре палки), затем по оси правого. ПКМ — убрать точку. Радиус окружности — ползунком слева (она должна доставать до концов палки). Enter — готово.';
   if (m.glass) return m.polys.length ? 'Нижнее готово. Теперь обведите ВЕРХНЕЕ стекло (жёлтое) или нажмите «Готово», если стекло одно.'
     : 'Обведите НИЖНЕЕ (рабочее) стекло: клики по углам внутри стекла. ПКМ — убрать точку. Enter — замкнуть (минимум 3 точки). Потом обведите верхнее; если стекло одно — «Готово».';
@@ -165,7 +165,7 @@ function mkMissing(m) {
 
 function mkResultText(m) {
   const P = m.mm.has('presence'), C = m.mm.has('color'), M = m.mm.has('motion'), out = [];
-  if (m.area === 'cells') out.push('занято, %', 'движется, % / жом идёт 0/1', 'состояние 0 / 1 / 2');
+  if (m.area === 'cells') out.push('занято, %', 'движется, % / идёт 0/1', 'состояние 0 / 1 / 2');
   else if (P && M) out.push('0 пусто / 1 стоит / 2 движется');
   else if (P) out.push('есть 0/1');
   else if (M) out.push('движется 0/1');
@@ -174,7 +174,7 @@ function mkResultText(m) {
 }
 
 function mkListHtml(cam, m) {
-  const icon = { cycle: 'вал', clarity: 'стакан', gate: 'уровень', tube: 'уровень', level: 'стекло', belt: 'клетки' };
+  const icon = { cycle: 'вал', clarity: 'участок', gate: 'уровень', tube: 'уровень', level: 'стекло', belt: 'клетки' };
   return ((cam && cam.zones) || []).map((z) => `<button type="button" class="mk-zone${m.edit === z.id ? ' is-on' : ''}" data-mm-edit="${escapeHtml(z.id)}" title="Править на кадре">${escapeHtml(z.name)}<i>${icon[z.type] || 'зона'}</i></button>`).join('') || '<span class="net-hint">пока ничего</span>';
 }
 
@@ -223,7 +223,7 @@ function mdMarkUi() {
       if (m.gauge) mdEl('mmDir').value = m.dir;
     }
     mdEl('mmRodBox').hidden = !(m.rods || m.juice);
-    mdEl('mmResult').innerHTML = (m.juice ? ['мутность 0–100 на стакан'] : m.rods ? ['угол левого и правого', 'разность', 'обороты'] : m.glass ? ['уровень по двум стёклам'] : ['уровень 0–100 %'])
+    mdEl('mmResult').innerHTML = (m.juice ? ['мутность 0–100 на участок'] : m.rods ? ['угол левого и правого', 'разность', 'обороты'] : m.glass ? ['уровень по двум стёклам'] : ['уровень 0–100 %'])
       .map((t) => `<span class="mk-chip">${t}</span>`).join('');
   }
   mdEl('mmList').innerHTML = mkListHtml(cam, m);
@@ -244,7 +244,7 @@ function mdMarkUi() {
   } else if (m.rods) {
     close.hidden = true; ok.hidden = false; ok.textContent = 'Добавить валы'; ok.disabled = m.pts.length < 2; undo.disabled = !m.pts.length;
   } else if (m.juice) {
-    close.hidden = true; ok.hidden = false; ok.textContent = m.pts.length ? 'Добавить стаканы: ' + m.pts.length : 'Добавить стаканы'; ok.disabled = !m.pts.length; undo.disabled = !m.pts.length;
+    close.hidden = true; ok.hidden = false; ok.textContent = m.pts.length ? 'Добавить участки: ' + m.pts.length : 'Добавить участки'; ok.disabled = !m.pts.length; undo.disabled = !m.pts.length;
   } else {
     close.hidden = false; close.textContent = m.polys.length ? 'Замкнуть верхнее (Enter)' : 'Замкнуть нижнее (Enter)'; close.disabled = m.pts.length < 3;
     ok.hidden = false; ok.textContent = 'Готово'; ok.disabled = !m.polys.length; undo.disabled = !m.pts.length && !m.polys.length;
@@ -352,7 +352,7 @@ function mkPlcSpec(m, cam) {
     if (m.mm.has('color')) out.push({ key: 'color_out', label: 'цвет', kinds: MK_KINDS_ALL });
     return out;
   }
-  if (!m.edit) return [];                      // валы и стаканы добавляются пачкой — адреса задаются правкой каждого
+  if (!m.edit) return [];                      // валы и участки добавляются пачкой — адреса задаются правкой каждого
   if (m.rods) return [{ key: 'out', label: 'угол ×10', kinds: MK_KINDS_REG }, { key: 'rpm_out', label: 'об/мин ×100', kinds: MK_KINDS_REG }];
   if (m.juice) return [{ key: 'out', label: 'мутность', kinds: MK_KINDS_REG }];
   return [];
@@ -434,7 +434,7 @@ function mdPaintMark(g, u) {
     mkPath(g, (z.outline || z.points).map(cfg), true); g.fill(); g.stroke();
     if (z.type === 'gate' && z.ruler) { mkPath(g, z.ruler.map(cfg), true); g.stroke(); }
   });
-  if (m.juice || m.rods) {                          // стаканы и валы: точка и окружность выбранного радиуса
+  if (m.juice || m.rods) {                          // участки и валы: точка и окружность выбранного радиуса
     const color = m.juice ? '#34d399' : '#38bdf8', n0 = m.juice ? jcNextNumber(cam) : 0;
     const r = mdRodRadius(rs, m.rodPct) * (w / rs[0]);
     m.pts.forEach((p, i) => {

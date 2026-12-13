@@ -192,7 +192,7 @@ class Joiner:
                     if best is None or m["abs_db"] > best["abs_db"]:
                         best = m
         if best is not None:
-            ev["info"].update({"was": ev["cls"], "reason": "печь %d громче на %s (+%.0f дБ)" % (kiln, best["camera"], best["abs_db"] - ev["abs_db"])})
+            ev["info"].update({"was": ev["cls"], "reason": "источник %d громче на %s (+%.0f дБ)" % (kiln, best["camera"], best["abs_db"] - ev["abs_db"])})
             ev["cls"] = NEIGHBOR
             self._neighbor_heard(ev, kiln, out)
         out.write.append(ev)
@@ -229,7 +229,7 @@ class Joiner:
             elif s and (s.get("silent_s") or 0) >= cfg.dead_s:
                 why = "на камере тишина (нули) %d мин" % (s["silent_s"] // 60)
             elif cid in self._up and now - self._up[cid] >= cfg.dead_s and self._mute_while_partner_hears(cid, now):
-                why = "за %d мин ни одного звука, хотя печь работает (напарник слышит)" % (cfg.dead_s // 60)
+                why = "за %d мин ни одного звука, хотя второй микрофон регистрирует звук" % (cfg.dead_s // 60)
             if why and cid not in self._fail:
                 log.warning("[%s] микрофон не слышит: %s", cid, why)
             elif not why and cid in self._fail:
@@ -254,5 +254,5 @@ class Joiner:
             main = cfg.main_camera(k)
             confirm = next((c for c, v in cfg.cameras.items() if v["hears"] == k), None)
             kilns[str(k)] = {"camera": main, "confirm_camera": confirm, "mic_ok": main is not None and main not in self._fail,
-                             "mic_fail": self._fail.get(main, "") if main else "микрофон печи не задан"}
+                             "mic_fail": self._fail.get(main, "") if main else "микрофон источника не задан"}
         return {"kilns": kilns, "mic_fail": dict(self._fail)}

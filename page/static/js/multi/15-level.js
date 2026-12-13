@@ -83,7 +83,7 @@ function mdLevelTabHtml(mode, cam) {
   if (mode === 'all') {
     const rows = mdCfgCams().filter((c) => c.enabled && lvGroup(c)).map((c) =>
       `<div class="md-card"><b>${escapeHtml(c.name)}</b>${mdIpTag(c.url)}<span class="lv-all" id="lv-all-${escapeHtml(c.id)}">–</span></div>`).join('');
-    return '<p class="net-hint">Выберите ячейку с RTSP-камерой — здесь настраивается уровень жидкости (декантатор).</p>' + rows;
+    return '<p class="net-hint">Выберите ячейку с RTSP-камерой — здесь настраивается уровень жидкости.</p>' + rows;
   }
   if (!(cam && cam.enabled)) {
     return '<p class="net-hint">Включите КЗ переключателем справа сверху — для этой камеры появится уровень жидкости.</p>';

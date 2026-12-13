@@ -12,7 +12,7 @@
   const KIND = ['is-clear', 'is-turbid', 'is-dirty', 'is-still'];
   // стакан, у которого кружок «съезжает» после добавления: учим двигать готовую разметку; сдвиг меньше NEAR, чтобы стакан ещё находился
   const SKEW_NO = 4, SKEW = [24, 20], FIXED = 10;
-  const WORD = ['чистый', 'мутный', 'грязный', 'пусто'];       // слова как в основной вкладке «Сок»
+  const WORD = ['чистый', 'мутный', 'грязный', 'пусто'];       // слова как в основной вкладке «Цветомер»
 
   const byId = (id) => document.getElementById(id);
   const cam = () => (typeof mvCam === 'function' ? mvCam(CAM) : null);
@@ -48,7 +48,7 @@
   const markProblem = () => { const m = MD.mark; return m ? problem(m.pts, markFs()) : 'окно разметки закрыто'; };
   const cupsFs = () => (cam() && cam().frame_size) || [1200, 440];
   const cupsProblem = () => problem(cups().map((z) => z.center), cupsFs());
-  // лишний кружок в окне разметки и после добавления (на вкладке «Сок»)
+  // лишний кружок в окне разметки и после добавления (на вкладке «Цветомер»)
   const markExtra = () => (marking() ? extras(MD.mark.pts, markFs())[0] || null : null);
   const cupsExtra = () => extras(cups().map((z) => z.center), cupsFs())[0] || null;
   const markHint = (e) => 'Вы отметили лишний кружок ' + (e.i + 1) + ': ' + why(e) + '. ' + (e.i === MD.mark.pts.length - 1
@@ -60,7 +60,7 @@
     const m = markExtra(), c = cupsExtra();
     if (m) return [[byId('mmStage'), 'лишний кружок ' + (m.i + 1) + ': уберите']];
     if (!c) return null;
-    if (MD.tab !== 'juice') return [[juiceTab(), 'вкладка «Сок»']];
+    if (MD.tab !== 'juice') return [[juiceTab(), 'вкладка «Цветомер»']];
     const row = byId('jc-r-' + CAM + '-' + cups()[c.i].id);
     return [[row && row.querySelector('[data-f="del"]'), 'нажмите ✕: лишний кружок ' + (c.i + 1)], [row, 'строка лишнего кружка'], [tile(), '']];
   }
@@ -150,7 +150,7 @@
   }
 
   const lightRef = (no, f, label) => () => {
-    if (MD.tab !== 'juice') return [[juiceTab(), 'вкладка «Сок»']];
+    if (MD.tab !== 'juice') return [[juiceTab(), 'вкладка «Цветомер»']];
     return [[buttonOf(no, f), label], [tile(), 'это стакан ' + no]];
   };
   const pointRef = (no, f) => () => (MD.tab !== 'juice' ? juiceTab() : buttonOf(no, f));
@@ -205,14 +205,14 @@
       },
     },
     {
-      title: 'Добавьте стаканы', text: 'Нажмите «Добавить стаканы: 7».',
+      title: 'Добавьте стаканы', text: 'Нажмите «Добавить участки: 7».',
       why: 'Пока не нажато, кружки не сохранены.',
       target: () => (cups().length ? extraTarget() || [[tile(), 'на камере появились кружки']] : extraTarget() || [[byId('mmOk'), 'нажмите']]),
       point: () => (cups().length ? extraPoint() : extraPoint() || byId('mmOk')), watch: extraMark, done: () => { if (added() && saved()) { skew(); return true; } return false; },
       status: () => {
         const c = cupsExtra(), m = markExtra();
         if (!cups().length) return m ? markHint(m) : 'стаканы ещё не добавлены';
-        return c ? cupsHint(c) : cupsProblem() ? cupsProblem() + '. Удалите лишние на вкладке «Сок» и разметьте заново' : 'сохраняется…';
+        return c ? cupsHint(c) : cupsProblem() ? cupsProblem() + '. Удалите лишние на вкладке «Цветомер» и разметьте заново' : 'сохраняется…';
       },
     },
     {
@@ -234,9 +234,9 @@
       },
     },
     {
-      title: 'Откройте вкладку «Сок»', text: 'Во вкладке «Сок» по строке на каждый стакан.',
+      title: 'Откройте вкладку «Цветомер»', text: 'Во вкладке «Цветомер» по строке на каждый стакан.',
       why: 'Здесь по стакану видна мутность от 0 до 100, эталоны и настройки.',
-      target: () => [[juiceTab(), 'вкладка «Сок»']], point: juiceTab, done: () => MD.tab === 'juice' && cups().length > 0,
+      target: () => [[juiceTab(), 'вкладка «Цветомер»']], point: juiceTab, done: () => MD.tab === 'juice' && cups().length > 0,
     },
     {
       title: 'Прозрачный сок', text: 'Смотрите на стакан 2: сок в нём прозрачный. Это «чистый»: дно и стенки видны насквозь.',
@@ -279,7 +279,7 @@
       why: 'Настройки здесь только для знакомства, менять в уроке ничего не надо. Шестерёнка открывает положение кружка и отбор точек. Запись в ПЛК настраивается не здесь, а во вкладке «ПЛК · сценарии · группы».',
       target: () => {
         const z = cup(CLEAN_NO), row = rowOf(CLEAN_NO);
-        return z && row ? [[row.querySelector('.jc-v'), 'мутность 0–100'], [buttonOf(CLEAN_NO, 'clean'), '«чистый»', 'below'], [buttonOf(CLEAN_NO, 'dirty'), '«грязный»', 'below'], [buttonOf(CLEAN_NO, 'gear'), 'настройки', 'below']] : [[juiceTab(), 'вкладка «Сок»']];
+        return z && row ? [[row.querySelector('.jc-v'), 'мутность 0–100'], [buttonOf(CLEAN_NO, 'clean'), '«чистый»', 'below'], [buttonOf(CLEAN_NO, 'dirty'), '«грязный»', 'below'], [buttonOf(CLEAN_NO, 'gear'), 'настройки', 'below']] : [[juiceTab(), 'вкладка «Цветомер»']];
       },
       done: (ctx) => ctx.sinceStep >= read + 4, status: (ctx) => 'наведите мышь на значки, ещё ' + Math.max(0, Math.ceil(read + 4 - ctx.sinceStep)) + ' с', pause: 500,
     },
@@ -287,7 +287,7 @@
       title: 'Проверка по всем стаканам',
       text: 'Под каждым стаканом написано, что решила программа. Подождите: она сглаживает цвет и не меняет решение сразу.',
       why: 'Так проверяют настройку: сравнить слова программы с тем, что видите сами. Здесь 1 и 5 мутные, 6 грязный, остальные прозрачные.',
-      target: () => (MD.tab !== 'juice' ? [[juiceTab(), 'вкладка «Сок»']] : [[tile(), 'смотрите на подписи под стаканами']]),
+      target: () => (MD.tab !== 'juice' ? [[juiceTab(), 'вкладка «Цветомер»']] : [[tile(), 'смотрите на подписи под стаканами']]),
       watch: () => marks(), done: (ctx) => ctx.sinceClip > 25 && matched() >= 6, pause: 5000,
       status: (ctx) => 'совпало с эталоном: ' + matched() + ' из 7' + (ctx.sinceClip <= 25 ? ' · подождите ' + Math.ceil(25 - ctx.sinceClip) + ' с' : ''),
     },

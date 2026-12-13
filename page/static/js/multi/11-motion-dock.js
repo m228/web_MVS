@@ -204,8 +204,8 @@ function mdPill(st, conn) {
 
 // ---------- замеры: сколько времени уходит на кадр (вкладка «Камеры») ----------
 // Этапы одного кадра идут друг за другом в потоке камеры, поэтому их среднее складываем и сравниваем с интервалом между кадрами.
-const MD_PERF_STAGES = [['frame', 'чтение кадра', 'Забрать кадр из потока и декодировать'], ['zones', 'зоны', 'Зоны «стоит / движется», в том числе шахта жома'],
-  ['shafts', 'валы', 'Поиск палок по цвету'], ['juice', 'сок', 'Мутность сока по кругам'], ['gate', 'уровнемеры', 'Столбики и стрелки: уровень по цвету']];
+const MD_PERF_STAGES = [['frame', 'чтение кадра', 'Забрать кадр из потока и декодировать'], ['zones', 'зоны', 'Зоны «стоит / движется», в том числе шахта'],
+  ['shafts', 'валы', 'Поиск палок по цвету'], ['juice', 'цветомер', 'Мутность образца по кругам'], ['gate', 'уровнемеры', 'Столбики и стрелки: уровень по цвету']];
 function mdMs(v) { return (v == null ? '—' : (Math.round(v * 10) / 10).toString().replace('.', ',')) + ' мс'; }
 function mdPerfTotal(cid) {
   let sum = 0, mx = 0, budget = null, any = false;
@@ -382,15 +382,15 @@ function mdOutCell(o, attrs, withState, pre = 'o', kinds = [['', 'нет'], ['ho
     (withState && o && o.kind ? `<select ${attrs} data-f="oval" title="Что писать: бит зоны 0/1 или состояние окна: 0 — пусто, 1 — стоит, 2 — движется (пока пороги яркости не заданы, пишется бит)">${mdSel([['bit', 'движение'], ['state', 'состояние окна']], o.value || 'bit')}</select>` : '') + '</div>';
 }
 
-const MD_FILL_METRICS = [['empty', 'сравнить с пустым'], ['rel', 'яркость к металлу'], ['lum', 'яркость'], ['tex', 'зернистость'], ['rough', 'неоднородность']];     // «выключено» — снятая галочка блока
+const MD_FILL_METRICS = [['empty', 'сравнить с пустым'], ['rel', 'яркость относительно фона'], ['lum', 'яркость'], ['tex', 'зернистость'], ['rough', 'неоднородность']];     // «выключено» — снятая галочка блока
 const MD_FILL_STATE = ['пусто', 'стоит', 'движется'];       // зона с движением и яркостью
 const MD_FILL_PRESENCE = ['нет', 'есть'];                   // зона только по яркости
-const MD_FILL_HELP = 'Наличие — есть ли в окне материал (камень, жом). По движению пустое окно и окно со стоящим материалом неотличимы; этот признак различает их.\n' +
-  'Сравнить с пустым — насколько окно отличается от снимка «сейчас пусто». Неоднородность — перепады яркости между соседними точками. Яркость — средний свет в окне (0–255; на неё влияют свет и экспозиция камеры — поставьте экспозицию вручную). Яркость к металлу — яркость окна, делённая на яркость металла вокруг (общий свет и солнце почти не влияют). Зернистость — резкость мелких деталей.\n' +
+const MD_FILL_HELP = 'Наличие — есть ли в окне материал. По движению пустое окно и окно со стоящим материалом неотличимы; этот признак различает их.\n' +
+  'Сравнить с пустым — насколько окно отличается от снимка «сейчас пусто». Неоднородность — перепады яркости между соседними точками. Яркость — средний свет в окне (0–255; на неё влияют свет и экспозиция камеры — поставьте экспозицию вручную). Яркость относительно фона — яркость окна, делённая на яркость области вокруг окна (общий свет и солнце почти не влияют). Зернистость — резкость мелких деталей.\n' +
   'Пока пороги равны 0, значения только измеряются, решения нет (в ПЛК 0). Когда заданы: выше верхнего — есть (с галочкой «инверсия» наоборот: ниже нижнего — есть). Проще всего «обучить»: записать оба состояния.\n' +
   'С выключенным движением зона пишет в ПЛК бит 0 / 1 по яркости. Движение и яркость вместе: 0 пусто, 1 стоит, 2 движется.\n' +
   'График справа — 2 часа назад (колесо мыши — масштаб, наведите курсор — значение и время). Копится в сервисе движения в памяти, после его перезапуска начинается заново.';
-const MD_FILL_NAME = { rel: 'яркость к металлу', lum: 'яркость', tex: 'зернистость', rough: 'неоднородность', empty: 'разница с пустым' };
+const MD_FILL_NAME = { rel: 'яркость относительно фона', lum: 'яркость', tex: 'зернистость', rough: 'неоднородность', empty: 'разница с пустым' };
 const mdFillFmt = (m, v) => (v == null || Number.isNaN(Number(v)) ? '–' : Number(v).toFixed(m === 'lum' ? 0 : 2));
 
 // ср / мин / макс признаков яркости за период (st — zones[id].fill из /api/motion/stats), главный признак жирным
@@ -906,7 +906,7 @@ function mdOnZone(t, cam) {
     else if (f === 'motion') z.motion = t.checked;
     else if (f === 'fillon' || f === 'fmetric') {                   // другой признак — другие числа: прежние пороги не годятся
       z.fill_metric = f === 'fmetric' ? t.value : (t.checked ? 'lum' : 'off');
-      z.fill_invert = z.fill_metric === 'tex';                      // яркость: материал светлее; зернистость: жом гладче
+      z.fill_invert = z.fill_metric === 'tex';                      // яркость: материал светлее; зернистость: материал глаже
       z.fill_on = 0; z.fill_off = 0;
     } else if (f === 'finvert') z.fill_invert = t.checked;
     else if (f === 'fllon' || f === 'flloff') z[f === 'fllon' ? 'fill_on' : 'fill_off'] = Math.max(0, parseFloat(t.value) || 0);
@@ -1133,7 +1133,7 @@ function mdDrawSeries(cv, t, vals, ok, lo, hi, opts) {
   g.stroke();
 }
 
-// график яркости (яркость к металлу / яркость / зернистость): линия, пороги, полоска «есть / нет»; fh — h.fill из /api/motion/history.
+// график яркости (яркость относительно фона / яркость / зернистость): линия, пороги, полоска «есть / нет»; fh — h.fill из /api/motion/history.
 // У зоны без движения тот же график стоит и в шапке карточки
 function mdDrawFillChart(cam, z, fh, end) {
   const k = cam.id + '-' + z.id;
@@ -1401,7 +1401,7 @@ function mdScenarioSummary(s, cams) {
   const tags = names.slice(0, 5).map((n) => `<span class="md-sr__tag">${escapeHtml(n)}</span>`).join('') + (names.length > 5 ? `<span class="md-sr__tag">+${names.length - 5}</span>` : '')
     + (gone ? `<span class="md-sr__tag md-sr__tag--gone">нет источника: ${gone}</span>` : '');
   if (s.rule === 'value') return `<span>уровнемер · ${mdScScale(s) === 1 ? 'целые %' : '% × 10'}</span>${tags || '<span class="md-sr__tag">нет источников</span>'}`;
-  if (mdScIsKiln(s, cams)) return `<span>этапы печи · код этапа</span>${tags}`;
+  if (mdScIsKiln(s, cams)) return `<span>этапы цикла · код этапа</span>${tags}`;
   return `<span>${pulp ? 'наличие' : st ? 'состояние' : 'движение'} · ${what}</span>${tags || '<span class="md-sr__tag">нет источников</span>'}`;
 }
 
@@ -1455,7 +1455,7 @@ function mdScenarioHtml(s, i) {
       ${warn}
       <div class="md-sr__g3">
         ${s.rule === 'value' ? `<div class="md-sr__gate"><div class="md-zr__t">Значение</div><div class="md-sr__fmt">${seg('sk-' + sid, MD_SC_SCALES, mdScScale(s), 'scale')}<span class="net-hint" id="md-sk-${sid}">${mdScScaleHint(s)}</span></div></div>`
-          : mdScIsKiln(s, cams) ? '<div class="md-sr__gate"><div class="md-zr__t">Значение</div><span class="net-hint">код текущего этапа печи, коды задаются в вычислении · нет данных → 0</span></div>'
+          : mdScIsKiln(s, cams) ? '<div class="md-sr__gate"><div class="md-zr__t">Значение</div><span class="net-hint">код текущего этапа цикла, коды задаются в вычислении · нет данных → 0</span></div>'
           : `<div><div class="md-zr__t">Что считать</div>${seg('sg-' + sid, MD_SC_SIGNALS, s.signal || 'move', 'signal', whySignal)}</div>
         <div><div class="md-zr__t">Правило</div>${seg('rl-' + sid, MD_SC_RULES, s.rule, 'rule', whyRule)}</div>`}
         <div><div class="md-zr__t">Выход</div><div class="md-out"><select ${a} data-f="okind">${mdSel([['', 'не писать'], ['holding', 'регистр']].concat(noCoil ? [] : [['coil', 'coil']]), s.out ? s.out.kind : '')}</select>
@@ -1555,7 +1555,7 @@ function mdOnScenario(t) {
     return;
   }
   if (f === 'src' && t.checked && (gauges.has(t.value) || kilns.has(t.value)) && mdScOrdered(s) && s.sources.length
-    && !confirm((gauges.has(t.value) ? 'Уровнемер' : 'Этапы печи') + ' берётся в сценарии один: остальные источники уйдут из «' + s.name + '», правило сменится, их регистры перестанут обновляться. Продолжить?')) {
+    && !confirm((gauges.has(t.value) ? 'Уровнемер' : 'Этапы цикла') + ' берётся в сценарии один: остальные источники уйдут из «' + s.name + '», правило сменится, их регистры перестанут обновляться. Продолжить?')) {
     t.checked = false;
     return;
   }
@@ -1594,7 +1594,7 @@ function mdOnScenario(t) {
         s.rule = 'value';
         if (s.signal === 'state') s.signal = 'move';
         if (s.out && s.out.kind !== 'holding') s.out = null;
-      } else if (t.checked && kilns.has(t.value)) {          // этапы печи — число: один источник, значение как есть
+      } else if (t.checked && kilns.has(t.value)) {          // этапы цикла — число: один источник, значение как есть
         s.sources = [{ camera, group: id }];
         s.rule = 'sum';
         s.signal = 'move';
@@ -1624,10 +1624,10 @@ function mdBindPlc() {
 }
 
 // ---------- группы зон (ниже сценариев; по всем камерам) ----------
-const MD_GROUP_TYPES = { sum: 'сумма зон', monotonic: 'уровень снизу вверх', worktimer: 'наработка за окно', mirror: 'синхронность валов', level: 'уровень жидкости', kiln: 'этапы печи', kiln_sound: 'этапы по звуку' };
+const MD_GROUP_TYPES = { sum: 'сумма зон', monotonic: 'уровень снизу вверх', worktimer: 'наработка за окно', mirror: 'синхронность валов', level: 'уровень жидкости', kiln: 'этапы цикла', kiln_sound: 'этапы по звуку' };
 // этапы печи по картинке и по звуку: оба — число-код этапа
 const mdIsKilnType = (t) => t === 'kiln' || t === 'kiln_sound';
-const MD_SOUND_STAGES = [['wait', 'Ожидание', 0], ['drop', 'Сброс', 1], ['load', 'Засыпка', 2], ['stall', 'Печь не грузит', 3]];
+const MD_SOUND_STAGES = [['wait', 'Ожидание', 0], ['drop', 'Сброс', 1], ['load', 'Засыпка', 2], ['stall', 'Нет загрузки', 3]];
 const mdSoundCodes = (g) => MD_SOUND_STAGES.map(([k, t, d]) => t.toLowerCase() + ' ' + mdKilnCode(g, k, d)).join(' · ');
 // этапы печи: [ключ этапа, подпись, код в ПЛК по умолчанию]
 const MD_KILN_STAGES = [['wait_drop', 'Ждём сброс', 0], ['drop', 'Сброс', 1], ['wait_load', 'Ждём засыпку', 0], ['load', 'Засыпка', 2], ['wait_rot', 'Ждём прокрутку', 0], ['rot', 'Прокрутка', 3]];
@@ -1670,7 +1670,7 @@ function mdGroupRowHtml(cam, g, i) {
 function mdGroupsSectionHtml() {
   const rows = [];
   mdCfgCams().forEach((cam) => (cam.groups || []).forEach((g, i) => { if (g.type !== 'level') rows.push(mdGroupRowHtml(cam, g, i)); }));   // «уровень» — на своей вкладке
-  const list = rows.length ? `<div class="md-sbox">${rows.join('')}</div>` : '<p class="net-hint">Вычислений нет. Вычисление складывает окна одной камеры: сумма — сколько активно, уровень снизу вверх — шахта, наработка за окно — доля времени в % (лента жома), этапы печи — сброс, засыпка, прокрутка по кругу. Результат берёт сценарий и пишет в ПЛК. Зоны из РАЗНЫХ камер объединяйте в сценарии выше.</p>';
+  const list = rows.length ? `<div class="md-sbox">${rows.join('')}</div>` : '<p class="net-hint">Вычислений нет. Вычисление складывает окна одной камеры: сумма — сколько активно, уровень снизу вверх — шахта, наработка за окно — доля времени в % (лента), этапы цикла — сброс, засыпка, прокрутка по кругу. Результат берёт сценарий и пишет в ПЛК. Зоны из РАЗНЫХ камер объединяйте в сценарии выше.</p>';
   return `<div class="md-groups"><h3 class="md-h md-h--row md-h--sec"><button type="button" class="md-add" data-md="g" data-f="add" title="Добавить вычисление" aria-label="Добавить вычисление">+</button>Вычисления <span class="md-dim">считают окна одной камеры; результат берёт сценарий</span></h3>${list}<div id="mdGrpEd">${MD.editGrp ? mdGroupEditorHtml() : ''}</div></div>`;
 }
 
@@ -1735,15 +1735,15 @@ function mdGroupEditorHtml() {
   return `<div class="md-card md-ge" id="mdGe">
     ${mdField('Камера', `<select id="geCam"${e.gid ? ' disabled' : ''}>${mdSel(camOpts, cam.id)}</select>`)}
     ${mdField('Название', `<input type="text" id="geName" value="${escapeHtml(g.name)}" placeholder="Уровень шахты / Наработка" />`)}
-    ${mdField('Тип', `<select id="geType">${mdSel([['sum', 'sum — сколько зон активно'], ['monotonic', 'monotonic — уровень снизу вверх'], ['worktimer', 'worktimer — наработка за окно'], ['kiln', 'этапы печи — сброс, засыпка, прокрутка'], ['kiln_sound', 'этапы по звуку — сброс, засыпка']], g.type)}</select>`)}
-    <label class="md-gt" data-for="kiln_sound" title="На сколько звук в полосе камней (2–8 кГц) должен быть громче фона, чтобы это было событием"><span>Порог, дБ</span><input type="number" id="geSndThr" min="10" max="60" value="${g.threshold_db || 30}" /></label>
+    ${mdField('Тип', `<select id="geType">${mdSel([['sum', 'sum — сколько зон активно'], ['monotonic', 'monotonic — уровень снизу вверх'], ['worktimer', 'worktimer — наработка за окно'], ['kiln', 'этапы цикла — сброс, засыпка, прокрутка'], ['kiln_sound', 'этапы по звуку — сброс, засыпка']], g.type)}</select>`)}
+    <label class="md-gt" data-for="kiln_sound" title="На сколько звук в полосе 2–8 кГц должен быть громче фона, чтобы это было событием"><span>Порог, дБ</span><input type="number" id="geSndThr" min="10" max="60" value="${g.threshold_db || 30}" /></label>
     <div class="md-gt md-ge__zones" data-for="kiln_sound"><span>Коды в ПЛК</span>${MD_SOUND_STAGES.map(([k, t, d]) => `<label class="md-code"><span>${t}</span><input type="number" min="0" max="65535" data-snd="${k}" value="${mdKilnCode(g, k, d)}" /></label>`).join('')}</div>
     <p class="net-hint md-gt md-ge__full" data-for="kiln_sound">Слушает звук этой камеры, картинка и зоны не нужны — работает и ночью. Первое громкое событие — сброс, следующее через 8–45 с — засыпка; прокрутку по звуку не слышно. Первые 30 с слушает фон. В ПЛК пишет сценарий с этим вычислением; нет звука — пишется 0.</p>
-    <label class="md-gt" data-for="kiln" title="Насколько зона должна потемнеть после движения, чтобы это считалось сбросом (камни ушли)"><span>Потемнение, %</span><input type="number" id="geDrop" min="1" max="60" value="${g.drop_pct || 12}" /></label>
+    <label class="md-gt" data-for="kiln" title="Насколько зона должна потемнеть после движения, чтобы это считалось сбросом"><span>Потемнение, %</span><input type="number" id="geDrop" min="1" max="60" value="${g.drop_pct || 12}" /></label>
     <label class="md-gt" data-for="kiln" title="Движение после сброса дольше этого — засыпка кончилась, идёт прокрутка"><span>Засыпка до, с</span><input type="number" id="geLoad" min="3" max="120" value="${g.load_max_s || 10}" /></label>
     <label class="md-gt" data-for="kiln" title="Сколько ждать прокрутку после засыпки; не началась — ждём следующий сброс"><span>Ждать прокрутку, с</span><input type="number" id="geRot" min="5" max="600" value="${g.rot_wait_s || 60}" /></label>
     <div class="md-gt md-ge__zones" data-for="kiln"><span>Коды в ПЛК</span>${MD_KILN_STAGES.map(([k, t, d]) => `<label class="md-code"><span>${t}</span><input type="number" min="0" max="65535" data-kiln="${k}" value="${mdKilnCode(g, k, d)}" /></label>`).join('')}</div>
-    <p class="net-hint md-gt md-ge__full" data-for="kiln">Зоны — воронка печи (по движению). У зон включите признак «яркость к металлу»: по потемнению после движения виден сброс, пороги «есть / нет» для этого не нужны. В ПЛК пишет сценарий с этим вычислением; нет кадров — пишется 0.</p>
+    <p class="net-hint md-gt md-ge__full" data-for="kiln">Выберите зоны, в которых видно движение. У зон включите признак «яркость относительно фона»: по потемнению после движения виден сброс, пороги «есть / нет» для этого не нужны. В ПЛК пишет сценарий с этим вычислением; нет кадров — пишется 0.</p>
     <label class="md-gt" data-for="worktimer"><span>Окно, с</span><input type="number" id="geWin" min="1" value="${g.window_s || 60}" /></label>
     <label class="md-gt" data-for="worktimer" title="Минимум активных зон"><span>Мин. зон</span><input type="number" id="geMin" min="1" value="${g.min_active || 1}" /></label>
     <label class="md-gt" data-for="worktimer" title="100 = проценты; 1000 или 4095 — для аналогового выхода"><span>Шкала</span><input type="number" id="geScale" min="1" value="${g.scale || 100}" /></label>
@@ -1831,8 +1831,8 @@ function mdOnGroup(t) {
     if (type === 'kiln') {
       // сервис отклонит такой конфиг целиком — скажем об этом сразу, пока форма открыта
       const zs = cam.zones.filter((z) => ids.includes(z.id));
-      if (zs.some((z) => z.type !== 'motion' || z.motion === false)) { alert('Этапам печи нужны зоны с движением: в зоне должно быть включено «движение»'); return; }
-      if (!zs.some((z) => (z.fill_metric || 'off') !== 'off')) { alert('Включите хотя бы у одной зоны признак «вид окна» (лучше «яркость к металлу») — по нему виден сброс'); return; }
+      if (zs.some((z) => z.type !== 'motion' || z.motion === false)) { alert('Для этапов цикла нужны зоны с движением: в зоне должно быть включено «движение»'); return; }
+      if (!zs.some((z) => (z.fill_metric || 'off') !== 'off')) { alert('Включите хотя бы у одной зоны признак «вид окна» (лучше «яркость относительно фона») — по нему виден сброс'); return; }
       const num = (id, d) => { const v = parseFloat(mdEl(id).value); return Number.isFinite(v) ? v : d; };
       Object.assign(ng, { drop_pct: num('geDrop', 12), load_max_s: num('geLoad', 10), rot_wait_s: num('geRot', 60),
         // пустое поле — код по умолчанию, а не молчаливый ноль
@@ -1840,7 +1840,7 @@ function mdOnGroup(t) {
           const v = parseInt(x.value, 10), d = MD_KILN_STAGES.find(([k]) => k === x.dataset.kiln)[2];
           return [x.dataset.kiln, Number.isFinite(v) ? v : d];
         })) });
-      if (!old && !mdEl('geName').value.trim()) ng.name = 'Этапы печи';
+      if (!old && !mdEl('geName').value.trim()) ng.name = 'Этапы цикла';
     }
     if (type === 'kiln_sound') {
       const thr = parseFloat(mdEl('geSndThr').value);

@@ -111,7 +111,7 @@ def test_plc_code_and_group_settings():
     fake.add(1000.0, "2_vtoroj")
     v = vs.VoiceStages(url="http://v", fetch=fake)
     g = snd.group_state(GROUP, Quiet(), 1600.0, "", v, "c1")
-    assert (g["stage"], g["value"], g["stage_name"], g["bits"], g["since_s"]) == ("stall", 3, "печь не грузит", [0, 0], 600)
+    assert (g["stage"], g["value"], g["stage_name"], g["bits"], g["since_s"]) == ("stall", 3, "нет загрузки", [0, 0], 600)
     old = {**GROUP, "codes": {"wait": 0, "drop": 1, "load": 2}}
     assert snd.group_state(old, Quiet(), 1601.0, "", v, "c1")["value"] == 3, "старая настройка без кода простоя"
     fake.cam_ok = False
@@ -279,7 +279,7 @@ def test_report_lists_full_kiln_times():
     r = shift.report(ev, beats(at(6), at(20)), int(at(6) // 60), at(8), at(20), at(21))
     assert r["full"] == [round(firsts[0][0], 1)]
     text = shift.csv_text(r, "ИОП 2")
-    assert "вероятно, полная (двойной сброс), раз;1" in text and time.strftime("%H:%M:%S", time.localtime(firsts[0][0])) in text
+    assert "Повторный сброс, раз;1" in text and time.strftime("%H:%M:%S", time.localtime(firsts[0][0])) in text
 
 
 @pytest.mark.parametrize("conf,dur", [(0.60, 1.3), (1.0, 1.3), (0.60, 5.0)])

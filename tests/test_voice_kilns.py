@@ -107,7 +107,7 @@ def test_neighbor_filter_renames_when_kiln1_is_louder_on_iop():
     own = ev(IOP, 100.0, DROP, abs_db=70.0)
     echo = ev(IOP2, 101.0, DROP, abs_db=55.0)                    # на ИОП громче на 15 дБ
     out = run(j, [(103.0, own), (104.0, echo)])
-    assert classes(out, IOP2) == [(101, NEI)] and echo["info"]["was"] == DROP and "печь 1" in echo["info"]["reason"]
+    assert classes(out, IOP2) == [(101, NEI)] and echo["info"]["was"] == DROP and "источник 1" in echo["info"]["reason"]
     assert classes(out, IOP) == [(100, DROP)] and own["info"]["confirmed"] is True, "пересортированный звук подтверждает печь 1"
 
 
@@ -193,7 +193,7 @@ def test_mic_failure_when_partner_hears_kiln_but_iop_hears_nothing():
     j.tick(states(), 590.0)
     assert j.status()["kilns"]["1"]["mic_ok"] is True
     j.tick(states(), 605.0)                                     # ИОП 10 минут без единого звука при слышимой печи
-    assert j.status()["kilns"]["1"]["mic_ok"] is False and "напарник" in j.status()["kilns"]["1"]["mic_fail"]
+    assert j.status()["kilns"]["1"]["mic_ok"] is False and "второй микрофон" in j.status()["kilns"]["1"]["mic_fail"]
 
 
 def test_quiet_iop_while_kiln_stopped_is_not_a_failure():

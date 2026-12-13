@@ -124,11 +124,11 @@ def csv_text(r: dict, camera: str) -> str:
     out = io.StringIO()
     w = csv.writer(out, delimiter=";", lineterminator="\r\n")
     w.writerows([["Отчёт за смену", r["title"]], ["Камера", camera], ["Составлен", stamp(r["now"])],
-                 ["Загрузок (засыпок)", r["loads"]], ["Сбросов", r["drops"]], ["Загрузок в среднем за час", _num(r["per_hour"])],
-                 ["Обычный цикл, с", _num(r["cycle_s"])], ["Простоем считается без засыпки дольше, мин", _num(r["stall_min"])],
+                 ["Загрузок", r["loads"]], ["Сбросов", r["drops"]], ["Загрузок в среднем за час", _num(r["per_hour"])],
+                 ["Обычный цикл, с", _num(r["cycle_s"])], ["Порог простоя без загрузки, мин", _num(r["stall_min"])],
                  ["Простоев", r["stall_count"]], ["Всего минут простоя", r["stall_minutes"]], ["Минут без приёма звука", r["no_data_minutes"]],
                  ["Минут, за которые приём не отмечался (старые записи)", r["unknown_minutes"]],
-                 ["Печь, вероятно, полная (двойной сброс), раз", len(r["full"])],
+                 ["Повторный сброс, раз", len(r["full"])],
                  ["Когда", ", ".join(time.strftime("%H:%M:%S", time.localtime(t)) for t in r["full"])], [],
                  ["Начало", "Конец", "Минут", "Что это"]])
     for s in r["stalls"]:

@@ -16,7 +16,7 @@ const MV = {
 const MV_COLORS = {
   on: ['#4ade80', 'rgba(74,222,128,.20)'],
   off: ['#f87171', 'rgba(248,113,113,.16)'],
-  stand: ['#fbbf24', 'rgba(251,191,36,.16)'],      // жом есть и стоит
+  stand: ['#fbbf24', 'rgba(251,191,36,.16)'],      // материал есть и стоит
   dead: ['#9ca3af', 'rgba(156,163,175,.16)'],
 };
 
@@ -76,12 +76,12 @@ function mvZoneMode(st, zoneLive) {
 const mvBadgeZone = (cam, z) => (z.type || 'motion') === 'motion' && z.motion !== false && !z.invert
   && !(cam.groups || []).some((q) => q.type === 'kiln' && q.zones.includes(z.id));
 
-// что в окне → [цвет, слово]. Слово «жом» и «пусто» — только когда «вид окна» с порогами это определяет (state); иначе в окне может быть и сок: «идёт» / «стоит»
+// что в окне → [цвет, слово]. Состояние «пусто» — только когда «вид окна» с порогами это определяет (state); иначе в окне может быть и сок: «идёт» / «стоит»
 function mvBadgeState(st, lz) {
   if (mvZoneMode(st, lz) === 'dead') return ['dead', 'нет данных'];
   if (lz.state == null) return lz.bit === 1 ? ['on', 'идёт'] : ['off', 'стоит'];
-  if (lz.state === 2) return ['on', 'жом идёт'];
-  if (lz.state === 1) return ['stand', 'жом стоит'];
+  if (lz.state === 2) return ['on', 'идёт'];
+  if (lz.state === 1) return ['stand', 'стоит'];
   return ['off', 'пусто'];
 }
 
@@ -422,7 +422,7 @@ function initClarityRename() {
     e.preventDefault();
     e.stopPropagation();
     if (mvReadOnly()) return;
-    const name = prompt('Название сборника', hit.z.name);
+    const name = prompt('Название участка', hit.z.name);
     if (name === null || !name.trim()) return;
     mdEdit(() => { hit.z.name = name.trim(); }, true);
   });

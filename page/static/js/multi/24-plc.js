@@ -48,7 +48,7 @@ function pbValues() {
       if (g.type !== 'mirror' && !g.out) {
         if (!pbHasScenario(c.id, 'group', g.id)) {
           add({ key: 'new:' + c.id + '/g:' + g.id, type: g.type === 'level' ? 'level' : 'group', box: {}, field: 'out', name: g.name, kinds: ['holding'],
-            sub: c.name + ' · ' + (g.type === 'level' ? 'уровень' : mdIsKilnType(g.type) ? 'этапы печи' : 'вычисление'), make: () => pbNewScenario(c.id, 'group', g.id, g.name, 'sum') });
+            sub: c.name + ' · ' + (g.type === 'level' ? 'уровень' : mdIsKilnType(g.type) ? 'этапы цикла' : 'вычисление'), make: () => pbNewScenario(c.id, 'group', g.id, g.name, 'sum') });
         }
         return;
       }
@@ -258,7 +258,7 @@ function pbRedraw() { MD.key = ''; renderMotionDock(); }
 function pbRename(span) {
   const m = pbPlc(Number(span.dataset.plc));
   if (!m || span.querySelector('input')) return;
-  span.innerHTML = `<input type="text" maxlength="30" value="${escapeHtml(m.name || '')}" placeholder="например, Диффузия" />`;
+  span.innerHTML = `<input type="text" maxlength="30" value="${escapeHtml(m.name || '')}" placeholder="например, Участок 1" />`;
   const i = span.firstChild;
   let done = false;
   const finish = (save) => {

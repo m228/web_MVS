@@ -1,13 +1,13 @@
 // Лента по клеткам (зона type=belt, motion_service/motion_belt.py): разметка по четырём углам, карточка зоны, клетки на картинке.
-// Состояние клетки в живых данных: x выключена, 0 пусто, 1 жом стоит, 2 жом идёт.
+// Состояние клетки в живых данных: x выключена, 0 пусто, 1 стоит, 2 идёт.
 
-const BL_VALUES = [['bit', 'жом идёт 0/1'], ['state', 'состояние 0/1/2'], ['fill', 'занято, %'], ['present', 'жом есть 0/1'], ['stop', 'лента не движется 0/1']];
-const BL_VALUE_HELP = 'Что писать в регистр:\n• жом идёт — 1, когда жом есть и движется\n• состояние — 0 пусто, 1 жом стоит, 2 идёт\n• занято — доля клеток с жомом, 0–100\n• жом есть — 1, когда занято не меньше порога\n• лента не движется — 1, когда камера жива, а движения жома нет дольше заданного времени. Пустая лента тоже считается: по картинке пустую идущую и пустую стоящую не различить';
-const BL_AGG = [['fill', 'по наполнению'], ['majority', 'пока жом идёт']];
-const BL_AGG_HELP = '• по наполнению — секунда весит долю занятых клеток: пол ленты свободно всю минуту — 30 с. Лента не движется — 0\n• пока жом идёт — секунда целиком, если горит «жом идёт», сколько бы клеток ни было занято';
+const BL_VALUES = [['bit', 'идёт 0/1'], ['state', 'состояние 0/1/2'], ['fill', 'занято, %'], ['present', 'есть 0/1'], ['stop', 'лента не движется 0/1']];
+const BL_VALUE_HELP = 'Что писать в регистр:\n• идёт — 1, когда материал есть и движется\n• состояние — 0 пусто, 1 стоит, 2 идёт\n• занято — доля клеток с материалом, 0–100\n• есть — 1, когда занято не меньше порога\n• лента не движется — 1, когда камера жива, а движения материала нет дольше заданного времени. Пустая лента тоже считается: по картинке пустую идущую и пустую стоящую не различить';
+const BL_AGG = [['fill', 'по наполнению'], ['majority', 'пока идёт']];
+const BL_AGG_HELP = '• по наполнению — секунда весит долю занятых клеток: пол ленты свободно всю минуту — 30 с. Лента не движется — 0\n• пока идёт — секунда целиком, если горит «идёт», сколько бы клеток ни было занято';
 const BL_WHITE = [['auto', 'в темноте и в ч/б'], ['always', 'всегда'], ['never', 'никогда']];
 const BL_CELL = { 1: 'rgba(250,204,21,.38)', 2: 'rgba(74,222,128,.40)', x: 'rgba(0,0,0,.45)' };
-const BL_STATE = [['e', 'пусто'], ['p', 'жом стоит'], ['m', 'жом идёт']];
+const BL_STATE = [['e', 'пусто'], ['p', 'стоит'], ['m', 'идёт']];
 // значения по умолчанию для полей, которых у только что размеченной зоны ещё нет (их проставит сервис)
 const BL_DEF = { cols: 12, rows: 16, fill_on_pct: 10, move_on_pct: 5, stop_s: 10, cell_flow: 0.3, smooth: 5, frames_to_on: 3, frames_to_off: 4, grain_thr: 4.5, white_mode: 'auto', white: 140, white_ir: 112, dark_level: 80 };
 const blVal = (z, f) => (z[f] == null ? BL_DEF[f] : z[f]);
@@ -102,16 +102,16 @@ function blCardHtml(cam, z, i) {
     <div class="md-zr__det md-zr__det--belt">
       <div class="md-zr__col">
         ${row('название', `<input type="text" ${a} data-f="name" value="${escapeHtml(z.name)}" title="${escapeHtml(z.id)}" />`)}
-        ${row('жом есть от, %', num('fill_on_pct', 'min="0.1" max="100" step="1"'), 'Занято не меньше этой доли клеток — «жом есть», меньше — «нет»')}
-        ${row('идёт от, %', num('move_on_pct', 'min="0.1" max="100" step="1"'), 'Клеток с движущимся жомом не меньше этой доли — «жом идёт»')}
-        ${row('стоит через, с', num('stop_s', 'min="0" max="3600" step="1"'), 'Через столько секунд без движения жома выставляется «лента не движется»')}
+        ${row('есть от, %', num('fill_on_pct', 'min="0.1" max="100" step="1"'), 'Занято не меньше этой доли клеток — «есть», меньше — «нет»')}
+        ${row('идёт от, %', num('move_on_pct', 'min="0.1" max="100" step="1"'), 'Клеток с движущимся материалом не меньше этой доли — «идёт»')}
+        ${row('стоит через, с', num('stop_s', 'min="0" max="3600" step="1"'), 'Через столько секунд без движения материала выставляется «лента не движется»')}
         ${row('в ПЛК', out)}
-        ${row('секунд в минуте', sec ? mdOutCell(sec.out, a, false, 'g', [['', 'не писать'], ['holding', 'регистр']]) : `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:addsec">считать</button>`, 'Секунды жома за последнюю минуту')}
+        ${row('секунд в минуте', sec ? mdOutCell(sec.out, a, false, 'g', [['', 'не писать'], ['holding', 'регистр']]) : `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:addsec">считать</button>`, 'Учтённые секунды за последнюю минуту')}
         ${sec ? row('секунды считать', `<select ${a} data-f="bl:agg" title="${BL_AGG_HELP}">${mdSel(BL_AGG, sec.agg === 'fill' ? 'fill' : 'majority')}</select>`, BL_AGG_HELP) : ''}
       </div>
       <div class="md-zr__col">
-        <canvas class="bl-grid" id="bl-grid-${k}" data-cam="${escapeHtml(cam.id)}" data-i="${i}" width="240" height="${Math.round(240 * Math.min(1.5, Math.max(0.5, blVal(z, 'rows') / blVal(z, 'cols'))))}" title="Клетки ленты: жёлтые — жом стоит, зелёные — идёт. Щелчок выключает клетку (блик, ролик, борт) и включает обратно"></canvas>
-        <div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="bl:base" title="Каждая клетка запомнит, как выглядит без жома. Отдельно для цветного и чёрно-белого режима камеры. Нажимать, когда лента идёт пустая">лента сейчас пустая</button>${bases.length ? `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:nobase">забыть</button>` : ''}</div>
+        <canvas class="bl-grid" id="bl-grid-${k}" data-cam="${escapeHtml(cam.id)}" data-i="${i}" width="240" height="${Math.round(240 * Math.min(1.5, Math.max(0.5, blVal(z, 'rows') / blVal(z, 'cols'))))}" title="Клетки ленты: жёлтые — стоит, зелёные — идёт. Щелчок выключает клетку (блик, ролик, борт) и включает обратно"></canvas>
+        <div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="bl:base" title="Каждая клетка запомнит, как выглядит без материала. Отдельно для цветного и чёрно-белого режима камеры. Нажимать, когда лента идёт пустая">лента сейчас пустая</button>${bases.length ? `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:nobase">забыть</button>` : ''}</div>
         <div class="md-zone__row"><span class="net-hint" id="bl-bs-${k}">${bases.length ? 'эталон пустой ленты: ' + bases.join(', ') : 'эталона пустой ленты нет — общие пороги'}</span></div>
       </div>
       <div class="md-zr__col">
@@ -119,8 +119,8 @@ function blCardHtml(cam, z, i) {
         ${row('движение клетки от', num('cell_flow', 'min="0.01" step="0.05"'), 'Оптический поток в клетке, с которого она считается движущейся')}
         ${row('сглаживание, кадров', num('smooth', 'min="1" max="100" step="1"'), 'Клетка усредняется по стольким последним кадрам. Меньше — быстрее реагирует, но сильнее мигает')}
         ${row('вкл / выкл, кадров', num('frames_to_on', 'min="1" max="1000" step="1"') + num('frames_to_off', 'min="1" max="1000" step="1"'), 'Сколько кадров подряд нужно, чтобы клетка включилась / погасла')}
-        ${row('зерно жома от', num('grain_thr', 'min="0.1" step="0.1"'), 'Перепады яркости вдоль ленты: выше — клетка зернистая, это жом')}
-        ${row('яркости верить', `<select ${a} data-f="bl:white_mode">${mdSel(BL_WHITE, blVal(z, 'white_mode'))}</select>`, 'Белая клетка на тёмной ленте — жом. Днём пустая лента бликует, поэтому по умолчанию только в темноте и в ч/б')}
+        ${row('зернистость от', num('grain_thr', 'min="0.1" step="0.1"'), 'Перепады яркости вдоль ленты: выше — клетка зернистая, клетка считается занятой')}
+        ${row('яркости верить', `<select ${a} data-f="bl:white_mode">${mdSel(BL_WHITE, blVal(z, 'white_mode'))}</select>`, 'Белая клетка на тёмной ленте считается занятой. Днём пустая лента бликует, поэтому по умолчанию только в темноте и в ч/б')}
         ${row('белое от: цвет / ч/б', num('white', 'min="0" max="255" step="1"') + num('white_ir', 'min="0" max="255" step="1"'))}
         ${row('темно, если ниже', num('dark_level', 'min="0" max="255" step="1"'), 'Медиана яркости всего кадра, ниже которой считается темно')}
         ${mdColorHtml(cam, z, a)}
@@ -175,7 +175,7 @@ function blOnZone(t, cam, z) {
 }
 
 async function blTakeBase(cam, z) {
-  if (!confirm('Лента сейчас идёт ПУСТАЯ, без жома? Клетки запомнят, как она выглядит (последние 20 секунд).')) return;
+  if (!confirm('Лента сейчас идёт ПУСТАЯ, без материала? Клетки запомнят, как она выглядит (последние 20 секунд).')) return;
   const r = await mvJson('/api/motion/belt_sample', { camera: cam.id, zone: z.id, seconds: 20 });
   if (!r || !r.lum) {
     alert('Эталон не снят: ' + ((r && (r.detail || r.error)) || 'нет ответа') + (MV.dirty ? '\nНастройки ещё сохраняются — повторите через несколько секунд.' : ''));
@@ -253,6 +253,6 @@ function blDrawChart(cam, z, d, t, ok, end) {
     const cv = mdEl(pre + cam.id + '-' + z.id);
     if (!cv) return;
     mdDrawMotionChart(cv, as, d, t, ok, end);
-    if (cv._hv) cv._hv.tip = (i) => 'занято <b>' + Math.round(d.diff[i]) + ' %</b> · ' + (d.bit[i] ? 'жом идёт' : 'не идёт');
+    if (cv._hv) cv._hv.tip = (i) => 'занято <b>' + Math.round(d.diff[i]) + ' %</b> · ' + (d.bit[i] ? 'идёт' : 'не идёт');
   });
 }

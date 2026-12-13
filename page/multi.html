@@ -88,12 +88,9 @@
             <button type="button" id="multiDisconnectBtn" class="toolbar-btn toolbar-btn--danger" disabled title="Отключиться" aria-label="Отключиться">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
             </button>
-            <button data-kip type="button" id="multiPhotoBtn" class="toolbar-btn toolbar-btn--photo" disabled title="Автосохранение фото" aria-label="Автосохранение фото">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.2"/></svg>
+            <button data-kip type="button" id="multiCaptureBtn" class="toolbar-btn toolbar-btn--photo" disabled title="Фото / Видео" aria-label="Фото / Видео" aria-controls="multiCaptureCard">
+              <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 6h3l2-2h4l2 2h3v10H2z"/><circle cx="9" cy="11" r="3"/><path d="M3 29L29 3"/><rect x="16" y="21" width="9" height="8" rx="1"/><path d="m25 23 5-3v10l-5-3"/></svg>
               <span class="mode-indicator hidden" id="multiPhotoIndicator"></span>
-            </button>
-            <button data-kip type="button" id="multiVideoBtn" class="toolbar-btn toolbar-btn--accent" disabled title="Запись видео" aria-label="Запись видео">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>
               <span class="mode-indicator hidden" id="multiVideoIndicator"></span>
             </button>
             <button data-kip type="button" id="multiOpticBtn" class="toolbar-btn toolbar-btn--neutral" disabled title="Оптика — зум и фокус камеры" aria-label="Оптика: зум и фокус">
@@ -209,24 +206,38 @@
     </main>
   </div>
 
-  <!-- popup фото (под иконкой) -->
-  <div class="card photo-card-popup" id="multiPhotoCard">
-    <h2>Автосохранение фото</h2>
-    <div class="save-row">
-      <input class="field-input save-project" type="text" id="multiPhotoProject" placeholder="Имя проекта" />
-      <input class="field-input field-input--xs" type="number" id="multiPhotoInterval" value="5" min="1" title="Интервал" />
-      <select class="field-select field-select--xs" id="multiPhotoUnit" title="Единица интервала">
-        <option value="seconds" selected>сек</option><option value="minutes">мин</option>
-      </select>
-      <select class="field-select field-select--xs" id="multiPhotoFormat" title="Формат файла">
-        <option value="png" selected>PNG</option><option value="jpg">JPG</option>
-      </select>
+  <div data-kip class="card photo-card-popup capture-panel" id="multiCaptureCard">
+    <div class="capture-columns">
+      <section>
+        <h2>Автосохранение фото</h2>
+        <input class="field-input save-project" type="text" id="multiPhotoProject" placeholder="Имя проекта" />
+        <div class="save-row">
+          <label for="multiPhotoInterval">Интервал</label>
+          <input class="field-input field-input--xs" type="number" id="multiPhotoInterval" value="5" min="1" title="Интервал" />
+          <button type="button" class="btn-secondary capture-choice" id="multiPhotoUnit" title="Единица интервала" value="seconds" data-alternate="minutes">сек</button>
+          <button type="button" class="btn-secondary capture-choice" id="multiPhotoFormat" title="Формат файла" value="png" data-alternate="jpg">PNG</button>
+        </div>
+        <div class="popup-actions">
+          <button type="button" class="btn-primary" id="multiPhotoOn">Включить</button>
+          <button type="button" class="btn-secondary" id="multiPhotoOff">Выключить</button>
+        </div>
+        <p class="record-path" id="multiPhotoSavePath" hidden></p>
+      </section>
+      <section>
+        <h2>Запись видео</h2>
+        <input class="field-input save-project" type="text" id="multiVideoProject" placeholder="Имя проекта" />
+        <div class="save-row">
+          <label for="multiVideoDuration">Длительность</label>
+          <input class="field-input field-input--xs" type="number" id="multiVideoDuration" value="10" min="1" title="Длительность" />
+          <button type="button" class="btn-secondary capture-choice" id="multiVideoUnit" title="Единица длительности" value="minutes" data-alternate="seconds">мин</button>
+        </div>
+        <div class="popup-actions">
+          <button type="button" class="btn-primary" id="multiVideoOn">Начать</button>
+          <button type="button" class="btn-secondary" id="multiVideoOff">Остановить</button>
+        </div>
+        <p class="record-path" id="multiVideoSavePath" hidden></p>
+      </section>
     </div>
-    <div class="popup-actions">
-      <button type="button" class="btn-primary" id="multiPhotoOn">Включить</button>
-      <button type="button" class="btn-secondary" id="multiPhotoOff">Выключить</button>
-    </div>
-    <p class="record-path" id="multiPhotoSavePath" hidden></p>
     <!-- суточная съёмка (day_capture.py): раз в 20 мин кадр, сутки; заново — после перестановки камеры. Только RTSP -->
     <div class="day-cap" id="multiDayCap" hidden>
       <h2>Суточная съёмка</h2>
@@ -235,23 +246,6 @@
         <button type="button" class="btn-secondary" id="multiDayCapRestart" title="Камеру переставили — снять ещё сутки: кадр раз в 20 минут, днём и ночью">Снять сутки заново</button>
       </div>
     </div>
-  </div>
-
-  <!-- popup видео (под иконкой) -->
-  <div class="card video-card-popup" id="multiVideoCard">
-    <h2>Запись видео</h2>
-    <div class="save-row">
-      <input class="field-input save-project" type="text" id="multiVideoProject" placeholder="Имя проекта" />
-      <input class="field-input field-input--xs" type="number" id="multiVideoDuration" value="10" min="1" title="Длительность" />
-      <select class="field-select field-select--xs" id="multiVideoUnit" title="Единица длительности">
-        <option value="minutes" selected>мин</option><option value="seconds">сек</option>
-      </select>
-    </div>
-    <div class="popup-actions">
-      <button type="button" class="btn-primary" id="multiVideoOn">Начать</button>
-      <button type="button" class="btn-secondary" id="multiVideoOff">Остановить</button>
-    </div>
-    <p class="record-path" id="multiVideoSavePath" hidden></p>
   </div>
 
   <!-- popup подсветки (под иконкой) -->

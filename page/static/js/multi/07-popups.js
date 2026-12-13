@@ -18,14 +18,16 @@ function openImagePopup() {
   if (multiImagePopup.isOpen()) { settingsCaps = null; refreshSettingsCaps(source.serial); }
 }
 
-let multiPhotoPopup = null;
-let multiVideoPopup = null;
-function openPhotoPopup() {
+let multiCapturePopup = null;
+function openCapturePopup() {
   const source = focusedSource();
-  if (!source || !multiPhotoPopup) return;
-  multiPhotoPopup.toggle();
-  if (multiPhotoPopup.isOpen()) {
-    showSavePath('multiPhotoSavePath', null); prefillMultiSaveSettings(source.serial, source.kind);
+  if (!source || !multiCapturePopup) return;
+  document.getElementById('multiDayCap').hidden = source.kind !== 'rtsp';
+  multiCapturePopup.toggle();
+  if (multiCapturePopup.isOpen()) {
+    showSavePath('multiPhotoSavePath', null);
+    showSavePath('multiVideoSavePath', null);
+    prefillMultiSaveSettings(source.serial, source.kind);
     refreshDayCapture(source);
   }
 }
@@ -77,13 +79,6 @@ async function restartDayCapture() {
   }
   refreshDayCapture(getSource(serial));
 }
-function openVideoPopup() {
-  const source = focusedSource();
-  if (!source || !multiVideoPopup) return;
-  multiVideoPopup.toggle();
-  if (multiVideoPopup.isOpen()) { showSavePath('multiVideoSavePath', null); prefillMultiSaveSettings(source.serial, source.kind); }
-}
-
 // изменить FPS RTSP-камеры в фокусе (перезапуск потока с новым ограничением)
 
 async function refreshSettingsCaps(serial) {

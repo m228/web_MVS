@@ -5,6 +5,7 @@
 взять неоткуда — раздел не применяется целиком. Перед загрузкой действующие настройки сохраняются копией в data\\config_backups.
 Загрузка камеры не удаляет: чего нет в файле, остаётся как было.
 """
+from data_layout import location
 import json
 import re
 import time
@@ -21,7 +22,7 @@ KIND = "maxvision-multi"
 HIDDEN = "***"
 SECTIONS = ("layout", "show", "cameras", "save", "motion")
 TITLES = {"layout": "раскладка и автостарт", "show": "режим показа", "cameras": "камеры", "save": "фото и видео", "motion": "КЗ"}
-BACKUP_DIR = DATA_DIR / "data" / "config_backups"
+BACKUP_DIR = location(DATA_DIR, "data/config_backups")
 KEEP_BACKUPS = 20
 # пароль бывает «сырым» (с @ и #): берём всё от «логин:» до последней «@» перед адресом
 _URL_PASS = re.compile(r"^(?P<head>rtsps?://[^:/@]+:)(?P<secret>.+)(?P<tail>@[^@]+)$", re.IGNORECASE)

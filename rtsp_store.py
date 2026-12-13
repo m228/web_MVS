@@ -3,6 +3,7 @@
 Хранит строки подключения добавленных вручную RTSP-камер, чтобы после
 перезапуска их не вводить заново. Ключ записи — URL подключения.
 """
+from data_layout import location
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from logger import log_event
 from paths import DATA_DIR
 
 # в каталоге пользовательских данных, чтобы база переживала обновление (см. paths.py)
-STORE = DATA_DIR / "rtsp_cameras.json"
+STORE = location(DATA_DIR, "rtsp_cameras.json")
 
 # сериализуем read-modify-write: фронт может дублировать save/remove параллельно,
 # и без лока один запрос затрёт результат другого

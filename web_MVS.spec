@@ -93,8 +93,11 @@ sc = Analysis(
     noarchive=False,
 )
 
-# общие зависимости обоих exe лежат в одном _internal\ и не дублируются
-MERGE((a, 'run', 'MaxVision'), (sc, 'selfcheck', 'SelfCheck'))
+maintenance = Analysis(['data_maintenance.py'], pathex=[], binaries=[], datas=[], hiddenimports=[])
+
+# Общие зависимости поставляются один раз в _internal.
+MERGE((a, 'run', 'MaxVision'), (sc, 'selfcheck', 'SelfCheck'),
+      (maintenance, 'data_maintenance', 'DataMaintenance'))
 
 pyz = PYZ(a.pure)
 pyz_sc = PYZ(sc.pure)
@@ -127,7 +130,15 @@ exe_sc = EXE(
     upx=False,
 )
 
+exe_maintenance = EXE(
+    PYZ(maintenance.pure), maintenance.scripts, [], exclude_binaries=True,
+    name='DataMaintenance', console=True, strip=False, upx=False,
+)
+
 coll = COLLECT(
+    exe_maintenance,
+    maintenance.binaries,
+    maintenance.datas,
     exe,
     a.binaries,
     a.datas,

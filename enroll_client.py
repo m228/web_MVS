@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+from data_layout import location
 import hashlib
 import json
 import os
@@ -30,7 +31,7 @@ from paths import BUNDLE_DIR, DATA_DIR, read_version
 # адреса приёмника по умолчанию: сеть ZeroTier «pc len» (ПК Макса), прежняя сеть angry-banan на время переезда, ретранслятор сервера Буи
 DEFAULT_SERVERS = ("http://172.29.134.237:8769", "http://11.11.11.12:8769", "http://192.168.2.198:8769")
 KEY_FILE = BUNDLE_DIR / "enroll_key.txt"
-STATE_FILE = DATA_DIR / "enroll.json"        # секрет заявки; вне каталога обновления
+STATE_FILE = location(DATA_DIR, "enroll.json")        # секрет заявки; вне каталога обновления
 PERIOD_S = 60                                # заявка раз в минуту, пока не решат
 BACKOFF_MAX_S = 300                          # нет связи ни с одним адресом — пауза растёт до 5 минут
 REJECTED_WAIT_S = 6 * 3600                   # отклонили — ещё раз спросим не раньше чем через 6 часов

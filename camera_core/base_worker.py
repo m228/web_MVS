@@ -2,6 +2,7 @@
 
 Часть бывшего camera_core.py (механический перенос, тела определений не менялись).
 """
+from data_layout import location
 from datetime import datetime
 import os
 import re
@@ -129,13 +130,13 @@ class BaseCameraWorker:
     # DATA_DIR — каталог пользовательских данных, переживающий обновление (см. paths.py)
     def photo_dir(self):
         project = self._project_tag(self.photo_project)
-        base = DATA_DIR / "dataset"
+        base = location(DATA_DIR, "dataset")
         return base / project / self._camera_tag() if project else base / self._camera_tag()
 
     # папка сохранения видео: <данные>/Videos/<проект>/<серийник>
     def video_dir(self):
         project = self._project_tag(self.video_project)
-        base = DATA_DIR / "Videos"
+        base = location(DATA_DIR, "Videos")
         return base / project / self._camera_tag() if project else base / self._camera_tag()
 
     # префикс имени файла: имя проекта, иначе прежнее значение по умолчанию

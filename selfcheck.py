@@ -18,6 +18,7 @@ rtsp_cameras.json …) на время проверки уходят во ВРЕ
 плата и ПЛК заменены встроенным мини-Modbus-сервером на 127.0.0.1, веб-слой вызывается напрямую
 через ASGI (без сети), lifespan приложения (драйвер камер, микроскоп) НЕ запускается.
 """
+from data_layout import location
 import asyncio
 import json
 import os
@@ -4101,7 +4102,7 @@ def _no_outbound():
 def _real_cfg():
     import plate_config
     cfg = json.loads(json.dumps(plate_config.DEFAULTS))
-    p = REAL_DATA_DIR / "plate_config.json"
+    p = location(REAL_DATA_DIR, "plate_config.json")
     if p.is_file():
         try:
             cfg = plate_config._deep_merge(cfg, json.loads(p.read_text(encoding="utf-8")))
@@ -4254,7 +4255,7 @@ def _hw_cv():
 def _hw_rtsp():
     from urllib.parse import urlparse
     items = []
-    p = REAL_DATA_DIR / "rtsp_cameras.json"
+    p = location(REAL_DATA_DIR, "rtsp_cameras.json")
     if p.is_file():
         try:
             items = json.loads(p.read_text(encoding="utf-8"))

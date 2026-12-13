@@ -12,6 +12,7 @@ apply_fix() выполняет исправление. Разбор вывода
 """
 from __future__ import annotations
 
+from data_layout import location
 import http.client
 import json
 import os
@@ -257,7 +258,7 @@ def collect_config() -> dict:
         return {"url": c.get("url") or "", "token": c.get("token") or "", "enabled": bool(c.get("enabled")), "system_proxy": bool(c.get("system_proxy", True))}
     except Exception:
         try:
-            c = json.loads((DATA_DIR / "monitor.json").read_text(encoding="utf-8"))
+            c = json.loads((location(DATA_DIR, "monitor.json")).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             c = {}
         return {"url": str(c.get("url") or ""), "token": str(c.get("token") or ""), "enabled": bool(c.get("enabled")), "system_proxy": bool(c.get("system_proxy", True))}

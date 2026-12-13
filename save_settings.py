@@ -4,6 +4,7 @@
 интервал/длительность, чтобы после перезапуска не вводить их заново.
 По образцу rtsp_store.py: атомарная запись, строгое чтение перед изменением.
 """
+from data_layout import location
 import json
 import os
 import threading
@@ -12,7 +13,7 @@ from logger import log_event
 from paths import DATA_DIR
 
 # в каталоге пользовательских данных, чтобы настройки пережили обновление (см. paths.py)
-STORE = DATA_DIR / "save_settings.json"
+STORE = location(DATA_DIR, "save_settings.json")
 
 # поля, которые храним на камеру.
 # photo_autostart — возобновлять ли автосохранение фото при старте приложения

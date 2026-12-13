@@ -1,7 +1,7 @@
 """Build a portable SQLite extract and selected media for one camera."""
+from data_layout import location
 import hashlib
 import json
-import os
 import re
 import sqlite3
 import tempfile
@@ -47,7 +47,7 @@ class CameraPack(data_pack.Collector):
 
     def _build(self, target, start, end, selection):
         groups, label, daily_dir = selection
-        motion = Path(os.environ.get("MOTION_DATA") or self.data_dir / "motion_service" / "data")
+        motion = location(self.data_dir, "motion_service/data")
         counts, files = {}, {}
         estimated_db = 0
         preview = target is None
@@ -108,16 +108,16 @@ class CameraPack(data_pack.Collector):
                                 refs.append(f"SELECT DISTINCT {name} FROM main.{table}")
                     if refs:
                         copy("m", "names", "id IN (" + " UNION ".join(refs) + ")")
-                if groups & {"events", "photos"} and attach(self.data_dir / "cam_events.db", "e"):
+                if groups & {"events", "photos"} and attach(location(self.data_dir, "cam_events.db"), "e"):
                     where = "cam=? AND t0<=? AND (t1 IS NULL OR t1>=?)"
                     args = (self.camera, end, start)
                     if "events" in groups:
                         copy("e", "episodes", where, args)
                     if "photos" in groups and any(row[1] == "shot" for row in db.execute("PRAGMA e.table_info(episodes)")):
-                        base = self.data_dir / "event_shots"
+                        base = location(self.data_dir, "event_shots")
                         for rel, in db.execute(f"SELECT shot FROM e.episodes WHERE {where} AND shot<>''", args):
                             add_file(base, base / rel, "event_shots")
-                if "sound" in groups and attach(self.data_dir / "voice_service/data/voice.db", "v"):
+                if "sound" in groups and attach(location(self.data_dir, "voice_service/data") / "voice.db", "v"):
                     copy("v", "events", "camera=? AND ts BETWEEN ? AND ?", (self.camera, start, end))
                 db.commit()
 

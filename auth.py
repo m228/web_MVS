@@ -11,6 +11,7 @@
   fetch без cookie) — Оператор. Это защита от случайных нажатий, не от взлома.
   Режим работы middleware: off (ничего) / log (пишет, что оператор вызвал закрытое, но пропускает) / enforce (403).
 """
+from data_layout import location
 import hashlib
 import hmac
 import json
@@ -26,7 +27,7 @@ from paths import DATA_DIR
 
 PASSWORD_SHA256 = "a1a5936d3b0f8a69fd62c91ed9990d3bd414c5e78c603e2837c65c9f46a93eb8"
 COOKIE = "mvs_auth"
-SETTINGS_PATH = DATA_DIR / "auth_settings.json"
+SETTINGS_PATH = location(DATA_DIR, "auth_settings.json")
 _DENIED_MAX = 500
 _DENIED_SAVE_S = 30                              # новые адреса пишем сразу, счётчики — не чаще раза в 30 с
 

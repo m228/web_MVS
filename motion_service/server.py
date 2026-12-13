@@ -498,7 +498,7 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     if not data_dir and (HERE.parent / ".maxvision-transfer.json").exists():
         raise RuntimeError("Незавершённое обслуживание данных MaxVision")
     default_data = (HERE.parent / "data" / "motion" if (HERE.parent / ".maxvision-data-v2").is_file()
-                    else HERE / (os.environ.get("MOTION_DATA") or "data"))
+                    else os.environ.get("MOTION_DATA") or HERE / "data")
     data_dir = Path(data_dir or default_data)
     ring = RingLog()
     logging.getLogger("motion").addHandler(ring)

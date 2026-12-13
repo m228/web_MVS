@@ -157,6 +157,9 @@ def test_motion_override_is_legacy_only(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="MOTION_DATA"):
         maintenance.migrate(tmp_path)
     monkeypatch.setenv("MOTION_DATA", "data")
+    with pytest.raises(ValueError, match="абсолютный MOTION_DATA"):
+        maintenance.migrate(tmp_path)
+    monkeypatch.setenv("MOTION_DATA", str(tmp_path / "motion_service/data"))
     maintenance.migrate(tmp_path)
     monkeypatch.setenv("MOTION_DATA", "../external")
     assert location(tmp_path, "motion_service/data") == tmp_path / "data/motion"
@@ -176,3 +179,23 @@ def test_reference_set_stays_available_after_transfer_and_restore(tmp_path, monk
     ref.unlink()
     maintenance.restore(tmp_path, backup)
     assert (model_check.ref_dir({}) / ref.name).read_bytes() == b"reference"
+
+
+@pytest.mark.parametrize("config", ['[]', '{"cv":"bad"}', '{"cv":{"boil_zip":[]}}', '{"cv":{"boil_zip":{"dir":1}}}'])
+def test_snapshot_rejects_invalid_archive_config(tmp_path, config):
+    (tmp_path / "plate_config.json").write_text(config)
+    with pytest.raises(ValueError, match="plate_config.json"):
+        maintenance.snapshot(tmp_path, tmp_path / "backups/snapshots/test")
+
+
+def test_snapshot_preserves_partial_backup(tmp_path):
+    plant(tmp_path)
+    dest = tmp_path / "backups/snapshots/test"
+    partial = dest.with_suffix(".partial")
+    partial.mkdir(parents=True)
+    evidence = partial / "saved"
+    evidence.write_bytes(b"partial")
+    with pytest.raises(FileExistsError, match="незавершённая"):
+        maintenance.snapshot(tmp_path, dest)
+    assert evidence.read_bytes() == b"partial"
+    maintenance.snapshot(tmp_path, dest.with_name("retry"))

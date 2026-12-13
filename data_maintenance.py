@@ -155,7 +155,18 @@ def snapshot(root, dest):
         raise ValueError("Сначала завершите начатый перенос или восстановление.")
     cfg = root / (MOVED["plate_config.json"] if modern else "plate_config.json")
     if cfg.is_file():
-        archive = ((json.loads(cfg.read_text("utf-8-sig")).get("cv") or {}).get("boil_zip") or {}).get("dir")
+        section = json.loads(cfg.read_text("utf-8-sig"))
+        key_path = cfg.name
+        for field in ("cv", "boil_zip", "dir"):
+            if not isinstance(section, dict):
+                raise ValueError(f"{key_path}: ожидается объект JSON")
+            section = section.get(field)
+            key_path += "." + field
+            if section is None:
+                break
+        archive = section
+        if archive is not None and not isinstance(archive, str):
+            raise ValueError(f"{key_path}: ожидается строка пути")
         if archive and Path(archive).resolve() != (root / "boil_archive").resolve():
             print("Отдельно сохраните настроенную папку архивов варок:", archive)
     if not modern:
@@ -170,7 +181,10 @@ def snapshot(root, dest):
     files = inventory(root, modern)
     if not any(x is not None for x in files.values()):
         raise ValueError("Нет данных для копирования")
-    temp.mkdir(parents=True)
+    try:
+        temp.mkdir(parents=True)
+    except FileExistsError as exc:
+        raise FileExistsError(f"Уже существует незавершённая копия {temp}. Повторите попытку позднее или выберите другую папку.") from exc
     for rel, checksum in files.items():
         p = temp / "files" / rel
         if checksum is None:
@@ -244,7 +258,10 @@ def check_components(root):
 
 def check_legacy_motion(root):
     expected = root / "motion_service/data"
-    configured = root / "motion_service" / (os.environ.get("MOTION_DATA") or "data")
+    override = os.environ.get("MOTION_DATA")
+    if override and not Path(override).is_absolute():
+        raise ValueError("Для обслуживания укажите абсолютный MOTION_DATA с учётом рабочего каталога службы.")
+    configured = Path(override) if override else expected
     if configured.resolve() != expected.resolve():
         raise ValueError(f"Данные Motion вынесены через MOTION_DATA в {configured}. Сохраните их отдельно.")
 

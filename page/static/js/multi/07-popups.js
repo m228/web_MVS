@@ -35,7 +35,8 @@ function openCapturePopup() {
 // ---------- суточная съёмка RTSP-камеры (day_capture.py) в окне «Фото» ----------
 function dayCaptureText(st) {
   if (st.state === 'running') {
-    const h = Math.floor((st.left_s || 0) / 3600), m = Math.round(((st.left_s || 0) % 3600) / 60);
+    const minutes = Math.round((st.left_s || 0) / 60);
+    const h = Math.floor(minutes / 60), m = minutes % 60;
     return `Идёт: ${st.count} кадр. · до конца ${h ? h + ' ч ' : ''}${m} мин`;
   }
   if (st.state === 'waiting') return 'Ждёт первого кадра';

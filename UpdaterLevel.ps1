@@ -28,11 +28,18 @@ function Invoke-WithRetry([scriptblock]$Action, [int]$Tries = 3) {
   }
 }
 
+$core = Join-Path $dir 'update.ps1'
+$shared = -not $ZipPath -and (Test-Path -LiteralPath $core) -and (Get-Command $core).Parameters.ContainsKey('DownloadService')
 $tmp = $null
 if ($ZipPath) {
   if (-not (Test-Path -LiteralPath $ZipPath)) { throw "Zip not found: $ZipPath" }
   $zip = (Resolve-Path -LiteralPath $ZipPath).Path
   Write-Host "=== Update Level: unpacking local file $zip ===" -ForegroundColor Cyan
+} elseif ($shared) {
+  $tmp = Join-Path $env:TEMP ('maxvision-level-' + [Guid]::NewGuid().ToString('N') + '.zip')
+  & $core -NoElevate -Root $dir -DownloadService level -ArchiveOut $tmp
+  if ($LASTEXITCODE -ne 0) { throw 'Could not download the release archive' }
+  $zip = $tmp
 } else {
   Write-Host '=== Update Level: fetching latest level service from GitHub ===' -ForegroundColor Cyan
   $rel = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers $h -UseBasicParsing }

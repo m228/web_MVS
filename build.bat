@@ -15,6 +15,7 @@ if not exist ".venv\Scripts\activate.bat" (
     exit /b 1
 )
 call ".venv\Scripts\activate.bat"
+set "PATH=%~dp0.venv\Scripts;%PATH%"
 
 ".venv\Scripts\python.exe" -c "import sys; from pathlib import Path; from importlib.metadata import version; cfg = dict(line.split(' = ', 1) for line in (Path(sys.prefix) / 'pyvenv.cfg').read_text(encoding='utf-8').splitlines() if ' = ' in line); sys.exit(0 if sys.version_info[:3] == (3, 12, 0) and cfg.get('include-system-site-packages', '').lower() == 'false' and version('pyinstaller') == '6.22.3' and version('pyinstaller-hooks-contrib') == '2026.10' and version('opencv-python') == '4.13.0.92' else 1)" || (
     echo [build] STOP: expected isolated Python 3.12.0, OpenCV 4.13.0.92, PyInstaller 6.22.3 and hooks 2026.10.
@@ -22,12 +23,12 @@ call ".venv\Scripts\activate.bat"
 )
 
 if not exist "dist" mkdir "dist"
+python scripts\stage_release.py "." --begin-build || (echo [build] STOP: build requires a clean source checkout & exit /b 1)
 rem leftovers of an earlier build must not reach the release
 del /q "dist\*.zip" "dist\components.json" "dist\release_files.txt" "dist\release_notes.txt" "dist\plan.cmd" "dist\prev_components.json" >nul 2>&1
 
-rem what changed: compare component versions with the manifest of the latest release (fetched via gh; no manifest = build everything)
-gh release download --pattern components.json --output "dist\prev_components.json" --clobber >nul 2>&1
-if not exist "dist\prev_components.json" echo [build] WARNING: previous release manifest NOT fetched (gh missing, not logged in, no network?) - building EVERYTHING, change checks skipped.
+rem Preserve version comparisons even when one release host is unavailable.
+python scripts\make_manifest.py --fetch-prev "dist\prev_components.json" || (echo [build] STOP: both previous manifests unavailable & exit /b 1)
 python scripts\make_manifest.py --plan "dist\plan.cmd" --prev "dist\prev_components.json" || (echo [build] PLAN FAILED & exit /b 1)
 call "dist\plan.cmd"
 set /p REL=<RELEASE
@@ -36,10 +37,6 @@ if "%BUILD_main%"=="0" (
     echo [build] Main app %VER_main% is unchanged - PyInstaller build and main archive skipped.
     goto services
 )
-
-rem enrollment key for monitoring auto-registration: same key as the receiver (monitor_server\data\server.json); kept out of git
-if exist "monitor_server\data\server.json" powershell -NoProfile -Command "try { $k = (Get-Content 'monitor_server\data\server.json' -Raw -Encoding UTF8 | ConvertFrom-Json).enroll_key; if ($k) { [IO.File]::WriteAllText('enroll_key.txt', $k.Trim()) } } catch { }"
-if exist "enroll_key.txt" (echo [build] enroll_key.txt found: auto-registration will work in this build) else (echo [build] WARNING: no enroll_key.txt - this build will NOT auto-register on the monitor. Start the receiver once, then rebuild.)
 
 echo [build] Building MaxVision %VER_main% ...
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm web_MVS.spec || (echo [build] BUILD FAILED & exit /b 1)
@@ -98,6 +95,7 @@ rem manifest: per-component versions (+ tag/asset: which release holds each arch
 python scripts\make_manifest.py --dist dist --prev "dist\prev_components.json" || (echo [build] MANIFEST CHECK FAILED & exit /b 1)
 rem unchanged components point to archives in older releases: they must still exist there (never delete releases that components.json refers to)
 python scripts\make_manifest.py --verify --dist dist || (echo [build] MANIFEST VERIFY FAILED & exit /b 1)
+python scripts\stage_release.py "." --finish-build || (echo [build] STOP: could not verify build origin and artifacts & exit /b 1)
 echo.
 echo [build] Done. Release v%REL% will publish only the changed components:
 type "dist\release_files.txt"

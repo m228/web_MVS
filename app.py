@@ -435,9 +435,21 @@ def api_update_state():
     staged — версия, уже скачанная и готовая к перезапуску; auto.restart_in_s — идёт отсчёт автоперезапуска (плашка «Отмена»)."""
     ag = auto_update.agent()
     if ag is None:
-        return {"current": read_version(), "latest": None, "staged": None, "downloading": False, "last_check": None, "error": "",
+        return {**updater.source_state(), "current": read_version(), "latest": None, "staged": None, "downloading": False, "last_check": None, "error": "",
                 "auto": {"enabled": False, "restart": False, "interval_min": None, "restart_in_s": None, "waiting_for": ""}}
-    return ag.state()
+    return {**ag.state(), **updater.source_state()}
+
+
+@app.get("/api/update/sources")
+def api_update_sources():
+    return updater.refresh_sources()
+
+
+@app.get("/api/update/sources/{source}")
+def api_update_source(source: str):
+    if source not in ("Gitea", "GitHub"):
+        raise HTTPException(status_code=404, detail="Неизвестный источник")
+    return updater.check_source(source)
 
 
 @app.get("/api/update/auto_cancel")

@@ -97,11 +97,11 @@ def test_fetch_latest_reads_tag_name(monkeypatch):
         def __exit__(self, *a):
             return False
 
-        def read(self):
+        def read(self, size=-1):
             return json.dumps({"tag_name": "v2.0.50"}).encode()
     monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=0: R())
     assert mr.fetch_latest("http://x") == "2.0.50"
-    R.read = lambda self: json.dumps({"tag_name": "nightly"}).encode()
+    R.read = lambda self, size=-1: json.dumps({"tag_name": "nightly"}).encode()
     with pytest.raises(ValueError):
         mr.fetch_latest("http://x")
 
@@ -320,3 +320,29 @@ def test_panel_shows_receiver_version_under_updated_time(tmp_path):
     store = ms.Store(tmp_path / "m.db")
     assert _api_plants(monitor_app.create_app(store, PASSWORD, "2.1.15", PANEL, watchdog=False))["version"] == "2.1.15"
     store.close()
+
+
+def test_default_release_uses_github_after_gitea_failure(monkeypatch):
+    monkeypatch.delenv("MONITOR_RELEASE_URL", raising=False)
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if url == mr.LATEST_URL:
+            raise OSError("offline")
+        return "3.0.103"
+
+    releases = mr.Releases(fetch=fetch)
+    assert releases.refresh() and releases.latest == "3.0.103"
+    assert calls == [mr.LATEST_URL, mr.GITHUB_URL]
+
+
+def test_release_monitor_rejects_drafts_and_prereleases(monkeypatch):
+    import io
+    import json
+    import pytest
+    for field in ("draft", "prerelease"):
+        data = json.dumps({"tag_name": "v99.0.0", field: True}).encode()
+        monkeypatch.setattr(mr.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(data))
+        with pytest.raises(ValueError):
+            mr.fetch_latest(mr.LATEST_URL)

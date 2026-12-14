@@ -24,6 +24,14 @@ function Invoke-WithRetry([scriptblock]$Action, [int]$Tries = 3) {
   }
 }
 
+$core = Join-Path $dir 'update.ps1'
+$shared = (Test-Path -LiteralPath $core) -and (Get-Command $core).Parameters.ContainsKey('DownloadService')
+if ($shared) {
+  $tmp = Join-Path $env:TEMP ('maxvision-cv-' + [Guid]::NewGuid().ToString('N') + '.zip')
+  & $core -NoElevate -Root $dir -DownloadService cv -ArchiveOut $tmp
+  if ($LASTEXITCODE -ne 0) { throw 'Could not download the release archive' }
+  $zip = $tmp
+} else {
 Write-Host '=== Update CV: fetching latest CV module from GitHub ===' -ForegroundColor Cyan
 $rel = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers $h -UseBasicParsing }
 # partial releases: the current archive of this component may sit in an older release; components.json of the latest release says where (tag + asset)
@@ -48,6 +56,8 @@ if (-not $asset) { throw 'No cv_service_*.zip asset in the latest release' }
 Write-Host ("Release: {0}  |  file: {1}  ({2:N1} KB)" -f $rel.tag_name, $asset.name, ($asset.size / 1KB))
 $tmp = Join-Path $env:TEMP 'cv_service_dl.zip'
 Invoke-WithRetry { Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmp -Headers $h -UseBasicParsing }
+
+}
 
 $dest = Join-Path $dir 'cv_service'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null

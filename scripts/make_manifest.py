@@ -30,6 +30,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVICES = {"cv": "cv_service", "video": "video_service", "motion": "motion_service", "level": "level_service", "voice": "voice_service"}
@@ -195,18 +196,83 @@ def check_against_prev(new: dict, prev) -> list:
 
 def gh_release_assets(tag: str) -> set:
     """Имена файлов релиза tag (gh release view). Бросает RuntimeError, если релиз не открылся."""
-    p = subprocess.run(["gh", "release", "view", tag, "--json", "assets", "--jq", ".assets[].name"],
+    p = subprocess.run(["gh", "release", "view", tag, "-R", "m228/web_MVS", "--json", "assets", "--jq", ".assets[].name"],
                        capture_output=True, text=True, encoding="utf-8", timeout=120)
     if p.returncode != 0:
         raise RuntimeError((p.stderr or p.stdout or "gh вернул ошибку").strip())
     return set(p.stdout.split())
 
 
+def gateway_json(path):
+    with urlopen(Request("https://176.108.253.66/updates/" + path,
+                         headers={"User-Agent": "MaxVision-build"}), timeout=12) as response:
+        return json.load(response)
+
+
+def release_assets(tag):
+    if not re.fullmatch(r"v\d+(?:\.\d+){1,3}", tag):
+        raise ValueError(f"Invalid component tag {tag}")
+    try:
+        release = gateway_json("releases/tags/" + tag)
+        if release.get("tag_name") != tag or release.get("draft") or release.get("prerelease"):
+            raise ValueError("unexpected Gitea release")
+        return {asset["name"] for asset in release["assets"]}
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"[manifest] Gitea {tag}: {exc}; trying GitHub")
+        return gh_release_assets(tag)
+
+
+def fetch_previous(target):
+    for source in ("Gitea", "GitHub"):
+        try:
+            if source == "Gitea":
+                release = gateway_json("releases/latest")
+                tag = release["tag_name"]
+                if release.get("draft") or release.get("prerelease") or not re.fullmatch(r"v\d+(?:\.\d+){1,3}", tag):
+                    raise ValueError("unexpected release metadata")
+                previous = gateway_json(f"assets/{tag}/components.json")
+            else:
+                gh = ["gh", "release"]
+                tag = subprocess.check_output(gh + ["view", "-R", "m228/web_MVS", "--json", "tagName", "--jq", ".tagName"],
+                                              text=True, timeout=60).strip()
+                previous = json.loads(subprocess.check_output(gh + ["download", tag, "-R", "m228/web_MVS", "-p",
+                                                                    "components.json", "-O", "-"], timeout=90))
+            if ("v" + previous["release"] != tag or not isinstance(previous["components"], dict)
+                    or not all(k in previous["components"] for k in ("main", *SERVICES))):
+                raise ValueError("incomplete or mismatched component manifest")
+            Path(target).write_text(json.dumps(previous, ensure_ascii=False), encoding="utf-8")
+            print(f"[manifest] Previous {tag}: {source}")
+            return True
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"[manifest] {source}: previous manifest unavailable ({exc})")
+    return False
+
+
+def change_notes(previous, root):
+    if not previous or not (root / ".git").exists():
+        return ""
+    tag = "v" + previous["release"]
+    if not re.fullmatch(r"v\d+(?:\.\d+){1,3}", tag):
+        raise ValueError("Invalid previous release tag")
+    subjects = subprocess.check_output(["git", "-C", str(root), "log", "--first-parent", "--format=%s%x1f%b%x1e", tag+"..HEAD"],
+                                       text=True, encoding="utf-8", timeout=60)
+    notes = []
+    for record in subjects.split("\x1e"):
+        if not record.strip():
+            continue
+        title, _, body = record.strip().partition("\x1f")
+        pr = re.match(r"Merge pull request #(\d+)", title)
+        if pr and body.strip():
+            title = body.strip().splitlines()[0] + " (#" + pr.group(1) + ")"
+        notes.append("- " + title)
+    return "\n".join(notes)
+
+
 def verify_carried(manifest: dict, publish: list, lister=None) -> list:
     """Каждый компонент, чей архив лежит в прошлом релизе, обязан там быть: клиенты берут его по (tag, asset) из манифеста.
     Нет в релизе, релиз удалён или у записи нет tag/asset — ошибка (иначе неверная запись переезжала бы из манифеста в манифест)."""
     errs, cache = [], {}
-    lister = lister or gh_release_assets
+    lister = lister or release_assets
     for key, c in manifest["components"].items():
         tag, asset = c.get("tag"), c.get("asset")
         if asset in publish:
@@ -229,12 +295,15 @@ def verify_carried(manifest: dict, publish: list, lister=None) -> list:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--fetch-prev", metavar="PATH", help="сохранить проверенный манифест с Gitea или GitHub")
     ap.add_argument("--write-versions", action="store_true")
     ap.add_argument("--plan", default="")
     ap.add_argument("--verify", action="store_true", help="проверить по GitHub, что архивы не менявшихся компонентов лежат там, куда ссылается манифест")
     ap.add_argument("--dist", default=str(ROOT / "dist"))
     ap.add_argument("--prev", default="")
     a = ap.parse_args(argv)
+    if a.fetch_prev:
+        return 0 if fetch_previous(a.fetch_prev) else 1
     if a.write_versions:
         write_service_versions(ROOT)
         return 0
@@ -246,7 +315,7 @@ def main(argv=None) -> int:
         for e in errs:
             print("[manifest] STOP: " + e)
         if not errs:
-            print("[manifest] архивы не менявшихся компонентов на месте (GitHub)")
+            print("[manifest] архивы не менявшихся компонентов на месте")
         return 1 if errs else 0
     prev = None
     if a.prev and Path(a.prev).is_file():
@@ -280,7 +349,11 @@ def main(argv=None) -> int:
     out = dist / "components.json"
     out.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     (dist / "release_files.txt").write_text("\n".join(["dist\\" + n for n in publish] + ["dist\\components.json"]) + "\n", encoding="utf-8")
-    (dist / "release_notes.txt").write_text(release_notes(manifest, publish), encoding="utf-8")
+    notes = release_notes(manifest, publish)
+    changes = change_notes(prev, ROOT)
+    if changes:
+        notes += "\n" + changes + "\n"
+    (dist / "release_notes.txt").write_text(notes, encoding="utf-8")
     print("[manifest] %s: release %s, " % (out.name, manifest["release"]) +
           ", ".join("%s %s" % (k, v["version"]) for k, v in manifest["components"].items()))
     print("[manifest] выкладываем: " + ", ".join(publish))

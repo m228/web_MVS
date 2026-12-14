@@ -1,8 +1,4 @@
-"""monitor_release — какая версия web_MVS последняя на GitHub: чтобы панель и бот сообщали «завод на старой версии».
-
-Раз в час спрашиваем у GitHub последний релиз. Нет связи или GitHub не ответил — прошлое значение остаётся, а если его не было, метки нет
-(версию не додумываем). Адрес можно заменить переменной MONITOR_RELEASE_URL; пустое значение отключает проверку.
-"""
+"""Последний релиз MaxVision для панели мониторинга и бота."""
 from __future__ import annotations
 
 import json
@@ -16,7 +12,8 @@ from typing import Callable, Optional
 
 log = logging.getLogger("monitor.release")
 
-LATEST_URL = "https://api.github.com/repos/m228/web_MVS/releases/latest"
+LATEST_URL = "https://176.108.253.66/updates/releases/latest"
+GITHUB_URL = "https://api.github.com/repos/m228/web_MVS/releases/latest"
 REFRESH_S = 3600
 RETRY_S = 600
 HTTP_TIMEOUT_S = 10
@@ -39,7 +36,13 @@ def fetch_latest(url: str) -> str:
     """Номер последнего релиза без «v». Через системный прокси, как и остальные внешние запросы приёмника."""
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "web_MVS-monitor"})
     with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as r:
-        tag = str(json.loads(r.read().decode("utf-8")).get("tag_name") or "")
+        payload = r.read(2_000_001)
+    if len(payload) > 2_000_000:
+        raise ValueError("слишком большой ответ сервера релизов")
+    release = json.loads(payload)
+    if release.get("draft") or release.get("prerelease"):
+        raise ValueError("сервер вернул предварительный выпуск")
+    tag = str(release.get("tag_name") or "")
     ver = parse_version(tag)
     if ver is None:
         raise ValueError("у релиза необычный тег: %r" % tag[:40])
@@ -50,6 +53,7 @@ class Releases:
     def __init__(self, url: Optional[str] = None, fetch: Optional[Callable[[str], str]] = None, clock: Callable[[], float] = time.time):
         env = os.environ.get("MONITOR_RELEASE_URL")
         self.url = url if url is not None else (LATEST_URL if env is None else env)
+        self.urls = (LATEST_URL, GITHUB_URL) if url is None and env is None else (self.url,)
         self.fetch, self.clock = fetch or fetch_latest, clock
         self.latest: Optional[str] = None
         self.checked_t: Optional[float] = None
@@ -58,16 +62,17 @@ class Releases:
         self._thread: Optional[threading.Thread] = None
 
     def refresh(self) -> bool:
-        """Один запрос. True — номер получен."""
+        """True, если один из настроенных источников сообщил версию."""
         if not self.url:
             return False
-        try:
-            self.latest = self.fetch(self.url)
-            self.checked_t, self.error = self.clock(), ""
-            return True
-        except Exception as e:
-            self.error = "%s: %s" % (type(e).__name__, e)
-            return False
+        for address in self.urls:
+            try:
+                self.latest = self.fetch(address)
+                self.checked_t, self.error = self.clock(), ""
+                return True
+            except Exception as exc:
+                self.error = "%s: %s" % (type(exc).__name__, exc)
+        return False
 
     def start(self) -> None:
         if self._thread is None and self.url:
@@ -82,6 +87,6 @@ class Releases:
         while not self._stop.is_set():
             ok = self.refresh()
             if not ok and not warned:
-                log.warning("не удалось узнать последнюю версию на GitHub (%s); метки «старая версия» пока не будет", self.error)
+                log.warning("не удалось узнать последнюю версию (%s)", self.error)
             warned = not ok
             self._stop.wait(REFRESH_S if ok else RETRY_S)

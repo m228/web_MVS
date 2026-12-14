@@ -339,7 +339,7 @@ function renderMotionDock() {
 }
 
 // «Оператор»: поля и кнопки правки зон остаются на виду (значения видно), но не нажимаются; просмотр (окно статистики, раскрытие строк, графики) работает
-const MD_RO_VIEW = '[data-md="vis"],[data-md="shloss"],[data-f="view"],[data-f="ggcolors"]';
+const MD_RO_VIEW = '[data-md="vis"],[data-md="shloss"],[data-f="view"],[data-f="ggcolors"],[data-f="bl:nextzone"],[data-f="bl:expandzone"]';
 function mdLockBody(body) {
   body.querySelectorAll('[data-md],#mdGe input,#mdGe select,#mdGe textarea,#mdGe button').forEach((c) => {
     if (c.matches(MD_RO_VIEW) || !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(c.tagName)) return;
@@ -2423,7 +2423,10 @@ function initMotionDock() {
     MD.openAll = e.target.checked;
     try { localStorage.setItem(MD_OPEN_KEY, MD.openAll ? '1' : '0'); } catch (err) { /* не критично */ }
     MD.open = {};
-    body.querySelectorAll('.md-zr').forEach((r) => r.classList.toggle('is-open', MD.openAll));
+    body.querySelectorAll('.md-zr').forEach((r) => {
+      r.classList.toggle('is-open', MD.openAll);
+      r.querySelector('.grid-gauge-expand')?.setAttribute('aria-expanded', String(MD.openAll));
+    });
     if (MD.openAll) mdDrawTrends();
   });
   body?.addEventListener('wheel', mdOnWheel, { passive: false });

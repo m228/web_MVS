@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -143,3 +144,31 @@ def test_service_sources(tmp_path, case):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_process_selection_is_limited_to_installation(tmp_path):
+    root = tmp_path / "MaxVision"
+    other = tmp_path / "MaxVision-copy"
+    processes = []
+    try:
+        for folder in (root, other):
+            folder.mkdir()
+            for name in ("MaxVision.exe", "web_MVS.exe"):
+                exe = folder / name
+                shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/cmd.exe", exe)
+                processes.append(subprocess.Popen([str(exe), "/d", "/q", "/k"], stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW))
+        assert all(proc.poll() is None for proc in processes)
+        # Inspect the exact set Stop-App would stop, without terminating any application.
+        source = (ROOT / "update.ps1").read_text("utf-8-sig")
+        functions = source[source.index("$ExeNames = @("):source.index("function Stop-App")]
+        script = tmp_path / "selection.ps1"
+        script.write_text("param($Root)\n" + functions + "\nGet-AppProcess | ForEach-Object { $_.Id }",
+                          encoding="utf-8-sig")
+        result = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), str(root)],
+                                check=True, capture_output=True, timeout=30)
+        assert set(map(int, result.stdout.split())) == {proc.pid for proc in processes[:2]}
+    finally:
+        for proc in processes:
+            proc.kill()
+            proc.communicate(timeout=10)

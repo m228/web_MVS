@@ -282,9 +282,9 @@ function Get-AppExe([string]$root) {
 }
 
 function Get-AppProcess {
-    # web_MVS — как раньше, все; MaxVision — только из папки установки (так может называться и чужая программа)
-    @(Get-Process -Name 'web_MVS' -ErrorAction SilentlyContinue)
-    @(Get-Process -Name 'MaxVision' -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) })
+    $paths = @($ExeNames | ForEach-Object { Join-Path $Root $_ })
+    Get-Process -Name 'MaxVision','web_MVS' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path -iin $paths }
 }
 
 function Stop-App {

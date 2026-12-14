@@ -52,7 +52,9 @@ function blPaintCells(ctx, quad, cols, rows, cells, line) {
   }
 }
 
-const blText = (lz) => (!lz ? '' : BL_STATE[lz.state || 0][1] + ' · занято ' + Math.round(lz.fill_pct || 0) + ' %');
+const BL_GLASS_DEFAULT = ['#805311','#b3a493','#231a19'];
+const glassText = g => g.juice_only ? "Сок до верхней отметки или выше" : g.foam_only ? "Всё стекло в пене" : (g.juice == null ? "Сок —" : "Сок " + g.juice + "%") + (g.surface == null || g.surface === g.juice ? "" : (g.juice == null ? " · край пустоты " : " · верх пены ") + g.surface + "%");
+const blText = (lz) => (!lz ? '' : lz.glass ? glassText(lz.glass) : BL_STATE[lz.state || 0][1] + ' · занято ' + Math.round(lz.fill_pct || 0) + ' %');
 
 // плитка камеры
 function drawBeltOnTile(ctx, z, cam, g, lz, st, problem) {
@@ -61,12 +63,20 @@ function drawBeltOnTile(ctx, z, cam, g, lz, st, problem) {
   const live = lz && !problem && lz.cells;
   const off = new Set(z.off_cells || []);
   const cells = live ? lz.cells : Array.from({ length: cols * rows }, (_, i) => (off.has(i) ? 'x' : '0')).join('');
-  blPaintCells(ctx, pts, cols, rows, z.outline ? cells.replace(/x/g, '0') : cells, null);
+  if (!z.glass_colors) blPaintCells(ctx, pts, cols, rows, z.outline ? cells.replace(/x/g, '0') : cells, null);
   const q = blOrder(pts);
   ctx.strokeStyle = MV_COLORS[mvZoneMode(st, lz)][0];
   ctx.lineWidth = 2; ctx.beginPath();
   q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
   ctx.closePath(); ctx.stroke();
+  if (live && lz.glass) {
+    const at = blProject(q);
+    for (const [level, color] of [[lz.glass.surface, '#69dcff'], [lz.glass.juice, '#ffc65c']]) {
+      if (level == null) continue;
+      const v = 1 - level / 100;
+      ctx.strokeStyle = color; ctx.beginPath(); ctx.moveTo(...at(0, v)); ctx.lineTo(...at(1, v)); ctx.stroke();
+    }
+  }
   const label = z.name + (lz && !problem ? '  ' + blText(lz) : '');
   ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(label, q[0][0] + 4, q[0][1] + 15);
   ctx.fillStyle = '#fff'; ctx.fillText(label, q[0][0] + 4, q[0][1] + 15); ctx.lineWidth = 2;
@@ -95,8 +105,8 @@ function blCardHtml(cam, z, i) {
     <div class="md-zr__head" data-zt="${k}" title="Нажмите, чтобы раскрыть настройки ленты">
       <span class="md-zr__bar"></span>
       <div class="md-zr__nm"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span></div>
-      <div class="md-zr__gz">${z.color ? mdColorGlHtml(k) : ''}<div class="md-gl"><span>занято</span><i id="md-gm-${k}"></i><em id="md-zv-${k}">–</em></div>${sec ? `<div class="md-gl"><span>с/мин</span><i id="bl-sg-${k}"></i><em id="bl-sv-${k}">–</em></div>` : ''}</div>
-      <div class="md-zone__chart"><canvas id="md-ch-${k}" data-mini="1" height="40"></canvas></div>
+      <div class="md-zr__gz" ${z.glass_colors ? 'style="display:none"' : ''}>${z.color ? mdColorGlHtml(k) : ''}<div class="md-gl"><span>занято</span><i id="md-gm-${k}"></i><em id="md-zv-${k}">–</em></div>${sec ? `<div class="md-gl"><span>с/мин</span><i id="bl-sg-${k}"></i><em id="bl-sv-${k}">–</em></div>` : ''}</div>
+      <div class="md-zone__chart" ${z.glass_colors ? 'style="display:none"' : ''}><canvas id="md-ch-${k}" data-mini="1" height="40"></canvas></div>
       <span class="md-zr__chev">⌄</span>
     </div>
     <div class="md-zr__det md-zr__det--belt">
@@ -105,11 +115,13 @@ function blCardHtml(cam, z, i) {
         ${row('есть от, %', num('fill_on_pct', 'min="0.1" max="100" step="1"'), 'Занято не меньше этой доли клеток — «есть», меньше — «нет»')}
         ${row('идёт от, %', num('move_on_pct', 'min="0.1" max="100" step="1"'), 'Клеток с движущимся материалом не меньше этой доли — «идёт»')}
         ${row('стоит через, с', num('stop_s', 'min="0" max="3600" step="1"'), 'Через столько секунд без движения материала выставляется «лента не движется»')}
-        ${row('в ПЛК', out)}
+        ${z.glass_colors ? '' : row('в ПЛК', out)}
         ${row('секунд в минуте', sec ? mdOutCell(sec.out, a, false, 'g', [['', 'не писать'], ['holding', 'регистр']]) : `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:addsec">считать</button>`, 'Учтённые секунды за последнюю минуту')}
         ${sec ? row('секунды считать', `<select ${a} data-f="bl:agg" title="${BL_AGG_HELP}">${mdSel(BL_AGG, sec.agg === 'fill' ? 'fill' : 'majority')}</select>`, BL_AGG_HELP) : ''}
       </div>
       <div class="md-zr__col">
+        ${row('Уровнемер', `<select ${a} data-f="bl:glass"><option value="">выкл</option><option value="1" ${z.glass_colors ? 'selected' : ''}>по сетке</option></select>`)}
+        ${z.glass_colors ? ['Сок','Пена','Пустота'].map((name,j)=>row(name,`<input type="color" ${a} data-f="bl:glass${j}" value="${escapeHtml(z.glass_colors[j])}">${window.EyeDropper ? `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:pick${j}">пипетка</button>` : ''}`)).join('') : ''}
         <canvas class="bl-grid" id="bl-grid-${k}" data-cam="${escapeHtml(cam.id)}" data-i="${i}" width="240" height="${Math.round(240 * Math.min(1.5, Math.max(0.5, blVal(z, 'rows') / blVal(z, 'cols'))))}" title="Клетки ленты: жёлтые — стоит, зелёные — идёт. Щелчок выключает клетку (блик, ролик, борт) и включает обратно"></canvas>
         <div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="bl:base" title="Каждая клетка запомнит, как выглядит без материала. Отдельно для цветного и чёрно-белого режима камеры. Нажимать, когда лента идёт пустая">лента сейчас пустая</button>${bases.length ? `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:nobase">забыть</button>` : ''}</div>
         <div class="md-zone__row"><span class="net-hint" id="bl-bs-${k}">${bases.length ? 'эталон пустой ленты: ' + bases.join(', ') : 'эталона пустой ленты нет — общие пороги'}</span></div>
@@ -124,9 +136,9 @@ function blCardHtml(cam, z, i) {
         ${row('белое от: цвет / ч/б', num('white', 'min="0" max="255" step="1"') + num('white_ir', 'min="0" max="255" step="1"'))}
         ${row('темно, если ниже', num('dark_level', 'min="0" max="255" step="1"'), 'Медиана яркости всего кадра, ниже которой считается темно')}
         ${mdColorHtml(cam, z, a)}
-        <div class="md-zr__del"><button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить зону">удалить ленту</button></div>
+        <div class="md-zr__del"><button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить зону">${z.glass_colors ? 'удалить уровнемер' : 'удалить ленту'}</button></div>
       </div>
-      <div class="md-zr__charts">${mdBigChartHtml('motion', 'md-mch-' + k, 'занято, %')}${z.color ? mdBigChartHtml('fill', 'md-cch-' + k, 'цвет, %') : ''}</div>
+      <div class="md-zr__charts" ${z.glass_colors ? 'style="display:none"' : ''}>${mdBigChartHtml('motion', 'md-mch-' + k, 'занято, %')}${z.color ? mdBigChartHtml('fill', 'md-cch-' + k, 'цвет, %') : ''}</div>
     </div>
   </div>`;
 }
@@ -155,6 +167,17 @@ function blOnZone(t, cam, z) {
   }
   if (!f.startsWith('bl:')) return false;
   const key = f.slice(3);
+  if (key === 'glass' && t.value && z.out) { t.value = ''; alert('Сначала отключите выход ленты в ПЛК.'); return true; }
+  if (key === 'glass') { mdEdit(() => { if (t.value) z.glass_colors = BL_GLASS_DEFAULT.slice(); else delete z.glass_colors; }, true); return true; }
+  if (/^pick[012]$/.test(key)) {
+    const index = Number(key.slice(-1));
+    new EyeDropper().open().then(({sRGBHex}) => {
+      const current = mvCam(cam.id)?.zones.find(item => item.id === z.id);
+      if (current?.glass_colors) mdEdit(() => { current.glass_colors[index] = sRGBHex; }, false);
+    }).catch(error => { if (error.name !== 'AbortError') log.warn('Пипетка: ' + error.message); });
+    return true;
+  }
+  if (/^glass[012]$/.test(key)) { mdEdit(() => { z.glass_colors[Number(key.slice(-1))] = t.value; }, false); return true; }
   if (key === 'addsec') { mdEdit(() => blAddSeconds(cam, z), true); return true; }
   if (key === 'agg') { const g = blSecGroup(cam, z); if (g) mdEdit(() => { g.agg = t.value; }, false); return true; }
   if (key === 'base') { blTakeBase(cam, z); return true; }
@@ -208,7 +231,7 @@ function blPaintLive(cam, z, lz, alive) {
   row.dataset.st = st;
   mdPaintColor(k, z, lz, alive);
   const pill = mdEl('md-zp-' + k);
-  if (pill) pill.textContent = txt;
+  if (pill) pill.textContent = alive && lz.glass ? glassText(lz.glass) : txt;
   const val = mdEl('md-zv-' + k);
   if (val) val.textContent = alive ? Math.round(lz.fill_pct) + ' %' : '–';
   const thr = blVal(z, 'fill_on_pct');

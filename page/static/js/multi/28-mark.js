@@ -603,7 +603,7 @@ function mkClick(e) {
     if ((m.shape === 'circle' || m.shape === 'rect') && m.pts.length === 2) m.closed = !!mkContour(m.shape, m.pts) || (m.pts.pop(), false);
     if (m.shape === 'quad' && m.pts.length === 4) { m.closed = true; m.pts = blOrder(m.pts); }
   } else {
-    if (m.gauge && (m.gk === 'tube' || m.ruler) && !m.edit && (m.gs || 'rect') === 'rect' && m.pts.length >= 2) return;     // прямоугольник — ровно два клика
+    if (m.gauge && (m.gk === 'tube' || m.gk === 'grid' || m.ruler) && !m.edit && (m.gs || 'rect') === 'rect' && m.pts.length >= 2) return;     // прямоугольник — ровно два клика
     m.pts.push(p);
     if (m.gauge) ggMarkClicked(m);
   }

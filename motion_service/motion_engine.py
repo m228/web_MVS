@@ -1243,8 +1243,16 @@ def _norm_belt(z: dict, zid: str, where: str) -> dict:
             outline = [[float(p[0]), float(p[1])] for p in outline]
         except Exception:
             raise ValueError("%s: точки контура должны быть парами [x, y]" % where)
+    colors = z.get("glass_colors")
+    if colors and z.get("out"):
+        raise ValueError(where + ": grid gauge cannot use belt outputs")
+    if colors and (not isinstance(colors, list) or len(colors) != 3 or
+                   any(not isinstance(v, str) or len(v) != 7 or v[0] != "#" or
+                       any(c not in "0123456789abcdefABCDEF" for c in v[1:]) for v in colors)):
+        raise ValueError(where + ": invalid glass colors")
     return {
         **({"outline": outline} if outline else {}),
+        **({"glass_colors": colors} if colors else {}),
         **_color_cfg(z, where),
         **_shape_cfg(z),
         "id": zid, "name": str(z.get("name") or zid), "enabled": bool(z.get("enabled", True)), "type": "belt",
@@ -3049,7 +3057,7 @@ class CameraEngine:
         flow = round(c.flow, 4) if c and alive else 0.0
         return {"id": zc["id"], "name": zc["name"], "type": "belt", "metric": "flow", "enabled": zc["enabled"],
                 **self._color_state(zc, c.color if c else None, alive),
-                "bit": int(bits.get(zc["id"], 0)) if alive else 0, "flow": flow, "diff": info["fill_pct"], "value": info["move_pct"],
+                "bit": int(bits.get(zc["id"], 0)) if alive else 0, "flow": flow, "diff": info["fill_pct"], "value": info.get("glass", {}).get("juice") if zc.get("glass_colors") else info["move_pct"],
                 "on": zc["move_on_pct"], "off": zc["move_on_pct"] * motion_belt.OFF_RATIO, **info}
 
     def belt_sample(self, zone_id: str, seconds: float) -> Optional[dict]:

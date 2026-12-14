@@ -82,6 +82,56 @@ def draw_cells(img: np.ndarray, quad, cells: str, cols: int, rows: int) -> None:
     cv2.addWeighted(layer, 0.4, img, 0.6, 0, img)
 
 
+def glass_reading(classes, enabled, nonempty):
+    """Trace down each window from its first visible cell. Detached dark spots do not count."""
+    rows, cols = classes.shape
+    edges = [[], []]  # material surface and juice surface
+    valid_cols = enabled.sum(axis=0) >= 3
+    groups = np.cumsum(valid_cols & ~np.r_[False, valid_cols[:-1]])
+    juice_only = foam_only = 0
+    visible = 0
+    for x in range(cols):
+        ys = np.flatnonzero(enabled[:, x])
+        if len(ys) < 3:
+            continue
+        visible += 1
+        labels = classes[ys, x]
+        juice_only += int(np.all(labels == 0))
+        if np.all(labels == 1):
+            foam_only += 1
+        if labels[0] != 2:
+            continue
+        for j in range(1, len(ys)):
+            if ys[j] != ys[j - 1] + 1:
+                break
+            if labels[j - 1] == 2 and nonempty[ys[j], x]:
+                edges[0].append((x, int(ys[j])))
+            if labels[j] < 0:
+                break
+            if labels[j] == 0:
+                edges[1].append((x, int(ys[j])))
+                break
+            if labels[j] == 2 and labels[j - 1] != 2:
+                break
+
+    def consensus(points):
+        # Adjacent columns in one opening provide only one vote.
+        by_opening = {}
+        for x, y in points:
+            by_opening.setdefault(groups[x], []).append(y)
+        heights = [float(np.median(v)) for v in by_opening.values()]
+        if not heights:
+            return None
+        best = min(heights, key=lambda h: (-sum(abs(h-v)<=1 for v in heights), abs(h-np.median(heights))))
+        agree = [v for v in heights if abs(v-best)<=1]
+        return round(100*(1-float(np.median(agree))/rows), 1) if len(agree)>=2 else None
+
+    surface, juice = map(consensus, edges)
+    return {"surface": surface, "juice": juice if surface is not None and juice is not None and juice <= surface else None,
+            "juice_only": int(groups[-1]) >= 2 and juice_only == visible,
+            "foam_only": int(groups[-1]) >= 2 and foam_only == visible}
+
+
 class _Bits:
     """Гистерезис с «несколько кадров подряд» сразу для всех клеток."""
 
@@ -130,6 +180,8 @@ class BeltRT:
         self.reset()
 
     def reset(self):
+        self.glass_hist = deque(maxlen=7)
+        self.glass = {}
         self.hist: deque = deque(maxlen=int(self.cfg.get("smooth", 5)))
         self.raw: deque = deque(maxlen=600)        # (время, режим, яркость, зерно) — для эталона пустой ленты
         self.pulp = _Bits(self.n)
@@ -196,6 +248,21 @@ class BeltRT:
         self.raw.append((now, self.mode, lum, grain))
         self.enabled = self.inside.copy()
         self.enabled[[i for i in c.get("off_cells", []) if 0 <= i < self.n]] = False
+        if c.get("glass_colors") and frame is not None and frame.ndim == 3:
+            patch = cv2.warpPerspective(frame, self.matrix, self.size)
+            rgb = np.stack([cell_median(patch[..., k], self.cols, self.rows) for k in (2, 1, 0)], axis=1)
+            self.glass_hist.append(rgb)
+            samples = np.array([list(bytes.fromhex(value[1:])) for value in c["glass_colors"]], np.float32)
+            dist = np.linalg.norm(np.median(self.glass_hist, axis=0)[:, None] - samples, axis=2)
+            labels = dist.argmin(axis=1)
+            ordered = np.sort(dist, axis=1)
+            labels[(ordered[:, 0] > 65) | (ordered[:, 1] - ordered[:, 0] < 8)] = -1
+            shape = (self.rows, self.cols)
+            self.glass = glass_reading(labels.reshape(shape), self.enabled.reshape(shape),
+                                       (dist[:, 2] > 65).reshape(shape) | np.isin(labels.reshape(shape), [0, 1])) if len(self.glass_hist) >= 5 else {}
+        else:
+            self.glass_hist.clear()
+            self.glass = {}
         if self.hist.maxlen != c["smooth"]:
             self.hist = deque(self.hist, maxlen=c["smooth"])
         if self.hist and self.hist[-1][3] != self.mode:       # камера переключила цвет ↔ ч/б: прежние кадры в среднее не идут
@@ -239,7 +306,8 @@ class BeltRT:
     def info(self, alive: bool) -> dict:
         live = alive and self.ready
         present = int(live and self.present_bit)
-        return {"fill_pct": round(self.fill_pct, 1) if live else 0.0, "move_pct": round(self.move_pct, 1) if live else 0.0,
+        return {**({"glass": self.glass if live else {}} if self.cfg.get("glass_colors") else {}),
+                "fill_pct": round(self.fill_pct, 1) if live else 0.0, "move_pct": round(self.move_pct, 1) if live else 0.0,
                 "fill": present, "state": (2 if self.bit and live else present),
                 "stop": self.stop if live else 0, "cols": self.cols, "rows": self.rows, "mode": self.mode, "white": bool(self.white),
                 "base": bool((self.cfg.get("base") or {}).get(self.mode)),

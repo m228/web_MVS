@@ -659,6 +659,7 @@ function ggMarkError(m, text) { m.error = { text, pts: m.pts.length, ruler: !!m.
 function ggMarkHint(m) {
   if (m.error && m.error.pts === m.pts.length && m.error.ruler === !!m.ruler) return m.error.text;
   m.error = null;
+  if (m.gk === 'grid') return 'Обведите шкалу двумя точками по диагонали. После сохранения выберите рабочие клетки и цвета в карточке уровнемера.';
   const again = m.replace ? 'Разметка заново: цвета, настройки и сценарий останутся. ' : '';
   const how = (m.gs || 'rect') === 'poly' && !m.edit ? 'Ломаная: кликайте по точкам, нужно от трёх (наклонную колонку лучше обвести четырьмя). ПКМ — убрать точку.' : 'Прямоугольник: два клика по диагонали (форма — переключателем выше). ПКМ — убрать точку.';
   if (m.gk === 'tube') return again + 'Обведите шкалу колонки от 0 до 100 %: края разметки и есть начало и конец шкалы. ' + how + ' Enter — готово.';
@@ -743,6 +744,7 @@ function ggPaintMark(g, u, m, sx, sy) {
     const dir = m.gk === 'tube' ? m.dir : 'up';
     const pts = shape.length === 4 ? ggQuad(shape, dir) : shape;
     ggPath(g, pts.map(at)); g.fill(); g.stroke();
+    if (m.gk === 'grid' && pts.length === 4) blPaintCells(g, pts.map(at), 12, 16, null, 'rgba(255,255,255,.45)');
     if (m.gk === 'tube' || !m.ruler) ends(ggFrame(shape, dir));
     g.strokeStyle = m.ruler ? '#fbbf24' : '#38bdf8';
   }
@@ -751,6 +753,7 @@ function ggPaintMark(g, u, m, sx, sy) {
 }
 
 function ggMarkSave(m, cam, fw, fh) {
+  if (m.gk === 'grid' && m.pts.length !== 2) return;
   if (m.pts.length < ((m.gs || 'rect') === 'poly' && !m.edit ? 3 : 2) || (m.gk === 'gate' && !m.ruler)) return;
   const shape = ggShape(m.pts);
   const dir = m.gk === 'tube' ? m.dir : 'up';
@@ -765,7 +768,7 @@ function ggMarkSave(m, cam, fw, fh) {
     cam.frame_size = fs;
     const sc = (p) => [Math.round(p[0] * fs[0] / fw), Math.round(p[1] * fs[1] / fh)];
     const pts = (shape.length === 4 ? ggQuad(shape, dir) : shape).map(sc);
-    const geo = m.gk === 'tube' ? { points: pts, direction: dir } : { ruler: ggQuad(m.ruler.map(sc), 'up'), points: pts };
+    const geo = m.gk === 'grid' ? { points: blOrder(pts) } : m.gk === 'tube' ? { points: pts, direction: dir } : { ruler: ggQuad(m.ruler.map(sc), 'up'), points: pts };
     const old = m.replace && cam.zones.find((z) => z.id === m.replace);
     if (old) { Object.assign(old, geo, { enabled: true }); if (old.cut) old.cut = null; return; }   // новая разметка стрелки — это и есть настоящая линейка
     const used = (id) => cam.zones.some((z) => z.id === id) || (cam.groups || []).some((q) => q.id === id);
@@ -774,7 +777,7 @@ function ggMarkSave(m, cam, fw, fh) {
     let k = cam.zones.filter(ggIs).length + 1;
     while (cam.zones.some((z) => z.name === 'Уровнемер ' + k)) k += 1;
     const base = { id: m.gk + n, name: 'Уровнемер ' + k, enabled: true, type: m.gk, metric: 'flow', on: 0, off: 0, invert: false, track_flow: false, out: null, smooth: 5, hold_s: GG_HOLD_DEF };
-    const own = m.gk === 'tube'
+    const own = m.gk === 'grid' ? { type: 'belt', cols: 12, rows: 16, off_cells: [], glass_colors: BL_GLASS_DEFAULT.slice() } : m.gk === 'tube'
       ? { fill_colors: [], empty_colors: [], tol: GG_TOL_DEF, min_quality: GG_QUALITY_DEF }
       : { flip: false, min_area: 200, red_hsv: GG_RED_DEF.slice(), red_more: [], red_not: [] };
     cam.zones.push(Object.assign(base, own, geo));

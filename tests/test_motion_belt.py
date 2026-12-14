@@ -282,3 +282,16 @@ def test_scenario_signals():
     assert ms.source_bits(src, states, "pulp") == [1]
     assert ms.source_bits(src, states, "state") == [1]
     assert ms.source_bits(src, states, "move") == [0]
+
+@pytest.mark.parametrize("layer,expected", [(0, 62.5), (1, 37.5), (-1, None)])
+def test_glass_two_openings(layer, expected):
+    labels = np.zeros((8, 6), int)
+    labels[:3] = 2
+    labels[3:5] = layer
+    mask = np.ones_like(labels, bool)
+    mask[:, 2:4] = False
+    result = mb.glass_reading(labels, mask, labels != 2)
+    assert result["surface"] == 62.5
+    assert result["juice"] == expected
+    mask[:, 4:] = False
+    assert mb.glass_reading(labels, mask, labels != 2)["surface"] is None

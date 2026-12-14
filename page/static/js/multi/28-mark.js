@@ -112,7 +112,7 @@ function openMarkModal(kind, opts) {                      // opts: { camera, rep
 function mdMarkSetKind(kind) {
   const m = MD.mark;
   const rods = kind === 'rods', glass = kind === 'glass', juice = kind === 'juice', gauge = kind === 'gauge', zone = kind === 'zone';
-  Object.assign(m, { kind, pts: [], cursor: null, closed: false, rods, glass, juice, gauge, ruler: null, polys: [], edit: null, drag: null, pip: false,   // тот же объект: загрузка кадра держит на него ссылку
+  Object.assign(m, { kind, offCells: new Set(), pts: [], cursor: null, closed: false, rods, glass, juice, gauge, ruler: null, polys: [], edit: null, drag: null, pip: false,   // тот же объект: загрузка кадра держит на него ссылку
     mm: new Set(['motion']), shape: 'poly', area: 'whole', sign: 'empty', empty: null, samples: [], tol: 12, radiusTouched: false, preset: null, note: '',
     live: null, liveAgain: false, moved: false, outs: {}, plcSig: null });
   if (gauge) ggMarkReset(m, m.opts);
@@ -476,7 +476,10 @@ function mdPaintMark(g, u) {
       const quad = m.shape === 'quad' || m.shape === 'rect' ? pts : mkRectPts(a, b);
       const cols = mkInt('mmBeltCols', 12), rows = mkInt('mmBeltRows', 16);
       g.save(); mkPath(g, pts, true); g.clip();
-      blPaintCells(g, quad, cols, rows, null, 'rgba(255,255,255,.55)');
+      const res = cam && MV.states[cam.id]?.result;
+      const zone = m.edit && !m.moved && res?.alive && res.zones.find(z => z.id === m.edit);
+      const liveCells = zone && zone.cols === cols && zone.rows === rows ? zone.cells : '';
+      blPaintCells(g, quad, cols, rows, mkMaskCells(m, cols, rows, liveCells), 'rgba(255,255,255,.55)');
       g.restore();
     }
     const live = m.closed && m.live && m.live.img && m.live.img.complete && m.live.img.naturalWidth ? m.live : null;
@@ -557,7 +560,7 @@ function mkDown(e) {
   const p = mdMarkPoint(e), hit = mkHit(m, p);
   if (!hit) return;
   e.preventDefault();
-  m.drag = Object.assign(hit, { from: p, pts: mkClone(m.pts), ruler: m.ruler ? mkClone(m.ruler) : null });
+  m.drag = Object.assign(hit, { from: p, screenX: e.clientX, screenY: e.clientY, pts: mkClone(m.pts), ruler: m.ruler ? mkClone(m.ruler) : null });
 }
 
 function mkMove(e) {
@@ -568,6 +571,7 @@ function mkMove(e) {
   if (!m.closed && !m.edit) m.cursor = p;
   const d = m.drag;
   if (d) {
+    if (!d.moved && m.area === 'cells' && Math.hypot(e.clientX - d.screenX, e.clientY - d.screenY) < 4) return;
     const dx = p[0] - d.from[0], dy = p[1] - d.from[1], [fw, fh] = mkFrame(m);
     const mv = (q) => [Math.max(0, Math.min(fw, Math.round(q[0] + dx))), Math.max(0, Math.min(fh, Math.round(q[1] + dy)))];
     if (d.key === 'all') { m.pts = d.pts.map(mv); if (d.ruler) m.ruler = d.ruler.map(mv); }
@@ -587,12 +591,44 @@ function mkUp() {
   mdMarkUi();
 }
 
+function mkMaskCells(m, cols, rows, liveCells) {
+  return Array.from({length: cols * rows}, (_, i) => m.offCells.has(i) ? 'x' : (liveCells && liveCells[i] === '2' ? '2' : '0')).join('');
+}
+
+function mkToggleCell(m, p) {
+  const grid = m.gauge && m.gk === 'grid' && m.pts.length === 2;
+  if (!grid && !(m.kind === 'zone' && m.area === 'cells' && m.closed)) return false;
+  const contour = grid ? ggShape(m.pts) : mkContour(m.shape, m.pts);
+  const corners = grid || ['quad','rect'].includes(m.shape) ? contour : mkRectPts(...mkBox(contour));
+  const cols = grid ? 12 : mkInt('mmBeltCols', 12), rows = grid ? 16 : mkInt('mmBeltRows', 16);
+  const at = blProject(blOrder(corners));
+  const inside = poly => {
+    let hit = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [x,y] = poly[i], [a,b] = poly[j];
+      if ((y > p[1]) !== (b > p[1]) && p[0] < (a-x)*(p[1]-y)/(b-y)+x) hit = !hit;
+    }
+    return hit;
+  };
+  if (!inside(contour)) return false;
+  for (let y=0; y<rows; y++) for (let x=0; x<cols; x++) {
+    if (!inside([at(x/cols,y/rows),at((x+1)/cols,y/rows),at((x+1)/cols,(y+1)/rows),at(x/cols,(y+1)/rows)])) continue;
+    const i = y*cols+x;
+    if (m.offCells.has(i)) m.offCells.delete(i);
+    else if (m.offCells.size < cols*rows-1) m.offCells.add(i);
+    mdDrawMark();
+    return true;
+  }
+  return false;
+}
+
 function mkClick(e) {
   const m = MD.mark;
   if (!m) return;
   if (m.justDragged) { m.justDragged = false; return; }
   const p = mdMarkPoint(e);
   if (m.pip) { mkPick(p); return; }
+  if (mkToggleCell(m, p)) return;
   if (m.edit && !(m.kind === 'zone' && !m.closed)) return;
   if (m.closed || (m.rods && m.pts.length >= 2)) return;
   if (m.kind === 'zone') {
@@ -706,7 +742,7 @@ function mkEdit(id) {
     mdEl('mmName').value = z.name;
     mdEl('mmType').value = z.type === 'presence' ? 'presence' : 'motion';
     mdEl('mmMetric').value = z.metric || 'diff';
-    if (belt) { mdEl('mmBeltCols').value = blVal(z, 'cols'); mdEl('mmBeltRows').value = blVal(z, 'rows'); }
+    if (belt) { m.offCells = new Set(z.off_cells || []); mdEl('mmBeltCols').value = blVal(z, 'cols'); mdEl('mmBeltRows').value = blVal(z, 'rows'); }
   }
   mdMarkUi();
 }
@@ -743,7 +779,7 @@ function mkBuild(m, cam) {
   if (m.area === 'cells') {
     const four = m.shape === 'quad' || m.shape === 'rect';
     const [a, b] = mkBox(poly);
-    return Object.assign({ type: 'belt', enabled: true, metric: 'flow', shape: m.shape, cols: mkInt('mmBeltCols', 12), rows: mkInt('mmBeltRows', 16), off_cells: [], base: {},
+    return Object.assign({ type: 'belt', enabled: true, metric: 'flow', shape: m.shape, cols: mkInt('mmBeltCols', 12), rows: mkInt('mmBeltRows', 16), off_cells: Array.from(m.offCells), base: {},
       points: blOrder(four ? poly : mkRectPts(a, b)), out: null }, four ? {} : { outline: poly }, color);
   }
   const metric = mdEl('mmMetric').value, type = M ? mdEl('mmType').value : 'motion';
@@ -803,6 +839,7 @@ function mkSaveZone(m, cam) {
     if (moved) { old.points = next.points; if (isBelt) { if (next.outline) old.outline = next.outline; else delete old.outline; old.off_cells = []; old.base = {}; } }
     if (isBelt) {
       if (old.cols !== next.cols || old.rows !== next.rows) Object.assign(old, { cols: next.cols, rows: next.rows, off_cells: [], base: {} });
+      old.off_cells = next.off_cells;
     } else {
       if (old.metric !== next.metric) Object.assign(old, { metric: next.metric, on: next.on, off: next.off });
       Object.assign(old, { type: next.type, invert: next.type === old.type ? old.invert : next.invert, motion: next.motion });
@@ -910,7 +947,7 @@ function mkInit() {
     else if (d.ggs) { if (m.gauge && (m.gs || 'rect') !== d.ggs) { m.gs = d.ggs; m.pts = []; m.cursor = null; mdMarkUi(); } }
     else if (d.ggk) {                                             // вид уровнемера: смена начинает разметку заново
       if (d.ggk === 'glass') mdMarkSetKind('glass');
-      else { if (!m.gauge) mdMarkSetKind('gauge'); Object.assign(m, { gk: d.ggk, gs: 'rect', pts: [], ruler: null, cursor: null, dirTouched: false, dir: 'up' }); mdMarkUi(); }
+      else { if (!m.gauge) mdMarkSetKind('gauge'); Object.assign(m, { gk: d.ggk, offCells: new Set(), gs: 'rect', pts: [], ruler: null, cursor: null, dirTouched: false, dir: 'up' }); mdMarkUi(); }
     } else if (d.mmEdit) mkEdit(d.mmEdit);
     else if (d.mmSample) { m.samples.splice(Number(d.mmSample), 1); mdMarkUi(); }
     else if (b.id === 'mmPip') { m.pip = !m.pip; mdMarkUi(); mdLoadMarkFrame(); }
@@ -930,7 +967,7 @@ function mkInit() {
     mdDrawMark();
   });
   mdEl('mmDir').addEventListener('change', (e) => { const m = MD.mark; if (!m) return; m.dir = e.target.value; m.dirTouched = true; e.target.blur(); mdMarkUi(); });
-  ['mmBeltCols', 'mmBeltRows'].forEach((id) => mdEl(id).addEventListener('input', () => mdDrawMark()));
+  ['mmBeltCols', 'mmBeltRows'].forEach((id) => mdEl(id).addEventListener('input', () => { if (MD.mark) MD.mark.offCells.clear(); mdDrawMark(); }));
   mdEl('mmUndo').addEventListener('click', mdMarkUndo);
   mdEl('mmCancel').addEventListener('click', closeMarkModal);
   mdEl('mmX').addEventListener('click', closeMarkModal);

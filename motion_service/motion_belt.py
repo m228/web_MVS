@@ -301,6 +301,8 @@ class BeltRT:
     def cells(self) -> str:
         """Клетки построчно: x выключена, 0 пусто, 1 жом стоит, 2 жом идёт."""
         v = self.pulp.state.astype(np.int8) + (self.pulp.state & self.moving.state)
+        if self.cfg.get("glass_colors"):
+            v = np.where(self.moving.state, 2, 0)
         return "".join("x" if not e else str(int(s)) for e, s in zip(self.enabled, v))
 
     def info(self, alive: bool) -> dict:

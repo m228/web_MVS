@@ -5569,3 +5569,60 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .camera-export__grid label:hover, .camera-export__grid label:focus-within { background: var(--surface-strong); }
 @container (max-width: 740px) { .camera-export__grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @container (max-width: 430px) { .camera-export__grid { grid-template-columns: 1fr; } }
+
+.md-zr.is-open .grid-gauge-settings { display:flex; flex-wrap:wrap; align-items:flex-start; gap:.75rem; }
+.grid-gauge-settings canvas.bl-grid { margin:0; width:auto; height:auto; max-width:9rem; max-height:11rem; }
+.grid-gauge-chips { display:inline-flex; flex-wrap:wrap; gap:.25rem; }
+.grid-gauge-chips .sh-dot { pointer-events:none; }
+
+.grid-gauge-head {display:flex;align-items:stretch;width:fit-content;margin:6px 0}
+.grid-gauge-head button,.grid-gauge-chips button {font:inherit;font-size:13px;min-height:32px;cursor:pointer}
+.grid-gauge-head button {background:var(--surface-strong);color:var(--text);border:1px solid var(--border-strong)}
+.grid-gauge-next {display:flex;align-items:center;gap:12px;padding:4px 12px;border-radius:7px 0 0 7px}
+.grid-gauge-expand {width:34px;border-radius:0 7px 7px 0;border-left:0!important}
+.grid-gauge.is-open .grid-gauge-expand {color:var(--accent)}
+.grid-gauge .grid-gauge-settings {padding:8px 0 12px;gap:16px;align-items:center}
+.grid-gauge-settings > div {display:grid;gap:5px}
+.grid-gauge-settings .md-zone__row {display:flex;align-items:center;gap:6px;margin:0}
+.grid-gauge-settings .md-lbl {min-width:94px;width:94px;flex:none;font-size:13px}
+.grid-gauge-settings input,.grid-gauge-settings select {box-sizing:border-box;font:inherit;font-size:13px;height:30px;padding:3px 7px;margin:0}
+.grid-gauge-settings input[type=text],.grid-gauge-settings select {width:150px}
+.grid-gauge-settings input[type=number] {width:66px;min-width:66px}
+.grid-gauge-settings .grid-gauge-chips {gap:5px}
+.grid-gauge-settings .grid-gauge-chips button {display:inline-flex;align-items:center;gap:5px;padding:4px 9px;width:auto}
+.grid-gauge-settings > div > button {justify-self:start;margin-left:100px;width:auto;white-space:nowrap}
+.grid-gauge-settings .md-x[data-f="del"] { width:auto;height:28px;padding:3px 9px;border-radius:6px; }
+.grid-gauge-next > * {pointer-events:none}
+
+.grid-gauge-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,500px),1fr));align-items:start;gap:12px;margin:10px 0}
+.grid-gauge-list .grid-gauge {width:fit-content;max-width:100%;box-sizing:border-box;border:1px solid var(--border-strong,#576477);border-radius:9px;overflow:hidden;background:var(--surface-strong)}
+.grid-gauge-list .grid-gauge.is-open {width:100%;border-color:var(--accent,#9774cc)}
+.grid-gauge-list .grid-gauge-head {margin:0;width:100%}
+.grid-gauge-list .grid-gauge-head button {border:0;border-radius:0;min-height:42px}
+.grid-gauge-list .grid-gauge-next {flex:1;justify-content:flex-start;padding:6px 14px;font-size:16px}
+.grid-gauge-list .md-zr__pill {font-size:14px;padding:3px 8px;line-height:1.2}
+.grid-gauge-list .grid-gauge-expand {width:46px;border-left:1px solid var(--border-strong)!important;font-size:0;display:grid;place-items:center}
+.grid-gauge-expand::before {content:"";width:10px;height:10px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-3px) rotate(45deg)}
+.is-open>.grid-gauge-head .grid-gauge-expand::before {transform:translateY(3px) rotate(225deg)}
+.grid-gauge-list .grid-gauge-settings {border-top:1px solid var(--border-strong);padding:12px}
+
+.grid-gauge-fold {display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows .24s ease,visibility 0s .24s}
+.grid-gauge.is-open .grid-gauge-fold {grid-template-rows:1fr;visibility:visible;transition-delay:0s}
+.grid-gauge-clip {min-height:0;overflow:hidden;contain:inline-size}
+.grid-gauge-list .grid-gauge .grid-gauge-settings {display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+.grid-gauge-list .grid-gauge {interpolate-size:allow-keywords;transition:width .24s ease,border-color .24s ease}
+.grid-gauge-expand::before {transition:transform .24s ease}
+@media (prefers-reduced-motion: reduce) {
+  .grid-gauge-list .grid-gauge,.grid-gauge-fold,.grid-gauge-expand::before {transition:none}
+}
+
+.grid-gauge-list .grid-gauge {position:relative;transition:width .48s cubic-bezier(.22,.7,.25,1)}
+.grid-gauge-list .grid-gauge.is-open {border-color:transparent}
+.grid-gauge-list .grid-gauge::after {content:"";position:absolute;inset:0;border:2px solid var(--accent,#aa85ff);border-radius:8px;pointer-events:none;z-index:1;transform-origin:var(--press-x,155px) var(--press-y,21px);transform:scale(.015);opacity:0;transition:transform .5s cubic-bezier(.22,.7,.25,1),opacity .2s}
+.grid-gauge-list .grid-gauge.is-open::after {transform:scale(1);opacity:1}
+.grid-gauge-fold {transition:grid-template-rows .48s cubic-bezier(.22,.7,.25,1),visibility 0s .48s}
+.grid-gauge .grid-gauge-settings {opacity:0;transform:translateY(-5px);transition:opacity .13s,transform .15s}
+.grid-gauge.is-open .grid-gauge-settings {opacity:1;transform:none;transition:opacity .23s ease .42s,transform .23s ease .42s}
+@media (prefers-reduced-motion:reduce) {
+ .grid-gauge-list .grid-gauge,.grid-gauge-list .grid-gauge::after,.grid-gauge .grid-gauge-settings,.grid-gauge .grid-gauge-fold {transition:none}
+}

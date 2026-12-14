@@ -339,7 +339,7 @@ function renderMotionDock() {
 }
 
 // «Оператор»: поля и кнопки правки зон остаются на виду (значения видно), но не нажимаются; просмотр (окно статистики, раскрытие строк, графики) работает
-const MD_RO_VIEW = '[data-md="vis"],[data-md="shloss"],[data-f="view"],[data-f="ggcolors"]';
+const MD_RO_VIEW = '[data-md="vis"],[data-md="shloss"],[data-f="view"],[data-f="ggcolors"],[data-f="bl:nextzone"],[data-f="bl:expandzone"]';
 function mdLockBody(body) {
   body.querySelectorAll('[data-md],#mdGe input,#mdGe select,#mdGe textarea,#mdGe button').forEach((c) => {
     if (c.matches(MD_RO_VIEW) || !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(c.tagName)) return;
@@ -778,7 +778,15 @@ function mdZonesTabHtml(mode, cam) {
     html += '<div class="md-zones">';
     cards.forEach((c) => {
       if (all) html += `<div class="md-camhead"><b>${escapeHtml(c.name)}${mdIpTag(c.url)}</b><span class="motion-dock__pill" id="md-cp-${escapeHtml(c.id)}"></span></div>`;
-      html += c.zones.map((z, i) => (z.type === 'level' || z.type === 'clarity' ? '' : mdZoneCardHtml(c, z, i))).join('');      // стёкла уровня — на вкладке «Уровень»
+      let gridCards = '';
+      for (const [i, z] of c.zones.entries()) {
+        if (z.type === 'level' || z.type === 'clarity') continue;
+        const card = mdZoneCardHtml(c, z, i);
+        if (z.type === 'belt' && z.glass_colors) { gridCards += card; continue; }
+        if (gridCards) { html += '<div class="grid-gauge-list">' + gridCards + '</div>'; gridCards = ''; }
+        html += card;
+      }
+      if (gridCards) html += '<div class="grid-gauge-list">' + gridCards + '</div>';
       if (mdSndOwnCard(c, all)) html += mdSndCardHtml(c);
       html += mdVisHtml(c);
       html += mdLevelCardHtml(c);
@@ -2415,7 +2423,10 @@ function initMotionDock() {
     MD.openAll = e.target.checked;
     try { localStorage.setItem(MD_OPEN_KEY, MD.openAll ? '1' : '0'); } catch (err) { /* не критично */ }
     MD.open = {};
-    body.querySelectorAll('.md-zr').forEach((r) => r.classList.toggle('is-open', MD.openAll));
+    body.querySelectorAll('.md-zr').forEach((r) => {
+      r.classList.toggle('is-open', MD.openAll);
+      r.querySelector('.grid-gauge-expand')?.setAttribute('aria-expanded', String(MD.openAll));
+    });
     if (MD.openAll) mdDrawTrends();
   });
   body?.addEventListener('wheel', mdOnWheel, { passive: false });

@@ -288,7 +288,7 @@ function renderMotionDock() {
   sw.checked = !!(cam && cam.enabled);
   mdEl('mdSwitchWrap').hidden = all;
   mdEl('mdClear').hidden = all || ro;
-  mdEl('mdClear').disabled = !MV.online || !cam;
+  mdEl('mdClear').disabled = !MV.online || !cam || MV.dirty;
   mdEl('mdMark').hidden = all;
   mdEl('mdRec').hidden = all;
   mdEl('mdAll').hidden = all;
@@ -791,29 +791,61 @@ function mdZonesTabHtml(mode, cam) {
 }
 
 function mdConfirmDelete(message, apply) {
-  const dialog = mdEl('mdDeleteDialog');
-  mdEl('mdDeleteText').textContent = message;
-  dialog.returnValue = '';
-  dialog.addEventListener('close', () => {
-    if (dialog.returnValue === 'delete' && MV.online && !mvReadOnly()) apply();
-  }, { once: true });
-  dialog.showModal();
+  if (MV.online && !mvReadOnly() && window.confirm(message)) apply();
 }
 
-function mdClearCamera() {
+async function mdClearCamera() {
   const { cam } = mdCamera();
-  if (!cam || !MV.online || mvReadOnly()) return;
-  mdConfirmDelete('Очистить все настройки КЗ камеры «' + cam.name + '»? Будут удалены зоны, стаканы, вычисления и их привязки к ПЛК. Параметры анализа вернутся к исходным.', () => {
-    const current = mdCamera().cam;
-    if (!current || current.id !== cam.id) return;
+  if (!cam || !MV.online || mvReadOnly() || MV.dirty) return;
+  if (!window.confirm('Очистить все данные КЗ камеры «' + cam.name + '»?')) return;
+  if (window.TRAINER) {
     mdEdit(() => {
-      const { id, name, url, enabled } = current;
-      MV.cfg.cameras[MV.cfg.cameras.indexOf(current)] = { id, name, url, enabled, zones: [], groups: [] };
+      const { id, name, url, enabled } = cam;
+      MV.cfg.cameras[MV.cfg.cameras.indexOf(cam)] = { id, name, url, enabled, zones: [], groups: [] };
       mdScDropSources((x) => x.camera === id);
-      MD.editGrp = null;
       MD.resetPending = true;
     }, true);
-  });
+    return;
+  }
+  if (!MV.canClearHistory) { alert('Для очистки истории обновите сервис движения.'); return; }
+  const dock = mdEl('motionDock');
+  dock.inert = true;
+  MV.dirty = true;
+  MD.saveLabel = 'Очищаю данные КЗ…';
+  MD.saveCls = '';
+  mdPaintSave();
+  try {
+    const request = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    const result = await mvJson('/api/motion/config', { ...MV.cfg, clear_camera_history: cam.id, request_id: request }, 'PUT');
+    if (result.cleared_camera === cam.id) {
+      MV.cfg = result.config;
+    } else {
+      // На большой базе очистка может длиться дольше тайм-аута прокси. Повторно удаление не запускаем.
+      for (;;) {
+        const health = await mvApi('/api/motion/health');
+        const status = health?.service?.clear_status?.[cam.id];
+        if (status?.request !== request || status.state === 'error') throw new Error(status?.error || result.error || 'Сервис не подтвердил очистку');
+        if (status.state === 'done') break;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      const cfg = await mvApi('/api/motion/config');
+      if (!cfg.cameras) throw new Error(cfg.error || 'Не удалось прочитать конфигурацию');
+      MV.cfg = cfg;
+    }
+    delete MV.states[cam.id];
+    MD.editGrp = null;
+    MD.saveLabel = 'Данные КЗ очищены';
+    MD.saveCls = 'is-ok';
+  } catch (e) {
+    MD.saveLabel = 'Очистка не подтверждена: ' + e.message;
+    MD.saveCls = 'is-bad';
+  } finally {
+    MV.dirty = false;
+    dock.inert = false;
+    MD.key = '';
+    renderMotionDock();
+    drawAllMotionTiles();
+  }
 }
 
 // удалить зону вместе с тем, что без неё не живёт (вычисления только по ней, её место в сценариях); спрашивает подтверждение

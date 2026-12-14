@@ -212,6 +212,18 @@ class MotionStore:
                 raise
             self._tr, self._tp, self._sd, self._st, self._rc, self._rz, self._rx = [], [], [], [], [], [], []
 
+    def clear_camera(self, camera: str) -> None:
+        with self._lock:
+            self.flush()
+            cid = self._names.get(camera)
+            if cid is None:
+                return
+            with self._c:
+                self._c.execute("DELETE FROM rec_run_x WHERE run IN (SELECT id FROM rec_run WHERE cam=?)", (cid,))
+                for table in ("trend", "tip", "sound", "stat", "rec_run", "rec", "rec_zone", "rec_x", "shot"):
+                    self._c.execute("DELETE FROM " + table + " WHERE cam=?", (cid,))
+            self._rec_last.pop(cid, None)
+
     def close(self) -> None:
         with self._lock:
             if self._closed:

@@ -44,6 +44,7 @@ async function mvRefreshConfig() {
   const h = await mvApi('/api/motion/health');
   MV.online = !!(h && h.online);
   if (!MV.online) return;
+  MV.canClearHistory = !!h.service?.clear_camera_history;
   MV.version = (h.service && h.service.version) || '';
   const cfg = await mvApi('/api/motion/config');
   if (cfg && !cfg.error && !MV.dirty) { MV.cfg = cfg; mvSyncUrls(cfg); }

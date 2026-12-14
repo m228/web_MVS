@@ -303,6 +303,7 @@ class CameraWorker(threading.Thread):
         self.plc = {"enabled": bool(self.mb.get("enable")), "ok": None, "error": ""}
         self._plc_by: dict = {}     # номер ПЛК (None — свой) → состояние записи
         self._writers: dict = {}    # номер ПЛК → поток записи в него
+        self.level_threads: list = []
         self._web: Optional[WebView] = None   # картинка для SCADA и браузера (cam["webview"]); None — выключена
 
     def _open(self, url: str, cfg: dict):
@@ -1151,8 +1152,10 @@ class CameraWorker(threading.Thread):
             return
         self._start_writers()
         for gid, lv in self.engine.levels.items():     # группы-уровни: свой поток модели на каждую (обычно одна — декантатор)
-            LevelInfer(lv, self._level_frame, self._halt, self.level_post, save_dir=self.data_dir / "level_frames",
-                       shots_dir=self.level_shots_dir(gid)).start()
+            thread = LevelInfer(lv, self._level_frame, self._halt, self.level_post, save_dir=self.data_dir / "level_frames",
+                                shots_dir=self.level_shots_dir(gid))
+            thread.start()
+            self.level_threads.append(thread)
         wv = cfg.get("webview")
         if wv and wv["enabled"]:
             self._web = WebView(self.id, wv, self._web_source, self._halt)

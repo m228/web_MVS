@@ -497,15 +497,15 @@ function ggPipOpen(camId, zoneId, which) {
   ggPipClose();
   const cam = mvCam(camId), z = cam && cam.zones.find((q) => q.id === zoneId);
   if (!z) return;
-  Object.assign(ggPip, { cam: camId, zone: zoneId, w: which === 'empty' ? 'empty' : 'fill', left: GG_PIP_EVERY, freeze: false, tint: false, loaded: false, busy: false });
+  Object.assign(ggPip, { cam: camId, zone: zoneId, w: z.glass_colors ? (/^[012]$/.test(which) ? String(which) : '0') : which === 'empty' ? 'empty' : 'fill', left: GG_PIP_EVERY, freeze: false, tint: false, loaded: false, busy: false });
   const el = document.createElement('div');
   el.className = 'sh-pipov';
   el.innerHTML = `<div class="sh-pipov__box" role="dialog" aria-label="Пипетка уровнемера">
     <div class="sh-pipov__head"><b>Пипетка · ${escapeHtml(z.name)}</b><span class="net-hint">${escapeHtml(cam.name)}</span>
-      <div class="sh-seg" data-ggw><button type="button" data-w="fill">заполнено</button><button type="button" data-w="empty">пусто</button></div>
+      <div class="sh-seg" data-ggw>${z.glass_colors ? BL_GLASS_LABELS.map((label,j) => `<button type="button" data-w="${j}">${label}</button>`).join('') : '<button type="button" data-w="fill">заполнено</button><button type="button" data-w="empty">пусто</button>'}</div>
       <span class="md-sp"></span><span class="net-hint" data-ggclock></span>
       <label class="sh-chk"><input type="checkbox" data-ggfreeze /> стоп-кадр</label>
-      <label class="sh-chk"><input type="checkbox" data-ggtint /> показать, что ловится</label>
+      <label class="sh-chk"><input type="checkbox" data-ggtint /> ${z.glass_colors ? 'сетка' : 'показать, что ловится'}</label>
       <button type="button" class="btn-secondary md-x" data-ggnow>обновить кадр</button>
       <button type="button" class="btn-secondary md-x" data-ggdone>готово</button></div>
     <div class="sh-pipov__stage"><canvas data-pipcv></canvas><canvas class="sh-pipov__tint" data-ggtc></canvas>
@@ -514,6 +514,8 @@ function ggPipOpen(camId, zoneId, which) {
     <div class="sh-pipov__foot" data-ggfoot></div></div>`;
   document.body.appendChild(el);
   ggPip.el = el;
+  ggPip.tint = !!z.glass_colors;
+  el.querySelector('[data-ggtint]').checked = ggPip.tint;
   ggPip.cv = el.querySelector('[data-pipcv]');
   ggPip.ctx = ggPip.cv.getContext('2d', { willReadFrequently: true });
   ggPip.lp = el.querySelector('[data-ggloupe] canvas');
@@ -550,6 +552,10 @@ function ggPipFoot() {
   const z = ggPipZone();
   if (!ggPip.el || !z) return;
   ggPip.el.querySelectorAll('[data-ggw] button').forEach((b) => b.classList.toggle('on', b.dataset.w === ggPip.w));
+  if (z.glass_colors) {
+    ggPip.el.querySelector('[data-ggfoot]').textContent = 'Нажмите на кадр, чтобы взять цвет «' + BL_GLASS_LABELS[ggPip.w] + '».';
+    return;
+  }
   const chips = (w) => (z[w + '_colors'] || []).map((c, i) => `<span class="sh-chip"><i class="sh-dot sh-dot--lg" style="background:${ggLabCss(c)}"></i>${GG_CLASS[w]} ${i + 1}</span>`).join('');
   ggPip.el.querySelector('[data-ggfoot]').innerHTML = (chips('fill') + chips('empty') || '<span class="net-hint">образцов пока нет</span>') +
     `<span class="net-hint">Берём цвет «${GG_CLASS[ggPip.w]}»: наведите на колонку и кликните. «Показать, что ловится» красит весь кадр, а считаются только точки внутри разметки. Убрать образец — крестиком в карточке.</span>`;
@@ -559,7 +565,7 @@ async function ggPipLoad() {
   ggPip.busy = true;
   const el = ggPip.el, msg = el.querySelector('[data-ggmsg]');
   try {
-    const r = await fetch('/api/motion/rod_mask?' + new URLSearchParams({ camera: ggPip.cam, zone: ggPip.zone, raw: '1', w: String(GG_PIP_W), t: String(Date.now()) }));
+    const r = await fetch((ggPipZone()?.glass_colors ? '/api/motion/snapshot?' : '/api/motion/rod_mask?') + new URLSearchParams({ camera: ggPip.cam, zone: ggPip.zone, raw: '1', w: String(GG_PIP_W), t: String(Date.now()) }));
     if (!r.ok) throw new Error(r.status);
     const bmp = await createImageBitmap(await r.blob());
     if (ggPip.el !== el) return;
@@ -567,6 +573,7 @@ async function ggPipLoad() {
     ggPip.ctx.drawImage(bmp, 0, 0);
     const tc = el.querySelector('[data-ggtc]');
     tc.width = bmp.width; tc.height = bmp.height;
+    ggPip.frameSize = [Number(r.headers.get('X-Frame-W')) || bmp.width, Number(r.headers.get('X-Frame-H')) || bmp.height];
     ggPip.loaded = true;
     msg.hidden = true;
     ggPipTint();
@@ -581,6 +588,14 @@ function ggPipTint() {
   const t = tc.getContext('2d');
   t.clearRect(0, 0, tc.width, tc.height);
   if (!ggPip.tint) return;
+  if (z.glass_colors) {
+    const [w,h] = mvCam(ggPip.cam).frame_size || ggPip.frameSize;
+    const quad = z.points.map(([x,y]) => [x * tc.width / w, y * tc.height / h]);
+    const cols = blVal(z,'cols'), rows = blVal(z,'rows'), off = new Set(z.off_cells || []);
+    const cells = Array.from({length: cols*rows}, (_,i) => off.has(i) ? 'x' : '0').join('');
+    blPaintCells(t, quad, cols, rows, cells, 'rgba(255,255,255,.65)');
+    return;
+  }
   const d = ggPip.ctx.getImageData(0, 0, tc.width, tc.height).data, out = t.createImageData(tc.width, tc.height), o = out.data;
   const seen = new Map();                                    // одинаковые цвета считаем один раз
   for (let i = 0; i < d.length; i += 4) {
@@ -612,13 +627,13 @@ function ggPipMove(e) {
   const lab = ggPipSample(x, y);
   if (!lab) { loupe.hidden = true; return; }
   const now = ggMatch(z, lab), ok = now === ggPip.w, N = 15, S = ggPip.lp.width;
-  const head = ok ? '✓ уже «' + GG_CLASS[now] + '»' : now ? 'сейчас это «' + GG_CLASS[now] + '»' : '＋ клик добавит';
+  const head = z.glass_colors ? BL_GLASS_LABELS[ggPip.w] : ok ? '✓ уже «' + GG_CLASS[now] + '»' : now ? 'сейчас это «' + GG_CLASS[now] + '»' : '＋ клик добавит';
   ggPip.lctx.clearRect(0, 0, S, S);
   ggPip.lctx.drawImage(ggPip.cv, x - (N >> 1), y - (N >> 1), N, N, 0, 0, S, S);
   ggPip.lctx.strokeStyle = '#fff'; ggPip.lctx.lineWidth = 1;
   ggPip.lctx.strokeRect(S / 2 - S / N * 2.5, S / 2 - S / N * 2.5, S / N * 5, S / N * 5);
   loupe.className = 'sh-loupe ' + (ok ? 'ok' : 'no');
-  loupe.querySelector('[data-ggtag]').innerHTML = `<i class="sh-dot sh-dot--lg" style="background:${ggLabCss(lab)}"></i><span><b>${head}</b><br><small>берём «${GG_CLASS[ggPip.w]}» · L ${lab[0]} a ${lab[1]} b ${lab[2]}</small></span>`;
+  loupe.querySelector('[data-ggtag]').innerHTML = `<i class="sh-dot sh-dot--lg" style="background:${ggLabCss(lab)}"></i><span><b>${head}</b><br><small>берём «${z.glass_colors ? BL_GLASS_LABELS[ggPip.w] : GG_CLASS[ggPip.w]}» · L ${lab[0]} a ${lab[1]} b ${lab[2]}</small></span>`;
   const st = ggPip.el.querySelector('.sh-pipov__stage').getBoundingClientRect();
   loupe.hidden = false;
   let lx = e.clientX - st.left + 22, ly = e.clientY - st.top + 24;
@@ -634,6 +649,12 @@ function ggPipClick(e) {
   const { x, y } = ggPipPos(e), lab = ggPipSample(x, y);
   const msg = (text) => { const f = ggPip.el && ggPip.el.querySelector('[data-ggmsg]'); if (f) { f.hidden = false; f.textContent = text; clearTimeout(ggPip.msgT); ggPip.msgT = setTimeout(() => { f.hidden = true; }, 3500); } };
   if (!lab) return;
+  if (z.glass_colors) {
+    const hex = '#' + ggLabRgb(lab).map(v => v.toString(16).padStart(2,'0')).join('');
+    mdEdit(() => { z.glass_colors[Number(ggPip.w)] = hex; }, true);
+    msg('Сохранён цвет «' + BL_GLASS_LABELS[ggPip.w] + '»');
+    return;
+  }
   const w = ggPip.w, list = z[w + '_colors'] || [], other = w === 'fill' ? 'empty' : 'fill';
   if (ggMatch(z, lab) === w) { msg('Этот цвет уже ловится как «' + GG_CLASS[w] + '»'); return; }
   if (ggDist(lab, z[other + '_colors']) < 3) { msg('Такой же цвет уже взят как «' + GG_CLASS[other] + '»: сначала уберите тот образец'); return; }
@@ -659,7 +680,7 @@ function ggMarkError(m, text) { m.error = { text, pts: m.pts.length, ruler: !!m.
 function ggMarkHint(m) {
   if (m.error && m.error.pts === m.pts.length && m.error.ruler === !!m.ruler) return m.error.text;
   m.error = null;
-  if (m.gk === 'grid') return 'Обведите шкалу двумя точками по диагонали. После сохранения выберите рабочие клетки и цвета в карточке уровнемера.';
+  if (m.gk === 'grid') return 'Обведите шкалу двумя точками по диагонали. Щёлкните по клетке, чтобы исключить её или вернуть. Затем нажмите «Готово».';
   const again = m.replace ? 'Разметка заново: цвета, настройки и сценарий останутся. ' : '';
   const how = (m.gs || 'rect') === 'poly' && !m.edit ? 'Ломаная: кликайте по точкам, нужно от трёх (наклонную колонку лучше обвести четырьмя). ПКМ — убрать точку.' : 'Прямоугольник: два клика по диагонали (форма — переключателем выше). ПКМ — убрать точку.';
   if (m.gk === 'tube') return again + 'Обведите шкалу колонки от 0 до 100 %: края разметки и есть начало и конец шкалы. ' + how + ' Enter — готово.';
@@ -744,7 +765,7 @@ function ggPaintMark(g, u, m, sx, sy) {
     const dir = m.gk === 'tube' ? m.dir : 'up';
     const pts = shape.length === 4 ? ggQuad(shape, dir) : shape;
     ggPath(g, pts.map(at)); g.fill(); g.stroke();
-    if (m.gk === 'grid' && pts.length === 4) blPaintCells(g, pts.map(at), 12, 16, null, 'rgba(255,255,255,.45)');
+    if (m.gk === 'grid' && pts.length === 4) blPaintCells(g, pts.map(at), 12, 16, mkMaskCells(m, 12, 16), 'rgba(255,255,255,.45)');
     if (m.gk === 'tube' || !m.ruler) ends(ggFrame(shape, dir));
     g.strokeStyle = m.ruler ? '#fbbf24' : '#38bdf8';
   }
@@ -777,7 +798,7 @@ function ggMarkSave(m, cam, fw, fh) {
     let k = cam.zones.filter(ggIs).length + 1;
     while (cam.zones.some((z) => z.name === 'Уровнемер ' + k)) k += 1;
     const base = { id: m.gk + n, name: 'Уровнемер ' + k, enabled: true, type: m.gk, metric: 'flow', on: 0, off: 0, invert: false, track_flow: false, out: null, smooth: 5, hold_s: GG_HOLD_DEF };
-    const own = m.gk === 'grid' ? { type: 'belt', cols: 12, rows: 16, off_cells: [], glass_colors: BL_GLASS_DEFAULT.slice() } : m.gk === 'tube'
+    const own = m.gk === 'grid' ? { type: 'belt', cols: 12, rows: 16, off_cells: Array.from(m.offCells), glass_colors: BL_GLASS_DEFAULT.slice() } : m.gk === 'tube'
       ? { fill_colors: [], empty_colors: [], tol: GG_TOL_DEF, min_quality: GG_QUALITY_DEF }
       : { flip: false, min_area: 200, red_hsv: GG_RED_DEF.slice(), red_more: [], red_not: [] };
     cam.zones.push(Object.assign(base, own, geo));

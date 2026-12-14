@@ -52,6 +52,7 @@ function blPaintCells(ctx, quad, cols, rows, cells, line) {
   }
 }
 
+const BL_GLASS_LABELS = ['Сок', 'Пена', 'Пусто'];
 const BL_GLASS_DEFAULT = ['#805311','#b3a493','#231a19'];
 const glassText = g => g.juice_only ? "Сок до верхней отметки или выше" : g.foam_only ? "Всё стекло в пене" : (g.juice == null ? "Сок —" : "Сок " + g.juice + "%") + (g.surface == null || g.surface === g.juice ? "" : (g.juice == null ? " · край пустоты " : " · верх пены ") + g.surface + "%");
 const blText = (lz) => (!lz ? '' : lz.glass ? glassText(lz.glass) : BL_STATE[lz.state || 0][1] + ' · занято ' + Math.round(lz.fill_pct || 0) + ' %');
@@ -63,7 +64,7 @@ function drawBeltOnTile(ctx, z, cam, g, lz, st, problem) {
   const live = lz && !problem && lz.cells;
   const off = new Set(z.off_cells || []);
   const cells = live ? lz.cells : Array.from({ length: cols * rows }, (_, i) => (off.has(i) ? 'x' : '0')).join('');
-  if (!z.glass_colors) blPaintCells(ctx, pts, cols, rows, z.outline ? cells.replace(/x/g, '0') : cells, null);
+  blPaintCells(ctx, pts, cols, rows, z.outline ? cells.replace(/x/g, '0') : cells, z.glass_colors ? 'rgba(255,255,255,.38)' : null);
   const q = blOrder(pts);
   ctx.strokeStyle = MV_COLORS[mvZoneMode(st, lz)][0];
   ctx.lineWidth = 2; ctx.beginPath();
@@ -98,6 +99,24 @@ function blCardHtml(cam, z, i) {
   const open = MD.openAll || MD.open[k];
   const num = (f, attrs) => mdNum(`${a} data-f="bl:${f}"`, blVal(z, f), attrs);
   const row = (label, body, title) => `<div class="md-zone__row"><span class="md-lbl"${title ? ` title="${title}"` : ''}>${label}</span>${body}</div>`;
+  if (z.glass_colors) {
+    const chips = BL_GLASS_LABELS.map((label,j) => `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:pick${j}"><i class="sh-dot" style="background:${escapeHtml(z.glass_colors[j])}"></i> ${label}</button>`).join('');
+    const others = cam.zones.filter(zone => zone.glass_colors);
+    return `<div class="md-zr grid-gauge${open ? ' is-open' : ''}" id="md-zr-${k}">
+      <div class="grid-gauge-head">
+        <button type="button" class="grid-gauge-next" ${a} data-f="bl:nextzone" title="${others.length > 1 ? 'Следующая зона' : 'Настройки зоны'}"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span></button>
+        <button type="button" class="grid-gauge-expand" ${a} data-f="bl:expandzone" aria-label="Настройки зоны" aria-expanded="${!!open}">⌄</button>
+      </div>
+      <div class="grid-gauge-fold"><div class="grid-gauge-clip"><div class="md-zr__det grid-gauge-settings">
+        <canvas class="bl-grid" id="bl-grid-${k}" data-cam="${escapeHtml(cam.id)}" data-i="${i}" width="200" height="${Math.round(200 * blVal(z,'rows') / blVal(z,'cols'))}" title="Нажмите на клетку, чтобы исключить её или вернуть"></canvas>
+        <div>${row('Название', `<input type="text" ${a} data-f="name" value="${escapeHtml(z.name)}">`)}
+          ${row('Уровнемер', `<select ${a} data-f="bl:glass"><option value="1">по сетке</option><option value="">выкл</option></select>`)}
+          ${row('Сетка', num('cols','min="2" max="40"') + ' × ' + num('rows','min="2" max="40"'))}
+          ${row('Движение от', num('cell_flow','min="0.01" step="0.05"'))}
+          ${row('Цвета', `<span class="grid-gauge-chips">${chips}</span>`)}
+          <button type="button" class="btn-secondary md-x" ${a} data-f="del">удалить уровнемер</button>
+        </div></div></div></div></div>`;
+  }
   const sec = blSecGroup(cam, z);
   const bases = Object.keys(z.base || {}).map((m) => (m === 'ir' ? 'ч/б' : 'цвет'));
   const out = mdOutCell(z.out, a) + (z.out ? `<select ${a} data-f="oval" title="${BL_VALUE_HELP}">${mdSel(BL_VALUES, z.out.value || 'bit')}</select>` : '');
@@ -121,7 +140,6 @@ function blCardHtml(cam, z, i) {
       </div>
       <div class="md-zr__col">
         ${row('Уровнемер', `<select ${a} data-f="bl:glass"><option value="">выкл</option><option value="1" ${z.glass_colors ? 'selected' : ''}>по сетке</option></select>`)}
-        ${z.glass_colors ? ['Сок','Пена','Пустота'].map((name,j)=>row(name,`<input type="color" ${a} data-f="bl:glass${j}" value="${escapeHtml(z.glass_colors[j])}">${window.EyeDropper ? `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:pick${j}">пипетка</button>` : ''}`)).join('') : ''}
         <canvas class="bl-grid" id="bl-grid-${k}" data-cam="${escapeHtml(cam.id)}" data-i="${i}" width="240" height="${Math.round(240 * Math.min(1.5, Math.max(0.5, blVal(z, 'rows') / blVal(z, 'cols'))))}" title="Клетки ленты: жёлтые — стоит, зелёные — идёт. Щелчок выключает клетку (блик, ролик, борт) и включает обратно"></canvas>
         <div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="bl:base" title="Каждая клетка запомнит, как выглядит без материала. Отдельно для цветного и чёрно-белого режима камеры. Нажимать, когда лента идёт пустая">лента сейчас пустая</button>${bases.length ? `<button type="button" class="btn-secondary md-x" ${a} data-f="bl:nobase">забыть</button>` : ''}</div>
         <div class="md-zone__row"><span class="net-hint" id="bl-bs-${k}">${bases.length ? 'эталон пустой ленты: ' + bases.join(', ') : 'эталона пустой ленты нет — общие пороги'}</span></div>
@@ -144,6 +162,13 @@ function blCardHtml(cam, z, i) {
 }
 
 // правки карточки; false — поле общее (название, удаление), им занимается mdOnZone
+// Keep the press point in card coordinates before the layout expands.
+document.addEventListener('pointerdown', e => {
+  const button = e.target.closest?.('.grid-gauge-head button');
+  if (!button) return;
+  const r = button.getBoundingClientRect();
+  button._gridPress = [e.clientX-r.left, e.clientY-r.top];
+});
 function blOnZone(t, cam, z) {
   const f = t.dataset.f;
   if (f === 'okind' || f === 'oaddr' || f === 'oval') {
@@ -167,14 +192,30 @@ function blOnZone(t, cam, z) {
   }
   if (!f.startsWith('bl:')) return false;
   const key = f.slice(3);
+  if (key === 'nextzone' || key === 'expandzone') {
+    const zones = cam.zones.filter(zone => zone.glass_colors);
+    const cycle = key === 'nextzone' && zones.length > 1;
+    const target = cycle ? zones[(zones.indexOf(z) + 1) % zones.length] : z;
+    for (const zone of cycle ? [z,target] : [target]) {
+      const id = cam.id + '-' + zone.id, row = mdEl('md-zr-' + id);
+      if (!row) continue;
+      const open = cycle ? zone === target : !row.classList.contains('is-open');
+      const trigger = cycle && open ? row.querySelector('.grid-gauge-next') : t;
+      const rect = trigger.getBoundingClientRect(), card = row.getBoundingClientRect();
+      const point = trigger._gridPress || [rect.width / 2, rect.height / 2];
+      row.style.setProperty('--press-x', (rect.left - card.left + point[0]) + 'px');
+      row.style.setProperty('--press-y', (rect.top - card.top + point[1]) + 'px');
+      row.classList.toggle('is-open',open);
+      MD.open[id] = open;
+      row.querySelector('.grid-gauge-expand').setAttribute('aria-expanded',String(open));
+      if (cycle && open) { row.scrollIntoView({block:'nearest'}); row.querySelector('.grid-gauge-next').focus({preventScroll:true}); }
+    }
+    return true;
+  }
   if (key === 'glass' && t.value && z.out) { t.value = ''; alert('Сначала отключите выход ленты в ПЛК.'); return true; }
   if (key === 'glass') { mdEdit(() => { if (t.value) z.glass_colors = BL_GLASS_DEFAULT.slice(); else delete z.glass_colors; }, true); return true; }
   if (/^pick[012]$/.test(key)) {
-    const index = Number(key.slice(-1));
-    new EyeDropper().open().then(({sRGBHex}) => {
-      const current = mvCam(cam.id)?.zones.find(item => item.id === z.id);
-      if (current?.glass_colors) mdEdit(() => { current.glass_colors[index] = sRGBHex; }, false);
-    }).catch(error => { if (error.name !== 'AbortError') log.warn('Пипетка: ' + error.message); });
+    ggPipOpen(cam.id, z.id, key.slice(-1));
     return true;
   }
   if (/^glass[012]$/.test(key)) { mdEdit(() => { z.glass_colors[Number(key.slice(-1))] = t.value; }, false); return true; }

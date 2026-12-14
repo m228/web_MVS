@@ -778,7 +778,15 @@ function mdZonesTabHtml(mode, cam) {
     html += '<div class="md-zones">';
     cards.forEach((c) => {
       if (all) html += `<div class="md-camhead"><b>${escapeHtml(c.name)}${mdIpTag(c.url)}</b><span class="motion-dock__pill" id="md-cp-${escapeHtml(c.id)}"></span></div>`;
-      html += c.zones.map((z, i) => (z.type === 'level' || z.type === 'clarity' ? '' : mdZoneCardHtml(c, z, i))).join('');      // стёкла уровня — на вкладке «Уровень»
+      let gridCards = '';
+      for (const [i, z] of c.zones.entries()) {
+        if (z.type === 'level' || z.type === 'clarity') continue;
+        const card = mdZoneCardHtml(c, z, i);
+        if (z.type === 'belt' && z.glass_colors) { gridCards += card; continue; }
+        if (gridCards) { html += '<div class="grid-gauge-list">' + gridCards + '</div>'; gridCards = ''; }
+        html += card;
+      }
+      if (gridCards) html += '<div class="grid-gauge-list">' + gridCards + '</div>';
       if (mdSndOwnCard(c, all)) html += mdSndCardHtml(c);
       html += mdVisHtml(c);
       html += mdLevelCardHtml(c);

@@ -557,6 +557,7 @@ def _download_resumable(url: str, dl_path: Path, size: int, deadline: float, max
             have = 0
         if size > 0 and have == size:
             return
+        previous_size = have
         headers = {"User-Agent": "web_MVS-update", "Accept-Encoding": "identity"}
         if have:
             headers["Range"] = "bytes=%d-" % have
@@ -565,6 +566,10 @@ def _download_resumable(url: str, dl_path: Path, size: int, deadline: float, max
                 raise TimeoutError("превышено общее время скачивания")
             req = urllib.request.Request(url, headers=headers)
             with update_http.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200 and size > 0:
+                    declared = resp.headers.get("Content-Length")
+                    if declared is not None and int(declared) != size:
+                        raise ValueError("Размер HTTP-ответа не совпадает с размером архива релиза")
                 if resp.status == 206:
                     ran = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", resp.headers.get("Content-Range", ""))
                     if not ran or int(ran[1]) != have or int(ran[2])+1 != int(ran[3]) or (size and int(ran[3]) != size):
@@ -585,7 +590,7 @@ def _download_resumable(url: str, dl_path: Path, size: int, deadline: float, max
         except (OSError, urllib.error.URLError, http.client.HTTPException) as exc:
             last = exc
         now = dl_path.stat().st_size if dl_path.exists() else 0
-        idle = 0 if now > have else idle + 1
+        idle = 0 if now > previous_size else idle + 1
         if idle >= max_idle:
             raise OSError("нет связи: %s (скачано %.1f из %.1f МБ, продолжу с этого места при повторе)" % (last, now / 1e6, size / 1e6))
         log_event("updater.download", "Связь оборвалась — докачаю с места обрыва", "warn",

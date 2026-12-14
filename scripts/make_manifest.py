@@ -222,6 +222,18 @@ def release_assets(tag):
         return gh_release_assets(tag)
 
 
+def ensure_previous_ref(root, tag):
+    """The build uses first-parent history for the notes; fetch just the missing tag before packing."""
+    if not re.fullmatch(r"v\d+(?:\.\d+){1,3}", tag):
+        raise ValueError(f"Invalid previous release tag {tag!r}")
+    git = ["git", "-C", str(root)]
+    ref = f"refs/tags/{tag}"
+    if subprocess.run(git + ["show-ref", "--verify", "--quiet", ref]).returncode != 0:
+        subprocess.run(git + ["fetch", "--no-tags", "origin", f"{ref}:{ref}"], check=True, timeout=120)
+    if subprocess.run(git + ["merge-base", "--is-ancestor", ref + "^{commit}", "HEAD"]).returncode != 0:
+        raise ValueError(f"Build checkout needs the history from {tag} through HEAD; fetch the full branch before building")
+
+
 def fetch_previous(target):
     for source in ("Gitea", "GitHub"):
         try:
@@ -303,7 +315,15 @@ def main(argv=None) -> int:
     ap.add_argument("--prev", default="")
     a = ap.parse_args(argv)
     if a.fetch_prev:
-        return 0 if fetch_previous(a.fetch_prev) else 1
+        if not fetch_previous(a.fetch_prev):
+            return 1
+        previous = json.loads(Path(a.fetch_prev).read_text(encoding="utf-8"))
+        try:
+            ensure_previous_ref(ROOT, "v" + previous["release"])
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"[manifest] STOP: previous release history unavailable: {exc}")
+            return 1
+        return 0
     if a.write_versions:
         write_service_versions(ROOT)
         return 0

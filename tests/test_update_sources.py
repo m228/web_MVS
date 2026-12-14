@@ -251,6 +251,24 @@ def test_timeout_classification_and_selection(sources,monkeypatch):
     assert result["sources"] == {"Gitea":"timeout","GitHub":"timeout"} and result["source"] is None
 
 
+@pytest.mark.parametrize("declared", [None, "4"])
+def test_short_full_response_does_not_count_as_progress(tmp_path, monkeypatch, declared):
+    class ShortResponse(io.BytesIO):
+        status = 200
+        headers = {} if declared is None else {"Content-Length": declared}
+    calls = []
+    def short_response(req, timeout):
+        calls.append(req.get_header("Range"))
+        assert len(calls) <= 1, "same short HTTP 200 must not extend the no-progress retry limit"
+        return ShortResponse(b"data")
+    partial = tmp_path / "short.dl"
+    partial.write_bytes(b"data")
+    monkeypatch.setattr(update_http, "urlopen", short_response)
+    with pytest.raises(OSError if declared is None else ValueError):
+        updater._download_resumable("https://example.invalid/a.zip", partial, 5, float("inf"), max_idle=1)
+    assert calls == ["bytes=4-"]
+
+
 def test_file_hash_list_requires_exact_contents_and_members(tmp_path):
     archive = tmp_path/"app.zip"
     name = "файл с пробелами"

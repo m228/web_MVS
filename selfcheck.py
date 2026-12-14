@@ -369,6 +369,7 @@ def _js_api_routes():
 # =====================================================================================
 
 MODULES = [
+    "camera_pack", "data_layout", "data_maintenance", "trainer_api", "trainer_micro", "trainer_pack",
     "paths", "logger", "camera_core", "camera_core.gentl_env", "camera_core.utils", "camera_core.imaging",
     "camera_core.base_worker", "camera_core.gige_worker", "camera_core.rtsp_worker", "camera_core.camera_manager",
     "sdk_gige", "camera_params", "board_guard", "dahua_control", "net_tools", "rtsp_store",

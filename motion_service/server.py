@@ -40,8 +40,10 @@ import json
 import logging
 import math
 import os
+import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -209,9 +211,13 @@ class Manager:
         """Секунда звука → data\\motion.db (пачками, как тренды). Ошибку диска ловит и пишет в журнал поток звука."""
         if self._halt.is_set():                  # база уже закрывается: не открывать её заново
             return
-        store = motion_store.store_for(self.dir)
-        store.add_sound(cid, ts, level, stage)
-        store.maybe_flush(ts)
+        with self._lock:
+            cam = next((c for c in self.cfg["cameras"] if c["id"] == cid), None)
+            if cam is None or self.sound._group(cam) is None:
+                return
+            store = motion_store.store_for(self.dir)
+            store.add_sound(cid, ts, level, stage)
+            store.maybe_flush(ts)
 
     def sound_history(self, cid: str, window: float, points: int) -> Optional[dict]:
         """Звук камеры за последние window секунд, не больше ~points точек (максимум в корзине). None — у камеры звук не слушается."""
@@ -374,6 +380,69 @@ class Manager:
                     w.start()
             return new
 
+    def clear_camera(self, cid: str) -> dict:
+        with self._lock:
+            cams = self.cfg["cameras"]
+            cam = next((c for c in cams if c["id"] == cid), None)
+            if (not cam or not engine.ID_RE.fullmatch(cid) or Path(cid).is_reserved()
+                    or any(c is not cam and c["id"].lower() == cid.lower() for c in cams)):
+                raise ValueError("Невозможно однозначно определить очищаемую камеру")
+            reset = {key: cam[key] for key in ("id", "name", "url", "enabled")}
+            new = dict(self.cfg, cameras=[reset if c is cam else c for c in cams])
+            job = self.autocal.pop(cid, None)
+            if job:
+                job.cancel()
+            worker = self.workers.pop(cid, None)
+            try:
+                if worker:
+                    worker.stop()
+                    worker.join()
+                    for thread in worker.level_threads:
+                        thread.join()
+                self._clear_camera_history(cid)
+                if cid in self.rec_cams:
+                    self.rec_cams.discard(cid)
+                    self._save_rec()
+                return self.apply(new)
+            finally:
+                if cid not in self.workers:
+                    self.apply(self.cfg, save=False)
+
+    def _clear_camera_history(self, cid: str):
+        root = self.dir.resolve()
+        edits = []
+        for parent, name in ((root / "juice_base", cid), (root / "level_shots", cid), (root, "mirror_learn_%s.json" % cid)):
+            if parent.exists() and any(p.name != name and p.name.lower() == name.lower() for p in parent.iterdir()):
+                raise ValueError("В архиве есть другой регистр имени камеры: " + cid)
+        for log_path in (root / "shots").glob("*/*/log.json"):
+            if log_path.resolve() != log_path:
+                raise OSError("Перенаправлен каталог снимков")
+            data = json.loads(log_path.read_text(encoding="utf-8"))
+            cameras = data.get("cameras") if isinstance(data, dict) else None
+            if not isinstance(cameras, dict):
+                raise ValueError("Повреждён журнал снимка " + str(log_path))
+            if any(k != cid and k.lower() == cid.lower() for k in cameras):
+                raise ValueError("В архиве снимков есть другой регистр имени камеры: " + cid)
+            if cid in cameras:
+                del cameras[cid]
+                edits.append((log_path, data))
+        for subdir in ("juice_base", "level_shots"):
+            folder = root / subdir / cid
+            if folder.exists():
+                if folder.resolve() != folder:
+                    raise OSError("Каталог камеры перенаправлен: " + str(folder))
+                shutil.rmtree(folder)
+        (root / ("mirror_learn_%s.json" % cid)).unlink(missing_ok=True)
+        for log_path, data in edits:
+            (log_path.parent / (cid + ".jpg")).unlink(missing_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=log_path.parent, delete=False) as f:
+                json.dump(data, f, ensure_ascii=False, indent=1)
+            try:
+                os.replace(f.name, log_path)
+            finally:
+                Path(f.name).unlink(missing_ok=True)
+        motion_store.store_for(root).clear_camera(cid)
+
     def record_all(self, on: bool) -> dict:
         """Запись метрик СРАЗУ по всем включённым камерам (по файлу на камеру) или остановка всех. {камера: имя файла}."""
         with self._lock:
@@ -416,7 +485,9 @@ class Manager:
             return None
         cams = {w.id: w.shot() for w in workers}
         try:
-            return motion_trends.write_shot(self.dir, ts, cams)
+            with self._lock:
+                current = {w.id: cams[w.id] for w in workers if self.workers.get(w.id) is w}
+                return motion_trends.write_shot(self.dir, ts, current) if current else None
         except (OSError, sqlite3.Error) as e:
             log.warning("снимок не записан: %s", e)
             return None
@@ -526,11 +597,14 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     app.state.mgr = mgr
     app.state.trainer = trainer
 
+    clear_status = {}
+    clear_status_lock = threading.Lock()
+
     @app.get("/health")
     def health():
         sts = [w.state() for w in mgr.workers.values()]
         alive = sum(1 for s in sts if s["result"] and s["result"]["alive"])
-        return {"ok": True, "service": "motion", "version": SERVICE_VERSION, "cameras": len(sts), "alive": alive}
+        return {"ok": True, "service": "motion", "version": SERVICE_VERSION, "clear_camera_history": True, "clear_status": dict(clear_status), "cameras": len(sts), "alive": alive}
 
     @app.get("/perf")
     def perf():
@@ -547,7 +621,30 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     @app.put("/config")
     def put_config(cfg: dict = Body(...)):
         try:
+            if "clear_camera_history" in cfg:
+                cid = cfg["clear_camera_history"]
+                request_id = cfg.get("request_id")
+                if not isinstance(request_id, str) or not engine.ID_RE.fullmatch(request_id) or not any(c["id"] == cid for c in mgr.cfg["cameras"]):
+                    raise ValueError("Неизвестная камера или запрос очистки")
+                with clear_status_lock:
+                    previous = clear_status.get(cid, {})
+                    if previous.get("state") == "running":
+                        raise HTTPException(409, "Очистка этой камеры уже выполняется")
+                    if previous.get("request") == request_id:
+                        if previous["state"] == "done":
+                            return {"cleared_camera": cid, "config": mgr.cfg}
+                        raise ValueError(previous["error"])
+                    clear_status[cid] = {"request": request_id, "state": "running"}
+                try:
+                    config = mgr.clear_camera(cid)
+                except Exception as exc:
+                    clear_status[cid] = {"request": request_id, "state": "error", "error": str(exc)}
+                    raise
+                clear_status[cid] = {"request": request_id, "state": "done"}
+                return {"cleared_camera": cid, "config": config}
             new = mgr.apply(cfg)
+        except (OSError, sqlite3.Error) as e:
+            raise HTTPException(500, "Ошибка очистки или сохранения: %s" % e)
         except ValueError as e:
             raise HTTPException(400, str(e))
         log.info("Конфиг сохранён: камер %d", len(new["cameras"]))

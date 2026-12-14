@@ -181,6 +181,36 @@ def test_purge_removes_only_old_raw_rows_and_jpeg_but_keeps_stats_and_shot_log(t
     assert (tmp_path / "shots" / "20261101").exists() and not (tmp_path / "shots" / "20261001").exists(), "JPEG чистятся по своим суткам"
 
 
+def test_clear_camera_settings_and_history_leaves_neighbor_intact(tmp_path):
+    mgr = _load_server().Manager(tmp_path)
+    cams = [{"id": cid, "zones": [{"id": "cup", "type": "clarity", "center": [10, 10], "radius": 4}]}
+            for cid in ("c1", "c10")]
+    try:
+        cfg = mgr.apply({"cameras": cams, "scenarios": [{"id": "both", "rule": "each",
+                         "sources": [{"camera": c["id"], "zone": "cup"} for c in cams]}]})
+        db = ms.store_for(tmp_path)
+        now = time.time()
+        for cam in cams:
+            cid = cam["id"]
+            db.rec_start(cid, ["cup"], set(), now, {"cup": ["color"]})
+            db.add_trend(cid, now, {"cup": (1, 1, 1)}, 1)
+            folder = tmp_path / "juice_base" / cid
+            folder.mkdir(parents=True)
+            (folder / "index.csv").write_text("sample")
+        folder = mt.write_shot(tmp_path, now, {c["id"]: {"jpeg": b"sample", "info": {}} for c in cams})
+        new = mgr.clear_camera("c1")
+        assert not new["cameras"][0]["zones"] and new["cameras"][1] == cfg["cameras"][1]
+        assert new["scenarios"][0]["sources"] == [{"camera": "c1", "zone": "cup", "gone": True}, {"camera": "c10", "zone": "cup"}]
+        assert [r["cam"] for r in db.runs()] == ["c10"]
+        assert not db.load_trend("c1", now, 60, 60, {"cup"})[0]
+        assert db.load_trend("c10", now, 60, 60, {"cup"})[0]
+        assert not (tmp_path / "juice_base/c1").exists() and (tmp_path / "juice_base/c10/index.csv").is_file()
+        assert not (folder / "c1.jpg").exists() and (folder / "c10.jpg").is_file()
+        assert set(json.loads((folder / "log.json").read_text())["cameras"]) == {"c10"}
+    finally:
+        mgr.shutdown()
+
+
 def test_manager_auto_record_starts_on_first_run_but_manual_off_is_remembered(tmp_path):
     srv = _load_server()
     factory = lambda u, t: FakeCap(make_frames(40))

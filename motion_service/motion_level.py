@@ -456,6 +456,8 @@ class LevelInfer(threading.Thread):
         if g["imgsz"]:
             params["imgsz"] = g["imgsz"]
         res = self.post(g["service_url"], buf.tobytes(), params, max(10.0, g["infer_interval_s"] * 5))
+        if self.halt.is_set():
+            return
         if "error" in res:
             self.rt.note_error(res["error"])
             self._maybe_shot(frame, None, str(res["error"]))

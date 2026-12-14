@@ -129,7 +129,7 @@ function jcRowHtml(cam, z) {
       <div class="jc-l1"><span class="jc-state" id="jc-i-${k}" title="Нет значения"></span>
         <input type="text" class="jc-name" ${a} data-f="name" value="${escapeHtml(z.name)}" title="Название участка. Двойной клик по кружку на кадре тоже переименует" />
         <span class="jc-v" id="jc-v-${k}" title="Мутность 0–100: «чистый» эталон = 10, «грязный» = 90; чище — ниже, грязнее — выше">—</span><span class="jc-trk"><i id="jc-b-${k}"></i></span>
-        <button type="button" class="jc-ib jc-x" ${a} data-f="del" title="Удалить участок">${jcIcon('x')}</button></div>
+        <button type="button" class="jc-ib jc-x" ${a} data-f="del" data-zone="${escapeHtml(z.id)}" title="Удалить участок">${jcIcon('x')}</button></div>
       <div class="jc-l2">
         <button type="button" class="jc-ib" ${a} data-f="clean" title="В зоне сейчас чистый образец: его цвет за последние ${JC.sec} с запомнится как «чистый» (10)${shared ? ' — один на все участки' : ''}. ${jcHasClean(cam, z) ? 'Задан' : 'Не задан'}">${jcIcon('drop')}${jcCk(jcHasClean(cam, z))}</button>${jcPalette(a, 'clean_pick', jcBaseClean(cam) && (shared ? jcBaseClean(cam) : (z.clean || jcBaseClean(cam))), 'Задать цвет «чистого» руками: темнее или светлее. Сейчас показан текущий эталон')}
         <button type="button" class="jc-ib" ${a} data-f="dirty" title="В зоне сейчас самый мутный образец (90). ${shared ? 'Цвет запомнится как «грязный» для всех участков' : own ? 'Цвет запомнится как «грязный» только этого участка' : 'Запомнится сдвиг цвета от «чистого» этого участка — он общий для всех участков в режиме «общий»'}. ${jcHasDirty(cam, z) ? 'Задан' : 'Не задан'}">${jcIcon('half')}${jcCk(jcHasDirty(cam, z))}</button>${jcPalette(a, 'dirty_pick', jcDirtyLab(cam, z), 'Задать цвет «грязного» руками: чем он дальше от «чистого», тем шире шкала 10–90. Сейчас показан текущий эталон')}
@@ -426,6 +426,16 @@ function jcOnEvent(t) {
     jcSay(cam.id, f === 'tsmooth' ? 'сглаживание: ' + v + ' с' : 'состояние держится: ' + v + ' с');
     return;
   }
+  if (f === 'del') {
+    const id = t.dataset.zone, z = cam.zones.find((q) => q.id === id && q.type === 'clarity');
+    if (!z) return;
+    mdConfirmDelete('Удалить стакан «' + z.name + '» с камеры «' + cam.name + '»?', () => {
+      const current = mvCam(cam.id);
+      const i = current?.zones.findIndex((q) => q.id === id && q.type === 'clarity');
+      if (i >= 0) mdRemoveZone(current, i);
+    });
+    return;
+  }
   const z = cam.zones[Number(t.dataset.i)];
   if (!z || z.type !== 'clarity') return;
   if (f === 'clean' || f === 'dirty') { jcCalibrate(cam, [z.id], f); return; }
@@ -435,14 +445,6 @@ function jcOnEvent(t) {
     JC.open[k] = !JC.open[k];
     if (box) box.hidden = !JC.open[k];
     t.classList.toggle('is-on', !!JC.open[k]);
-    return;
-  }
-  if (f === 'del') {
-    if (!confirm('Удалить «' + z.name + '»?')) return;
-    mdEdit(() => {
-      cam.zones.splice(cam.zones.indexOf(z), 1);
-      mdScDropSources((x) => x.camera === cam.id && x.zone === z.id);
-    }, true);
     return;
   }
   mdEdit(() => {

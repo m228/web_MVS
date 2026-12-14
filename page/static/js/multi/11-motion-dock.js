@@ -147,6 +147,7 @@ async function mdFlush() {
   } else if (rev === MD.rev) {   // за время запроса новых правок не было
     MV.cfg = r;
     MV.dirty = false;
+    if (MD.resetPending) { MD.resetPending = false; MD.key = ''; renderMotionDock(); }
     MD.saveLabel = '✓ сохранено ' + new Date().toLocaleTimeString();
     MD.saveCls = 'is-ok';
   }
@@ -286,6 +287,8 @@ function renderMotionDock() {
   sw.disabled = !MV.online || ro;
   sw.checked = !!(cam && cam.enabled);
   mdEl('mdSwitchWrap').hidden = all;
+  mdEl('mdClear').hidden = all || ro;
+  mdEl('mdClear').disabled = !MV.online || !cam;
   mdEl('mdMark').hidden = all;
   mdEl('mdRec').hidden = all;
   mdEl('mdAll').hidden = all;
@@ -787,10 +790,41 @@ function mdZonesTabHtml(mode, cam) {
   return html;
 }
 
+function mdConfirmDelete(message, apply) {
+  const dialog = mdEl('mdDeleteDialog');
+  mdEl('mdDeleteText').textContent = message;
+  dialog.returnValue = '';
+  dialog.addEventListener('close', () => {
+    if (dialog.returnValue === 'delete' && MV.online && !mvReadOnly()) apply();
+  }, { once: true });
+  dialog.showModal();
+}
+
+function mdClearCamera() {
+  const { cam } = mdCamera();
+  if (!cam || !MV.online || mvReadOnly()) return;
+  mdConfirmDelete('Очистить все настройки КЗ камеры «' + cam.name + '»? Будут удалены зоны, стаканы, вычисления и их привязки к ПЛК. Параметры анализа вернутся к исходным.', () => {
+    const current = mdCamera().cam;
+    if (!current || current.id !== cam.id) return;
+    mdEdit(() => {
+      const { id, name, url, enabled } = current;
+      MV.cfg.cameras[MV.cfg.cameras.indexOf(current)] = { id, name, url, enabled, zones: [], groups: [] };
+      mdScDropSources((x) => x.camera === id);
+      MD.editGrp = null;
+      MD.resetPending = true;
+    }, true);
+  });
+}
+
 // удалить зону вместе с тем, что без неё не живёт (вычисления только по ней, её место в сценариях); спрашивает подтверждение
 function mdDeleteZone(cam, i) {
   const z = cam.zones[i];
   if (!z || !confirm('Удалить зону «' + z.name + '»?')) return;
+  mdRemoveZone(cam, i);
+}
+
+function mdRemoveZone(cam, i) {
+  const z = cam.zones[i];
   mdEdit(() => {
     cam.zones.splice(i, 1);
     const had = (cam.groups || []).map((g) => g.id);
@@ -2279,6 +2313,7 @@ function initMotionDock() {
     drawAllMotionTiles();
   });
   mdEl('mdAll')?.addEventListener('click', () => setFocus(-1));   // общий вид: фокус снимаем
+  mdEl('mdClear')?.addEventListener('click', mdClearCamera);
   mdEl('mdMark')?.addEventListener('click', () => openMarkModal('zone'));
   mdEl('mdLead')?.addEventListener('click', mdOnLead);
   mdEl('mdRec')?.addEventListener('click', mdOnRec);
@@ -2293,8 +2328,7 @@ function initMotionDock() {
 
   const body = mdEl('mdBody');
   mdBindPeek(body);
-  const dispatch = (e) => {
-    const t = e.target;
+  const dispatch = (t) => {
     const kind = t.dataset && t.dataset.md;
     if (!kind) return;
     if (mvReadOnly() && !t.matches(MD_RO_VIEW)) return;         // «Оператор»: запасная защита, если поле как-то оказалось живым
@@ -2315,9 +2349,12 @@ function initMotionDock() {
     else if (kind === 'shpick') mdOnShPick(t);
     else if (kind === 'cs') mdSetEnabled(t.dataset.serial, t.checked, () => { t.checked = !t.checked; });
   };
-  body?.addEventListener('change', (e) => { if (e.target.tagName !== 'BUTTON') dispatch(e); });
+  body?.addEventListener('change', (e) => { if (e.target.tagName !== 'BUTTON') dispatch(e.target); });
   body?.addEventListener('input', (e) => { if (e.target.dataset && (e.target.dataset.f === 'hsv' || e.target.dataset.f === 'hsvx' || e.target.dataset.f === 'hsvn') && typeof shOnSlide === 'function') shOnSlide(e.target); else if (e.target.dataset && e.target.dataset.f === 'ggtol') ggOnSlide(e.target); });
-  body?.addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON' && e.target.dataset.md) dispatch(e); });
+  body?.addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-md]');
+    if (button) dispatch(button);
+  });
   const geDraft = (e) => { if (e.target.closest && e.target.closest('#mdGe')) mdGeSave(e.target); };
   body?.addEventListener('input', geDraft);
   body?.addEventListener('change', geDraft);

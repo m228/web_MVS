@@ -227,8 +227,6 @@ function mdVoiceHtml(cam) {
           <input type="file" accept=".pt" hidden ${a} data-f="voice_file" /></div>
         <div class="md-zone__row">${voiceKilnHtml(cam.id, a)}</div>
         <div class="md-voice__body">${voiceBody(cam.id)}</div>
-        <div class="md-shift" data-shift="${c}">${voiceReportHtml(cam.id)}</div>
-        <div class="md-pack" data-pack="${c}">${packHtml(cam.id)}</div>
       </div>`;
 }
 

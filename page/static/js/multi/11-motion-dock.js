@@ -466,6 +466,12 @@ async function mdTakeEmpty(cam, z) {
 }
 
 // зона слева, её тренд справа
+function mdZoneArrow(open) {
+  return `<button type="button" class="md-zr__chev" aria-label="Настройки зоны" aria-expanded="${!!open}">
+    <svg width="28" height="18" viewBox="0 0 28 18" aria-hidden="true"><path d="M3 4.5 14 14 25 4.5" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>`;
+}
+
 function mdZoneCardHtml(cam, z, i) {
   const a = `data-md="z" data-cam="${escapeHtml(cam.id)}" data-i="${i}"`;
   const k = escapeHtml(cam.id + '-' + z.id);
@@ -486,13 +492,12 @@ function mdZoneCardHtml(cam, z, i) {
     <div class="md-zone__chart"><canvas id="md-ch-${k}" height="84"></canvas></div>
   </div>`;
   }
-  const open = MD.openAll || MD.open[k];
+  const open = MD.open[k] ?? MD.openAll;
   const mot = z.motion !== false;                                   // движение считается (у старых зон поля нет — значит да)
   const fm = z.fill_metric && z.fill_metric !== 'off';
   const only = !mot && !fm && !!z.color;                            // окно «только цвет»
   const snd = !!mdSndGroup(cam);                                    // звук — свойство камеры, колонка одна и та же во всех её окнах
-  // блок «Движение» / «Яркость»: галочка в заголовке; единственный включённый снять нельзя — зоне нечем было бы решать
-  const sw = (f, on, only, title, extra) => `<div class="md-zr__sw"><label class="md-lbl" title="${only ? 'Должен остаться хотя бы один блок: сначала включите другой' : title}"><input type="checkbox" ${a} data-f="${f}"${on ? ' checked' : ''}${only ? ' disabled' : ''} /> <span class="md-zr__t">${f === 'motion' ? 'Движение' : 'Наличие'}</span></label>${extra || ''}</div>`;
+  const sw = (f, label, on, locked, title) => `<label class="md-lbl" title="${locked ? 'Должен остаться хотя бы один блок: сначала включите другой' : title}"><input type="checkbox" ${a} data-f="${f}"${on ? ' checked' : ''}${locked ? ' disabled' : ''} />${label}</label>`;
   const arrows = (hi, lo, extra) => `<span class="md-ar" title="включить, когда значение ${z.invert ? 'НИЖЕ off' : 'ВЫШЕ on'}">▲</span>${hi}<span class="md-ar" title="выключить, когда значение ${z.invert ? 'выше on' : 'ниже off'}">▼</span>${lo}${extra || ''}`;
   // пороги яркости: сначала тот, при котором материал ЕСТЬ. Обычно — выше on; с инверсией — ниже off (стрелки и подписи меняются местами)
   const fillArrows = (hi, lo) => (z.fill_invert
@@ -513,27 +518,48 @@ function mdZoneCardHtml(cam, z, i) {
         ${z.fill_metric === 'empty' ? `<div class="md-zone__row"><button type="button" class="btn-secondary md-x" ${a} data-f="takeempty" title="Запомнить, как окно выглядит пустым">сейчас пусто</button><span class="net-hint">${z.empty ? 'пустой вид снят' : 'пустой вид не снят — решения нет'}</span></div>${mdEmptyShotHtml(z.empty, '', 'md-ew-' + k)}` : ''}
         <div class="md-zone__row"><span class="md-lbl md-fill" id="md-zf-${k}">–</span></div>
         <div class="md-zstat" id="md-fst-${k}" title="Признаки яркости: сейчас, среднее, минимум и максимум за выбранный период (только кадры в норме). Жирным — признак, по которому решает окно."></div>` : '';
-  return `<div class="md-zr${open ? ' is-open' : ''}" id="md-zr-${k}" data-st="n">
-    <div class="md-zr__head" data-zt="${k}" title="Нажмите, чтобы раскрыть настройки окна">
+  const count = Number(mot) + Number(!!fm) + Number(!!z.color);
+  const chart = (kind, prefix, title) => mdBigChartHtml(kind, prefix + k, title, '', '', count === 1 && !snd);
+  const mini = (id, label, value, gauge) => `<div class="md-zone__chart md-mini">
+    <span>${label}<b id="${value}-${k}">–</b><i id="${gauge}-${k}"></i></span>
+    <canvas id="${id}-${k}" data-mini="1" height="40"></canvas></div>`;
+  return `<div class="md-zr md-window${open ? ' is-open' : ''}" id="md-zr-${k}" data-st="n">
+    <div class="md-zr__head" data-zt="${k}">
       <span class="md-zr__bar"></span>
-      <div class="md-zr__nm"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span>${z.fill_metric === 'empty' ? `<span class="md-zr__warn" id="md-zw-${k}" hidden>пустой вид?</span>` : ''}</div>
-      <div class="md-zr__gz">${mot ? `<div class="md-gl"><span>движ.</span><i id="md-gm-${k}"></i><em id="md-zv-${k}">–</em></div>` : ''}${z.color ? mdColorGlHtml(k) : ''}${fm ? `<div class="md-gl"><span>налич.</span><i id="md-gf-${k}"></i><em id="md-gfv-${k}">–</em></div>` : ''}${mdSndGlHtml(cam)}</div>
-      <div class="md-zone__chart"><canvas id="md-ch-${k}" data-mini="1" height="40"></canvas></div>
-      <span class="md-zr__chev">⌄</span>
-    </div>
-    <div class="md-zr__det${z.color ? ' is-four' : ''}">
-      <div class="md-zr__col">
-        <div class="md-zone__row"><span class="md-lbl">название</span><input type="text" ${a} data-f="name" value="${escapeHtml(z.name)}" title="${escapeHtml(z.id)}" /></div>
-        ${sw('motion', mot, mot && !fm && !z.color, 'Смотреть, движется ли что-то в зоне. Выключено — движение не считается, зона решает только по яркости', mot ? `<label class="md-lbl" title="Считать оптический поток (flow) для этой зоны. Самое тяжёлое в анализе: если зона решает по diff и flow не нужен, выключите — процессор разгрузится, а flow этой зоны в графиках и записях будет 0"><input type="checkbox" ${a} data-f="trackflow"${z.metric === 'flow' ? ' checked disabled' : (z.track_flow === false ? '' : ' checked')} /> flow</label>` : '')}${motBody}
+      <div class="md-summary">
+        <div class="md-zr__nm"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span>${z.fill_metric === 'empty' ? `<span class="md-zr__warn" id="md-zw-${k}" hidden>пустой вид?</span>` : ''}</div>
+        ${z.color && !only ? mdColorGlHtml(k) : ''}
+        ${mot ? mini('md-ch', 'Движение', 'md-zv', 'md-gm') : ''}
+        ${fm ? mini('md-fmini', 'Наличие', 'md-gfv', 'md-gf') : ''}
+        ${only ? mini('md-ch', 'Цвет', 'md-gcv', 'md-gc') : ''}
       </div>
-      <div class="md-zr__col">
-        ${sw('fillon', fm, fm && !mot && !z.color, 'Есть ли в окне материал', mdHelp(MD_FILL_HELP))}${fillBody}` +
-      (z.out ? `<div class="md-zone__row"><span class="md-lbl" title="Прямой вывод из карточки зоны больше не настраивается: пишите в ПЛК через сценарий. Старый вывод продолжает работать, пока его не убрать.">ПЛК (старый вывод): ${z.out.kind === 'coil' ? 'coil' : 'рег.'} ${z.out.address}</span><button type="button" class="btn-secondary md-x" ${a} data-f="oclear" title="Убрать старый вывод из зоны">убрать</button></div>` : '') + `
+      <div class="md-window-tools">
+        <label class="md-zone__row"><span class="md-lbl">Зона</span><input type="text" ${a} data-f="name" value="${escapeHtml(z.name)}" title="${escapeHtml(z.id)}" /></label>
+        <div class="md-zr__sw">
+          ${sw('motion', 'Движение', mot, mot && !fm && !z.color, 'Считать движение в зоне')}
+          ${sw('fillon', 'Наличие', fm, fm && !mot && !z.color, 'Есть ли в окне материал')}
+          ${mdSndSwitch(cam, `data-md="snd" data-cam="${escapeHtml(cam.id)}"`)}
+        </div>
         <div class="md-zr__del"><button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить зону">удалить окно</button></div>
+        ${(z.out ? `<div class="md-zone__row"><span class="md-lbl" title="Прямой вывод из карточки зоны больше не настраивается: пишите в ПЛК через сценарий. Старый вывод продолжает работать, пока его не убрать.">ПЛК (старый вывод): ${z.out.kind === 'coil' ? 'coil' : 'рег.'} ${z.out.address}</span><button type="button" class="btn-secondary md-x" ${a} data-f="oclear" title="Убрать старый вывод из зоны">убрать</button></div>` : '')}
       </div>
+      ${mdZoneArrow(open)}
+    </div>
+    <div class="md-zr__det md-layout${snd ? ' with-sound' : ''}" data-count="${count}">
+      ${mot ? `<div class="md-zr__col">
+        <div class="md-zr__sw"><span class="md-zr__t">Движение</span><label class="md-lbl" title="Считать оптический поток (flow) для этой зоны. Самое тяжёлое в анализе: если зона решает по diff и flow не нужен, выключите — процессор разгрузится, а flow этой зоны в графиках и записях будет 0"><input type="checkbox" ${a} data-f="trackflow"${z.metric === 'flow' ? ' checked disabled' : (z.track_flow === false ? '' : ' checked')} /> flow</label></div>${motBody}
+      </div>` : ''}
+      ${fm ? `<div class="md-zr__col">
+        <div class="md-zr__sw"><span class="md-zr__t">Наличие</span>${mdHelp(MD_FILL_HELP)}</div>${fillBody}
+      </div>` : ''}
       ${z.color ? `<div class="md-zr__col">${mdColorHtml(cam, z, a)}</div>` : ''}
-      ${mdSndColHtml(cam)}
-      <div class="md-zr__charts">${mot ? mdBigChartHtml('motion', 'md-mch-' + k, 'движение') : ''}${fm ? mdBigChartHtml('fill', 'md-fch-' + k, 'наличие') : ''}${only ? mdBigChartHtml('motion', 'md-mch-' + k, 'цвет, %') : z.color ? mdBigChartHtml('fill', 'md-cch-' + k, 'цвет, %') : ''}${snd ? mdSndChartHtml(cam, 'md-sch-' + k) : ''}</div>
+      ${snd ? mdSndColHtml(cam) : ''}
+      <div class="md-zr__charts">
+        ${mot ? chart('motion', 'md-mch-', 'движение') : ''}
+        ${fm ? chart('fill', 'md-fch-', 'наличие') : ''}
+        ${only ? chart('motion', 'md-mch-', 'цвет, %') : z.color ? chart('fill', 'md-cch-', 'цвет, %') : ''}
+        ${snd ? mdSndChartHtml(cam, 'md-sch-' + k) : ''}
+      </div>
     </div>
   </div>`;
 }
@@ -1213,7 +1239,7 @@ function mdDrawFillChart(cam, z, fh, end) {
   const k = cam.id + '-' + z.id;
   const m = z.fill_metric;
   if (!m || m === 'off') return;
-  const cvs = [mdEl('md-fch-' + k), z.motion === false ? mdEl('md-ch-' + k) : null].filter(Boolean);
+  const cvs = [mdEl('md-fch-' + k), mdEl('md-fmini-' + k)].filter(Boolean);
   if (!cvs.length) return;
   const words = z.motion === false ? MD_FILL_PRESENCE : ['пусто', 'есть'];
   const d = fh && fh.zones && fh.zones[z.id];
@@ -2334,6 +2360,22 @@ async function mdOnRecZip() {
 }
 
 // ---------- инициализация ----------
+// Измеряем текущую высоту до отмены перехода, чтобы быстрый повторный клик не давал скачка.
+function mdResizeWindow(row, from) {
+  if (!row || !from || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  row.getAnimations().forEach((a) => { if (a.id === 'md-resize') a.cancel(); });
+  const to = row.offsetHeight;
+  if (from !== to) row.animate([{ height: from + 'px', overflow: 'clip' }, { height: to + 'px', overflow: 'clip' }],
+    { id: 'md-resize', duration: 210, easing: 'ease-out' });
+}
+
+function mdSetWindowOpen(row, open) {
+  const height = row.matches('.md-window') ? row.offsetHeight : 0;
+  row.classList.toggle('is-open', open);
+  row.querySelector('button.md-zr__chev, .grid-gauge-expand')?.setAttribute('aria-expanded', String(open));
+  mdResizeWindow(row, height);
+}
+
 function initMotionDock() {
   const tip = document.createElement('div');
   tip.id = 'mvTip';
@@ -2372,6 +2414,8 @@ function initMotionDock() {
     const kind = t.dataset && t.dataset.md;
     if (!kind) return;
     if (mvReadOnly() && !t.matches(MD_RO_VIEW)) return;         // «Оператор»: запасная защита, если поле как-то оказалось живым
+    const zone = t.closest('.md-window-tools')?.closest('.md-window');
+    const height = zone?.offsetHeight;
     if (kind === 'z') { const cam = mvCam(t.dataset.cam); if (cam) mdOnZone(t, cam); }
     else if (kind === 'g') mdOnGroup(t);
     else if (kind === 'snd') { const cam = mvCam(t.dataset.cam); if (cam) mdOnSound(t, cam); }
@@ -2388,6 +2432,7 @@ function initMotionDock() {
     else if (kind === 'shac') mdOnShAc(t);
     else if (kind === 'shpick') mdOnShPick(t);
     else if (kind === 'cs') mdSetEnabled(t.dataset.serial, t.checked, () => { t.checked = !t.checked; });
+    if (zone && !zone.isConnected) mdResizeWindow(mdEl(zone.id), height);
   };
   body?.addEventListener('change', (e) => { if (e.target.tagName !== 'BUTTON') dispatch(e.target); });
   body?.addEventListener('input', (e) => { if (e.target.dataset && (e.target.dataset.f === 'hsv' || e.target.dataset.f === 'hsvx' || e.target.dataset.f === 'hsvn') && typeof shOnSlide === 'function') shOnSlide(e.target); else if (e.target.dataset && e.target.dataset.f === 'ggtol') ggOnSlide(e.target); });
@@ -2412,22 +2457,23 @@ function initMotionDock() {
   });
   body?.addEventListener('click', (e) => {          // строка окна: нажали на шапку — раскрыли настройки
     const h = e.target.closest && e.target.closest('[data-zt]');
-    if (!h || e.target.closest('label, input, select, button, a')) return;
+    if (!h || e.target.closest('label, input, select, button:not(.md-zr__chev), a, .md-help')) return;
     const row = h.parentElement, key = h.dataset.zt;
-    const open = row.classList.toggle('is-open');
-    if (open) MD.open[key] = true; else delete MD.open[key];
-    if (open) mdDrawTrends();
+    const open = !row.classList.contains('is-open');
+    mdSetWindowOpen(row, open);
+    if (row.matches('.md-window')) MD.open[key] = open;
+    else if (open) MD.open[key] = true; else delete MD.open[key];
+    if (open || row.matches('.md-window')) mdDrawTrends();
+    if (open) row.querySelectorAll('canvas[data-voicechart]').forEach(voiceDraw);
   });
   body?.addEventListener('change', (e) => {          // «подробно» — раскрыть / свернуть все строки
     if (e.target.id !== 'mdOpenAll') return;
     MD.openAll = e.target.checked;
     try { localStorage.setItem(MD_OPEN_KEY, MD.openAll ? '1' : '0'); } catch (err) { /* не критично */ }
     MD.open = {};
-    body.querySelectorAll('.md-zr').forEach((r) => {
-      r.classList.toggle('is-open', MD.openAll);
-      r.querySelector('.grid-gauge-expand')?.setAttribute('aria-expanded', String(MD.openAll));
-    });
-    if (MD.openAll) mdDrawTrends();
+    body.querySelectorAll('.md-zr').forEach((r) => mdSetWindowOpen(r, MD.openAll));
+    if (MD.openAll) body.querySelectorAll('canvas[data-voicechart]').forEach(voiceDraw);
+    mdDrawTrends();
   });
   body?.addEventListener('wheel', mdOnWheel, { passive: false });
   if (body) mdBindGrips(body);                 // высота графиков в карточке зоны — тянем мышью (20-zone-bright.js)

@@ -141,19 +141,28 @@ function mdBrightTick(cam, res) {
 const MD_CH_KEY = 'mdChartH';
 const MD_CH_MIN = 48, MD_CH_MAX = 360, MD_CH_DEF = 80;
 const mdClampH = (v) => Math.max(MD_CH_MIN, Math.min(MD_CH_MAX, Math.round(v)));
+// Одиночный график занимает высоту настроек. Его растяжение не меняет соседние пары.
+const MD_CH_DEFAULTS = { motion: MD_CH_DEF, fill: MD_CH_DEF, sound: MD_CH_DEF, motionSolo: 174, fillSolo: 174 };
 const MD_CH = mdLoadChartH();
 
 function mdLoadChartH() {
   let d = {};
   try { d = JSON.parse(localStorage.getItem(MD_CH_KEY)) || {}; } catch (err) { /* не критично */ }
-  return { motion: mdClampH(Number(d.motion) || MD_CH_DEF), fill: mdClampH(Number(d.fill) || MD_CH_DEF), sound: mdClampH(Number(d.sound) || MD_CH_DEF) };
+  const heights = { ...MD_CH_DEFAULTS };
+  for (const kind of Object.keys(heights)) {
+    const saved = Number(d[kind] ?? d[kind.replace(/Solo$/, '')]);
+    if (saved && !(kind.endsWith('Solo') && d[kind] == null && saved === MD_CH_DEF)) heights[kind] = mdClampH(saved);
+  }
+  return heights;
 }
 
 // график раскрытой карточки: kind — motion | fill | sound; колесо мыши и подсказка работают как у остальных (.md-zone__chart).
 // attrs — атрибуты холста, extra — приписка к заголовку (легенда)
-function mdBigChartHtml(kind, id, title, attrs = '', extra = '') {
+function mdBigChartHtml(kind, id, title, attrs = '', extra = '', single = false) {
+  if (single) kind += 'Solo';
+  const height = MD_CH[kind];
   return `<div class="md-zc"><div class="md-zr__t">${title}${extra}</div>` +
-    `<div class="md-zone__chart"><canvas id="${id}" data-h="${kind}" ${attrs} height="${MD_CH[kind]}" style="height:${MD_CH[kind]}px"></canvas></div>` +
+    `<div class="md-zone__chart"><canvas id="${id}" data-h="${kind}" ${attrs} height="${height}" style="height:${height}px"></canvas></div>` +
     `<div class="md-grip" data-grip="${kind}" title="Потяните вверх или вниз — высота графика «${title}», запоминается. Двойной щелчок — как было"></div></div>`;
 }
 
@@ -179,7 +188,8 @@ function mdBindGrips(body) {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
-      mdSetChartH(body, kind, ev.type === 'pointerup' ? h0 + ev.clientY - y0 : MD_CH[kind], true);
+      const height = ev.type === 'pointerup' ? h0 + ev.clientY - y0 : h0;
+      if (height !== h0 || MD_CH[kind] !== h0) mdSetChartH(body, kind, height, true);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -187,6 +197,6 @@ function mdBindGrips(body) {
   });
   body.addEventListener('dblclick', (e) => {
     const grip = e.target.closest && e.target.closest('[data-grip]');
-    if (grip) mdSetChartH(body, grip.dataset.grip, MD_CH_DEF, true);
+    if (grip) mdSetChartH(body, grip.dataset.grip, MD_CH_DEFAULTS[grip.dataset.grip], true);
   });
 }

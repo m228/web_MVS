@@ -24,25 +24,26 @@ function mdSndSwitch(cam, a) {
 }
 
 // колонка «Звук»: галочка в заголовке, порог, текущий уровень и этап, счётчики, ошибка
-function mdSndColHtml(cam) {
+function mdSndColHtml(cam, standalone = false) {
   const g = mdSndGroup(cam), c = escapeHtml(cam.id);
   const a = `data-md="snd" data-cam="${c}"`;
   const v = (name) => `data-sv="${name}" data-sndcam="${c}"`;
-  return `<div class="md-zr__col md-sndcol">${mdSndSwitch(cam, a)}` + (g ? `
+  return `<div class="md-zr__col md-sndcol"><div class="md-snd-columns">
+      <div class="md-snd-settings">
+        ${standalone ? mdSndSwitch(cam, a) : '<span class="md-zr__t">Звук</span>'}
         <div class="md-zone__row"><span class="md-lbl" title="На сколько звук должен быть громче фона, чтобы это было событием">порог</span>${mdNum(a + ' data-f="thr"', g.threshold_db || MD_SND_THR, 'min="10" max="60" step="1"')}<span class="md-lbl">дБ над фоном</span></div>
         <div class="md-zone__row"><span class="md-lbl" title="Если с последней засыпки прошло больше — «нет загрузки» (и код этапа в ПЛК). 0 — не считать. Считается по Voice_Service">простой</span>${mdNum(a + ' data-f="stall"', mdSndStallMin(g), 'min="0" max="240" step="1"')}<span class="md-lbl">мин</span></div>
         <div class="md-zone__row"><span class="md-snd-pill" ${v('pill')}>–</span><span class="md-lbl" ${v('lvl')}></span></div>
         <div class="md-gl md-gl--wide"><i ${v('bar')}></i></div>
         <div class="md-snd-cnt" ${v('cnt')}></div>
         <div class="md-snd-err" ${v('full')}></div>
-        <div class="md-snd-err" ${v('err')}></div>${mdVoiceHtml(cam)}` : '') + '</div>';
-}
-
-// полоска «звук» в свёрнутой шапке — рядом с «движ.» и «ярк.»
-function mdSndGlHtml(cam) {
-  if (!mdSndGroup(cam)) return '';
-  const c = escapeHtml(cam.id);
-  return `<div class="md-gl" title="Звук камеры, дБ над фоном; метка — порог"><span>звук</span><i data-sv="bar" data-sndcam="${c}"></i><em data-sv="num" data-sndcam="${c}">–</em></div>`;
+        <div class="md-snd-err" ${v('err')}></div>${mdVoiceHtml(cam)}
+      </div>
+      <div class="md-snd-reports">
+        <div class="md-shift" data-shift="${c}">${voiceReportHtml(cam.id)}</div>
+        <div class="md-pack" data-pack="${c}">${packHtml(cam.id)}</div>
+      </div>
+    </div></div>`;
 }
 
 // под уровнем звука — тренд того, что назвала PT-модель (24-voice.js): своя длинная история из Voice_Service
@@ -52,16 +53,14 @@ const mdSndChartHtml = (cam, id) => mdBigChartHtml('sound', id, 'звук', `dat
 function mdSndCardHtml(cam) {
   const c = escapeHtml(cam.id), k = 'snd~' + c;                 // «~» в id зон не бывает — с карточкой окна не совпадёт
   if (!mdSndGroup(cam)) return `<div class="md-zr md-snd-off"><div class="md-zr__col md-sndcol">${mdSndSwitch(cam, `data-md="snd" data-cam="${c}"`)}</div></div>`;
-  const open = MD.openAll || MD.open[k];
-  return `<div class="md-zr md-zr--snd${open ? ' is-open' : ''}" id="md-zr-${k}" data-st="i">
+  const open = MD.open[k] ?? MD.openAll;
+  return `<div class="md-zr md-window md-zr--snd${open ? ' is-open' : ''}" id="md-zr-${k}" data-st="i">
     <div class="md-zr__head" data-zt="${k}" title="Нажмите, чтобы раскрыть настройки звука">
       <span class="md-zr__bar"></span>
       <div class="md-zr__nm"><b>Звук камеры</b><span class="md-zr__pill" data-sv="head" data-sndcam="${c}">–</span></div>
-      <div class="md-zr__gz">${mdSndGlHtml(cam)}</div>
-      <div class="md-zone__chart"><canvas id="md-ch-${k}" data-mini="1" data-sndchart="${c}" height="40"></canvas></div>
-      <span class="md-zr__chev">⌄</span>
+      ${mdZoneArrow(open)}
     </div>
-    <div class="md-zr__det md-zr__det--snd">${mdSndColHtml(cam)}<div class="md-zr__charts">${mdSndChartHtml(cam, 'md-sch-' + k)}</div></div>
+    <div class="md-zr__det md-layout with-sound" data-count="0">${mdSndColHtml(cam, true)}<div class="md-zr__charts">${mdSndChartHtml(cam, 'md-sch-' + k)}</div></div>
   </div>`;
 }
 

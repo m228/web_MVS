@@ -1,4 +1,4 @@
-"""Самообновление собранного приложения из релизов GitHub.
+"""Самообновление собранного приложения из релизов Gitea с резервом на GitHub.
 
 Поток из трёх шагов:
   1. check    — узнать последнюю версию в релизах и сравнить с текущей;
@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import urllib.error
 import urllib.request
@@ -29,12 +30,150 @@ import zipfile
 from pathlib import Path
 
 import delta_update
+import update_http
 import crash_guard
 from logger import log_event
 from paths import DATA_DIR, read_version
 
 REPO = "m228/web_MVS"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+GITEA_LATEST = update_http.GATEWAY + "/releases/latest"
+GITHUB_ASSETS = f"https://github.com/{REPO}/releases/download"
+HASH_LIST_FIRST_RELEASE = (3, 0, 104)
+# The last GitHub-only build was mirrored byte-for-byte, before SHA256SUMS existed.
+LEGACY_105 = {
+    "components.json": "sha256:917492ca541ea938fb25608949a8926ef93dc10525277deadbecee14dd4abf41",
+    "web_MVS_v3.0.176.zip": "sha256:23e59608b13478d11d442498c59f0a34e9843cfe3f6e5cde3319f84ebda4e475",
+}
+_PROBE_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="release-fallback")
+_meta_lock = threading.Lock()
+_sources_lock = threading.Lock()
+_sources = {"Gitea": "unknown", "GitHub": "unknown"}
+_selected_source = None
+_source_epoch = {"Gitea": 0, "GitHub": 0}
+_manual_requests = {}
+_github_probe = None
+_github_probe_at = 0.0
+PROBE_TTL = 300
+_last_home_probe = -PROBE_TTL
+
+
+def source_state():
+    with _sources_lock:
+        preferred = next((name for name in ("Gitea","GitHub") if _sources[name] == "up"), None)
+        active = _selected_source if _DL_LOCK.locked() else None
+        return {"sources": dict(_sources), "source": active or preferred, "active_source": active,
+                "source_epoch": dict(_source_epoch)}
+
+
+def refresh_sources():
+    """Opening the home page starts one shared check per TTL, including after errors."""
+    global _last_home_probe
+    with _sources_lock:
+        if time.monotonic() - _last_home_probe >= PROBE_TTL:
+            _last_home_probe = time.monotonic()
+            threading.Thread(target=_refresh_home, daemon=True, name="release-sources").start()
+    return source_state()
+
+
+def _refresh_home():
+    try:
+        _fetch_latest_meta(max_age=PROBE_TTL)
+    except Exception:
+        pass  # _fetch_latest_meta has already published both source states
+
+
+def _status(source, status, transfer=False, epoch=None):
+    global _selected_source
+    with _sources_lock:
+        if epoch is not None and _source_epoch[source] != epoch:
+            return
+        _source_epoch[source] += 1
+        _sources[source] = status
+        if transfer:
+            _selected_source = source if status == "up" else None
+        return _source_epoch[source]
+
+
+def _failure_state(exc):
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, TimeoutError) or getattr(reason, "winerror", None) == 10060:
+        return "timeout"
+    return "down"
+
+
+def check_source(source):
+    """Manual, uncached check of one provider. The caller cannot pick the install source."""
+    if source not in ("Gitea", "GitHub"):
+        raise ValueError("Неизвестный источник")
+    now = time.monotonic()
+    with _sources_lock:
+        busy, since = _manual_requests.get(source, (False, -2))
+        start = not busy and now - since >= 1
+        if start:
+            _manual_requests[source] = (True, now)
+    if start:
+        epoch = _status(source, "pending")
+        try:
+            _source_release(source)
+            _status(source, "up", epoch=epoch)
+        except Exception as exc:
+            _status(source, _failure_state(exc), epoch=epoch)
+        finally:
+            with _sources_lock:
+                _manual_requests[source] = (False, time.monotonic())
+    return source_state()
+
+
+def _json_url(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "web_MVS-update", "Accept": "application/json"})
+    with update_http.urlopen(req, timeout=8) as resp:
+        raw = resp.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError("Слишком большой ответ API")
+        return json.loads(raw.decode("utf-8-sig"))
+
+
+def _source_release(source, tag=None):
+    base = GITEA_LATEST if source == "Gitea" else API_LATEST
+    if tag is not None and not re.fullmatch(r"v?\d+(?:\.\d+){1,3}", tag):
+        raise ValueError("Недопустимый тег релиза")
+    data = _json_url(base if tag is None else base.rsplit("/", 1)[0] + "/tags/" + tag)
+    if (not re.fullmatch(r"v?\d+(?:\.\d+){1,3}", str(data.get("tag_name", "")))
+            or (tag and data["tag_name"] != tag) or data.get("draft") or data.get("prerelease")
+            or not isinstance(data.get("assets"), list)):
+        raise ValueError("Неверные метаданные релиза")
+    rows = {item["name"]: item for item in data["assets"]}
+    if len(rows) != len(data["assets"]):
+        raise ValueError("Повторяющиеся имена файлов релиза")
+    for asset in rows.values():
+        name = asset["name"]
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name) or name in (".", ".."):
+            raise ValueError("Недопустимое имя файла релиза")
+        base = GITEA_LATEST.rsplit("/releases/", 1)[0] + "/assets" if source == "Gitea" else GITHUB_ASSETS
+        asset["browser_download_url"] = f"{base}/{data['tag_name']}/{name}"
+        asset["_source"] = source
+        asset["_tag"] = data["tag_name"]
+        if data["tag_name"] == "v3.0.105" and name in LEGACY_105:
+            if asset.get("digest") and asset["digest"] != LEGACY_105[name]:
+                raise ValueError("Изменился SHA-256 исходного релиза " + name)
+            asset["digest"] = LEGACY_105[name]
+        if (_version_tuple(data["tag_name"]) >= HASH_LIST_FIRST_RELEASE
+                and (name.endswith(".zip") or name == MANIFEST_ASSET) and not re.fullmatch(r"sha256:[a-f0-9]{64}", str(asset.get("digest")))):
+            raise ValueError("Отсутствует контрольная сумма " + name)
+        if asset["name"].startswith(ASSET_PREFIX) and asset["name"].endswith(".zip"):
+            asset["_files"] = rows.get(asset["name"] + ".files.sha256")
+    return data
+
+
+def _probe_github(epoch):
+    try:
+        release = _source_release("GitHub")
+    except Exception as exc:
+        _status("GitHub", _failure_state(exc), epoch=epoch)
+        raise
+    _status("GitHub", "up", epoch=epoch)
+    return release
 # основной exe и копия под прежним именем: она есть в каждом архиве (старые обновлялки знают только её)
 EXE_NAME, OLD_EXE_NAME = "MaxVision.exe", "web_MVS.exe"
 ASSET_PREFIX = "web_MVS_"
@@ -116,23 +255,42 @@ _meta_cache = None  # (ts, (tag, asset, notes)) — чтобы download не д�
 
 
 def _fetch_latest_meta(max_age: float = 0.0):
-    """(tag, asset_dict|None, notes) последнего релиза с GitHub.
+    """Проверить оба источника. Успешная Gitea не ждёт ответа GitHub."""
+    global _meta_cache, _github_probe, _github_probe_at
+    with _meta_lock:
+        if max_age > 0 and _meta_cache and time.time() - _meta_cache[0] < max_age:
+            return _meta_cache[1]
+        _meta_cache = None
+        primary_epoch = _status("Gitea", "pending")
+        if _github_probe is None or (_github_probe.done() and time.monotonic() - _github_probe_at >= PROBE_TTL):
+            github_epoch = _status("GitHub", "pending")
+            _github_probe = _PROBE_POOL.submit(_probe_github, github_epoch)
+            _github_probe_at = time.monotonic()
+        tag = None
+        errors = []
+        for source in ("Gitea", "GitHub"):
+            epoch = primary_epoch if source == "Gitea" else source_state()["source_epoch"]["GitHub"]
+            try:
+                if source == "Gitea":
+                    data = _source_release(source)
+                elif tag:
+                    data = _source_release(source, tag)
+                else:
+                    data = _github_probe.result()
+                    # Completion of the reserve probe increments its own state revision.
+                    epoch = source_state()["source_epoch"]["GitHub"]
+                tag = data["tag_name"]
+                meta = _release_meta(data)
+                _status(source, "up", epoch=epoch)
+                _meta_cache = (time.time(), meta)
+                return meta
+            except Exception as exc:
+                _status(source, _failure_state(exc), epoch=epoch)
+                errors.append(f"{source}: {exc}")
+        raise OSError("; ".join(errors))
 
-    max_age>0 позволяет переиспользовать недавний ответ (download после check),
-    чтобы не делать второй запрос и гарантированно скачать ту же версию, что
-    показана в UI — между двумя запросами релиз мог смениться.
-    """
-    global _meta_cache
-    if max_age > 0 and _meta_cache is not None and (time.time() - _meta_cache[0]) < max_age:
-        return _meta_cache[1]
 
-    req = urllib.request.Request(API_LATEST, headers={
-        "User-Agent": "web_MVS-update",
-        "Accept": "application/vnd.github+json",
-    })
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-
+def _release_meta(data):
     asset, manifest_asset = None, None
     for item in data.get("assets", []):
         name = str(item.get("name", ""))
@@ -141,21 +299,56 @@ def _fetch_latest_meta(max_age: float = 0.0):
         elif name == MANIFEST_ASSET:
             manifest_asset = item
     manifest = None
-    if manifest_asset is not None:                          # нет или не прочитался — работаем по-старому (одна версия на весь релиз = тег)
-        try:
-            mreq = urllib.request.Request(manifest_asset["browser_download_url"], headers={"User-Agent": "web_MVS-update"})
-            with urllib.request.urlopen(mreq, timeout=15) as mresp:
-                manifest = parse_manifest(json.loads(mresp.read().decode("utf-8-sig")))
-        except Exception as exc:
-            log_event("updater.check", "Манифест релиза не прочитан — версии по тегу", "warn", {"error": str(exc)})
+    if manifest_asset is None and (asset is None or _version_tuple(data["tag_name"]) >= (3, 0, 0)):
+        raise ValueError("В релизе отсутствует манифест компонентов")
+    if manifest_asset is not None:
+        manifest = parse_manifest(json.loads(_asset_bytes(manifest_asset).decode("utf-8-sig")))
+        if not manifest or manifest["release"] != _norm(data["tag_name"]):
+            raise ValueError("Манифест не соответствует тегу релиза")
     asset = _main_asset(manifest, asset)
+    if asset:
+        asset["_version"] = (manifest or {}).get("components", {}).get("main") or _norm(data["tag_name"])
     _latest_extra.update(published_at=str(data.get("published_at") or ""), manifest=manifest)
     body = data.get("body") or ""
     if _latest_extra.get("main_notes"):                      # приложение выходило раньше последнего (частичного) релиза: его заметки и [urgent] тоже считаются
         body = (body + "\n\n" + _latest_extra["main_notes"]).strip()
     meta = (data.get("tag_name") or "", asset, body)
-    _meta_cache = (time.time(), meta)
     return meta
+
+
+def _asset_bytes(asset):
+    req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": "web_MVS-update"})
+    with update_http.urlopen(req, timeout=12) as resp:
+        raw = resp.read(2_000_001)
+    if len(raw) > 2_000_000:
+        raise ValueError("Слишком большой файл метаданных")
+    expected = asset.get("digest")
+    if expected and expected != "sha256:" + hashlib.sha256(raw).hexdigest():
+        raise ValueError("Не совпала контрольная сумма метаданных")
+    return raw
+
+
+def _file_hashes(asset):
+    if asset.get("_tag") == "v3.0.105":
+        raise delta_update.FullDownloadNeeded("v3.0.105 проверяется по SHA-256 полного архива")
+    sidecar = asset.get("_files")
+    if sidecar is None:
+        if _version_tuple(asset.get("_tag", "")) >= HASH_LIST_FIRST_RELEASE:
+            raise ValueError("Для дельты этого релиза требуется список SHA-256 файлов")
+        return None
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", str(sidecar.get("digest"))):
+        raise ValueError("Отсутствует контрольная сумма списка файлов ZIP")
+    result = {}
+    for line in _asset_bytes(sidecar).decode("utf-8").split("\n"):
+        if not line:
+            continue
+        sha, sep, name = line.partition("  ")
+        if not sep or not re.fullmatch(r"[a-f0-9]{64}", sha) or not name or "\r" in name or name in result:
+            raise ValueError("Некорректный список файлов ZIP")
+        result[name] = sha
+    if not result:
+        raise ValueError("Список файлов ZIP пуст")
+    return result
 
 
 _VERSION_RE = re.compile(r"^\d+(\.\d+){1,3}$")
@@ -187,32 +380,30 @@ _tag_cache = {}                 # tag -> (время, ответ GitHub или N
 TAG_CACHE_OK_S, TAG_CACHE_FAIL_S = 600, 120
 
 
-def _release_by_tag(tag: str):
+def _release_by_tag(tag: str, source=None):
     """Ответ GitHub API releases/tags/<tag> (с короткой памятью, в том числе о неудаче) или None, если релиз не открылся."""
     now = time.time()
-    hit = _tag_cache.get(tag)
+    if source is None:
+        return _release_by_tag(tag, "Gitea") or _release_by_tag(tag, "GitHub")
+    hit = _tag_cache.get((source, tag))
     if hit and now - hit[0] < (TAG_CACHE_OK_S if hit[1] is not None else TAG_CACHE_FAIL_S):
         return hit[1]
     data = None
     try:
-        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/tags/{tag}", headers={
-            "User-Agent": "web_MVS-update", "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = _source_release(source, tag)
     except Exception as exc:
         log_event("updater.check", "Релиз %s не открылся" % tag, "warn", {"error": str(exc)})
-    _tag_cache[tag] = (now, data)
+    _tag_cache[source, tag] = (now, data)
     return data
 
 
 def release_asset(tag: str, name: str):
     """Архив name из релиза tag или None: для компонентов, чей архив остался в одном из прошлых релизов."""
-    data = _release_by_tag(tag)
-    if data is None:
-        return None
-    for item in data.get("assets", []):
-        if item.get("name") == name:
-            return item
+    for source in ("Gitea", "GitHub"):
+        data = _release_by_tag(tag, source) or {}
+        for item in data.get("assets", []):
+            if item.get("name") == name:
+                return item
     log_event("updater.check", "В релизе %s нет архива %s" % (tag, name), "warn")
     return None
 
@@ -230,7 +421,7 @@ def _main_asset(manifest, asset):
     found = release_asset(ent["tag"], ent["asset"])
     if found is not None:
         _latest_extra["main_notes"] = str((_release_by_tag(ent["tag"]) or {}).get("body") or "")
-    return found or asset
+    return found
 
 
 def _component_version(key: str, tag: str) -> str:
@@ -272,8 +463,8 @@ def check_latest(quiet: bool = False):
     except Exception as exc:
         if not quiet:
             log_event("updater.check", "Не удалось проверить обновления", "warn", {"error": str(exc)})
-        return {"current": current, "latest": None, "update_available": False,
-                "error": "Не удалось связаться с GitHub: " + str(exc)}
+        return {"current": current, "latest": None, "update_available": False, **source_state(),
+                "error": "Источники обновлений недоступны: " + str(exc)}
 
     latest = _component_version("main", tag)         # версия основного приложения (без манифеста — тег)
     # апдейт доступен только если релиз строго новее текущей — не предлагаем даунгрейд
@@ -290,6 +481,7 @@ def check_latest(quiet: bool = False):
                   {"current": current, "latest": latest, "available": available, "addons_due": due})
     _last_check_logged = key
     return {
+        **source_state(),
         "published_at": _latest_extra.get("published_at") or None,   # когда вышел релиз (для выдержки автообновления)
         "urgent": URGENT_MARK in (notes or "").lower(),               # [urgent] в тексте релиза — выдержку не ждём
         "addons_due": due,                                            # сервисы, которым нужно обновление (приложение при этом не трогаем)
@@ -360,7 +552,7 @@ def _download_stream(resp, out, max_bytes, deadline, chunk_size=1 << 20):
     return total
 
 
-def _download_resumable(url: str, dl_path: Path, size: int, deadline: float, max_idle: int = 6) -> None:
+def _download_resumable(url: str, dl_path: Path, size: int, deadline: float, max_idle: int = 6, timeout=60) -> None:
     """Скачать url в dl_path с докачкой (HTTP Range) для слабого интернета.
 
     Недокачанный dl_path сохраняется между попытками и между вызовами: обрыв или таймаут не сбрасывает прогресс, следующая
@@ -376,14 +568,23 @@ def _download_resumable(url: str, dl_path: Path, size: int, deadline: float, max
             have = 0
         if size > 0 and have == size:
             return
-        headers = {"User-Agent": "web_MVS-update"}
+        previous_size = have
+        headers = {"User-Agent": "web_MVS-update", "Accept-Encoding": "identity"}
         if have:
             headers["Range"] = "bytes=%d-" % have
         try:
             if time.time() > deadline:
                 raise TimeoutError("превышено общее время скачивания")
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with update_http.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200 and size > 0:
+                    declared = resp.headers.get("Content-Length")
+                    if declared is not None and int(declared) != size:
+                        raise ValueError("Размер HTTP-ответа не совпадает с размером архива релиза")
+                if resp.status == 206:
+                    ran = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", resp.headers.get("Content-Range", ""))
+                    if not ran or int(ran[1]) != have or int(ran[2])+1 != int(ran[3]) or (size and int(ran[3]) != size):
+                        raise ValueError("Неверный Content-Range при докачке архива")
                 if have and resp.status != 206:               # сервер не умеет докачку — пишем с начала
                     have = 0
                 with open(dl_path, "ab" if have else "wb") as out:
@@ -400,7 +601,7 @@ def _download_resumable(url: str, dl_path: Path, size: int, deadline: float, max
         except (OSError, urllib.error.URLError, http.client.HTTPException) as exc:
             last = exc
         now = dl_path.stat().st_size if dl_path.exists() else 0
-        idle = 0 if now > have else idle + 1
+        idle = 0 if now > previous_size else idle + 1
         if idle >= max_idle:
             raise OSError("нет связи: %s (скачано %.1f из %.1f МБ, продолжу с этого места при повторе)" % (last, now / 1e6, size / 1e6))
         log_event("updater.download", "Связь оборвалась — докачаю с места обрыва", "warn",
@@ -419,20 +620,28 @@ def download_latest(extract: bool = True, delta_only: bool = False):
         return {"ok": False, "error": "Обновление доступно только в собранной версии (.exe)"}
     if not _DL_LOCK.acquire(blocking=False):
         return {"ok": False, "busy": True, "error": "Скачивание уже идёт"}
+    global _selected_source
+    with _sources_lock:
+        _selected_source = None
     try:
         return _download_latest_locked(extract, delta_only)
     finally:
         _DL_LOCK.release()
 
 
-def _try_delta(asset: dict, tag: str, size: int, part_path: Path, deadline: float):
+def _try_delta(asset: dict, tag: str, size: int, part_path: Path, deadline: float, errors=None):
     """Докачать только изменившиеся файлы (см. delta_update). None — не вышло или не выгодно: вызывающий качает архив целиком."""
     try:
-        st = delta_update.fetch_delta(asset["browser_download_url"], size, _app_dir(), part_path, deadline)
+        digest = str(asset.get("digest") or "").removeprefix("sha256:")
+        st = delta_update.fetch_delta(asset["browser_download_url"], size, _app_dir(), part_path, deadline,
+                                     cache_dir=STAGING.with_name(STAGING.name + "_delta"), asset_sha256=digest,
+                                     file_hashes=_file_hashes(asset), attempts=1 if asset.get("_source") else 3)
         ver = _zip_version(part_path)
         if ver != _norm(tag):                            # собранный архив обязан быть именно той версии, что в релизе
             raise delta_update.DeltaError("версия в собранном архиве %r, ожидалась %r" % (ver, _norm(tag)))
     except Exception as exc:
+        if errors is not None:
+            errors.append(exc)
         log_event("updater.download", "Дельта-обновление не вышло — качаю архив целиком", "info", {"reason": str(exc)})
         try:
             part_path.unlink()
@@ -451,14 +660,23 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
         # чтобы не делать второй запрос и скачать ту же версию, что в UI
         tag, asset, _ = _fetch_latest_meta(max_age=120)
     except Exception as exc:
-        return {"ok": False, "error": "Не удалось связаться с GitHub: " + str(exc)}
+        return {"ok": False, "error": "Источники обновлений недоступны: " + str(exc)}
     if asset is None:
         return {"ok": False, "error": "В последнем релизе нет файла web_MVS_*.zip"}
 
     # архив этой версии уже скачан и проверен (фоновое автообновление или прошлое нажатие) — не стираем и не качаем заново
-    tag = _component_version("main", tag)               # дальше «tag» — версия основного приложения в релизе (по манифесту)
+    tag = asset.get("_version") or _component_version("main", tag)
     if staged_version() == _norm(tag) and (not extract or (STAGED / OLD_EXE_NAME).is_file()):
         return {"ok": True, "version": _norm(tag), "already": True}
+
+    preferred = source_state()["source"]
+    if asset.get("_source") and preferred and preferred != asset["_source"]:
+        try:
+            mirror = _mirror_asset(asset)
+            if mirror and (not asset.get("digest") or mirror.get("digest") == asset["digest"]):
+                asset = mirror
+        except (ValueError, OSError):
+            pass  # The exact pinned asset can still be fetched from the original provider.
 
     # имя приходит из GitHub API — берём только basename, чтобы оно не увело файл из STAGING
     zip_path = STAGING / Path(str(asset.get("name") or "web_MVS_new.zip")).name
@@ -479,26 +697,17 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
         shutil.rmtree(stash, ignore_errors=True)
 
     try:
-        log_event("updater.download", "Скачиваю релиз", "info", {"name": asset.get("name")})
-        size = int(asset.get("size") or 0)
-        deadline = time.time() + _DOWNLOAD_DEADLINE
-        delta = _try_delta(asset, tag, size, part_path, deadline)
-        if delta is None and delta_only:
-            shutil.rmtree(STAGING, ignore_errors=True)
-            return {"ok": False, "delta_failed": True, "error": "докачка изменившихся файлов не вышла"}
-        if delta is None:
-            _download_resumable(asset["browser_download_url"], dl_path, size, deadline)
-            try:
-                _verify_download(dl_path, asset)
-            except ValueError:                           # битый архив докачивать бессмысленно — в следующий раз с нуля
-                dl_path.unlink(missing_ok=True)
-                raise
-            os.replace(dl_path, part_path)
-        os.replace(part_path, zip_path)                  # готово: только теперь архив считается скачанным
+        delta = _fetch_package(asset, tag, part_path, dl_path, delta_only)
         if extract:
-            with zipfile.ZipFile(zip_path) as zf:
-                _safe_extract(zf, STAGED)
+            extracting = STAGING / "extracting"
+            with zipfile.ZipFile(part_path) as zf:
+                _safe_extract(zf, extracting)
+            os.replace(extracting, STAGED)
+        os.replace(part_path, zip_path)
     except Exception as exc:
+        if delta_only:
+            shutil.rmtree(STAGING, ignore_errors=True)
+            return {"ok": False, "delta_failed": True, "error": str(exc), **source_state()}
         log_event("updater.download", "Ошибка скачивания/распаковки", "error", {"error": str(exc)})
         try:
             part_path.unlink()
@@ -507,7 +716,7 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
         msg = "Ошибка скачивания: " + str(exc)
         if dl_path.is_file() and dl_path.stat().st_size > 0:
             msg += " Скачанное сохранено (%.1f МБ) — повторное нажатие продолжит." % (dl_path.stat().st_size / 1e6)
-        return {"ok": False, "error": msg}
+        return {"ok": False, "error": msg, **source_state()}
 
     staged_ver = staged_version()
     if not staged_ver and extract:
@@ -516,10 +725,117 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
         except Exception:
             pass
     log_event("updater.download", "Релиз скачан и проверен", "success", {"version": staged_ver, "extracted": extract, "delta": delta})
-    res = {"ok": True, "version": staged_ver or _norm(tag)}
+    res = {"ok": True, "version": staged_ver or _norm(tag), **source_state()}
     if delta:
         res["delta"] = delta
     return res
+
+
+def _mirror_asset(asset):
+    source = asset.get("_source")
+    if not source:
+        return None
+    other = "GitHub" if source == "Gitea" else "Gitea"
+    data = _release_by_tag(asset["_tag"], other) or {}
+    for candidate in data.get("assets", []):
+        if candidate["name"] != asset["name"] or candidate.get("size") != asset.get("size"):
+            continue
+        if asset.get("digest") and candidate.get("digest") and asset["digest"] != candidate["digest"]:
+            raise ValueError("Зеркала вернули разные SHA-256 одного архива")
+        # If the mirror publishes no digest, verify the full ZIP against the first source.
+        return candidate
+    return None
+
+
+def _fetch_package(asset, version, part, partial, delta_only):
+    deadline = time.time() + _DOWNLOAD_DEADLINE
+    cache_dir = STAGING.with_name(STAGING.name + "_delta")
+    if cache_dir.is_dir():
+        for path in cache_dir.iterdir():
+            if re.fullmatch(r"[0-9a-f]{64}(?:-\d+-\d+\.sqlite3|\.dl)", path.name):
+                try:
+                    if time.time() - path.stat().st_mtime > 14 * 86400:
+                        path.unlink()
+                except OSError:
+                    pass
+    primary_delta_errors = []
+    errors = []
+
+    def transfer(item, is_primary):
+        source = item.get("_source")
+        if source:
+            _status(source, "up", transfer=True)
+            log_event("updater.download", "Источник скачивания — " + source, "info",
+                      {"tag": item["_tag"], "name": item["name"]})
+        # A mirror without its own matching digest can provide a whole ZIP against the pinned
+        # primary checksum, but cannot supply blocks for the persistent delta cache.
+        verified_mirror = is_primary or not asset.get("digest") or item.get("digest") == asset["digest"]
+        failure = primary_delta_errors if is_primary else []
+        if verified_mirror:
+            delta = _try_delta(item, version, int(item.get("size") or 0), part, deadline, errors=failure)
+            if delta:
+                return delta
+        if delta_only:
+            raise failure[0] if failure else ValueError("Докачка изменившихся файлов не удалась")
+        if is_primary and source and failure and not isinstance(failure[0], delta_update.FullDownloadNeeded):
+            raise failure[0]
+        _fetch_whole(item, version, part, partial, deadline, asset.get("digest"), quick_fail=is_primary and bool(source))
+        return None
+
+    try:
+        return transfer(asset, True)
+    except Exception as exc:
+        errors.append(str(exc))
+        if delta_only and isinstance(exc, delta_update.FullDownloadNeeded):
+            raise
+        if asset.get("_source"):
+            _status(asset["_source"], "down", transfer=True)
+    try:
+        mirror = _mirror_asset(asset)
+        if mirror:
+            try:
+                return transfer(mirror, False)
+            except Exception:
+                _status(mirror["_source"], "down", transfer=True)
+                raise
+    except Exception as exc:
+        errors.append(str(exc))
+    # If only the delta path failed and the reserve could not help, still try the primary whole ZIP.
+    if not delta_only and asset.get("_source") and primary_delta_errors and not isinstance(primary_delta_errors[0], delta_update.FullDownloadNeeded):
+        try:
+            _status(asset["_source"], "up", transfer=True)
+            _fetch_whole(asset, version, part, partial, deadline, asset.get("digest"), quick_fail=True)
+            return None
+        except Exception as exc:
+            _status(asset["_source"], "down", transfer=True)
+            errors.append(str(exc))
+    raise OSError("; ".join(errors))
+
+
+def _fetch_whole(item, version, part, dest, deadline, pinned_digest, quick_fail):
+    source = item.get("_source")
+    checksum = pinned_digest or item.get("digest") or ""
+    if source:
+        identity = checksum or f"{source}/{item['_tag']}/{item['name']}"
+        key = hashlib.sha256(identity.encode()).hexdigest()
+        dest = STAGING.with_name(STAGING.name + "_delta") / (key + ".dl")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        log_event("updater.download", "Загружаю полный архив с " + source, "info", {"name": item["name"]})
+    try:
+        _download_resumable(item["browser_download_url"], dest, int(item.get("size") or 0), deadline,
+                            max_idle=1 if quick_fail else 6, timeout=12 if quick_fail else 60)
+        _verify_download(dest, {**item, "digest": checksum})
+        if source:
+            if _zip_version(dest) != _norm(version):
+                raise ValueError("Архив не содержит ожидаемую версию приложения")
+            if not checksum:
+                with zipfile.ZipFile(dest) as bundle:
+                    if bundle.testzip() is not None:
+                        raise ValueError("Архив повреждён")
+        os.replace(dest, part)
+    except (ValueError, zipfile.BadZipFile):
+        dest.unlink(missing_ok=True)
+        raise
 
 
 def _ps_quote(value) -> str:

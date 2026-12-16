@@ -13,10 +13,13 @@ import json
 import os
 import threading
 import time
-import urllib.request
+import update_http
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import quote, urlsplit
+
+GITEA_PACK = update_http.GATEWAY + "/assets/trainer-pack/"
+GITHUB_PACK = "https://github.com/m228/web_MVS/releases/download/trainer-pack/"
 
 CHUNK = 256 * 1024
 TIMEOUT = 30.0
@@ -109,12 +112,15 @@ def download_one(url: str, dest: Path, size: int, sha256: str, progress: Optiona
     part = dest.with_name(dest.name + ".part")
     h = hashlib.sha256()
     got = 0
+    deadline = time.monotonic() + max(180, size / 8192)
     try:
-        with (opener or urllib.request.urlopen)(url, timeout=TIMEOUT) as r, open(part, "wb") as f:
+        with (opener or update_http.urlopen)(url, timeout=TIMEOUT) as r, open(part, "wb") as f:
             while True:
-                b = r.read(CHUNK)
+                b = (getattr(r, "read1", None) or r.read)(CHUNK)
                 if not b:
                     break
+                if time.monotonic() > deadline:
+                    raise TimeoutError("истекло время скачивания файла")
                 got += len(b)
                 if got > size:
                     raise ValueError("файл больше, чем в манифесте")
@@ -183,7 +189,23 @@ class Downloader:
             with self._lock:
                 self.state["file"] = n
             try:
-                download_one(url_for(self.manifest, n, self.override), self.pack_dir / n, int(files[n]["size"]), files[n]["sha256"], self._progress, self.opener)
+                url = url_for(self.manifest, n, self.override)
+                urls = [url]
+                if not self.override and url.startswith(GITEA_PACK):
+                    urls.append(url_for(self.manifest, n, GITHUB_PACK))
+                with self._lock:
+                    done_before = self.state["done"]
+                for index, address in enumerate(urls):
+                    with self._lock:
+                        self.state["source"] = urlsplit(address).hostname
+                    try:
+                        download_one(address, self.pack_dir / n, int(files[n]["size"]), files[n]["sha256"], self._progress, self.opener)
+                        break
+                    except Exception:
+                        with self._lock:
+                            self.state["done"] = done_before
+                        if index + 1 == len(urls):
+                            raise
             except Exception as e:                       # сеть, обрыв, хэш: файл остаётся недокачанным, остальные пробуем дальше
                 with self._lock:
                     self.state["errors"][n] = str(e) or e.__class__.__name__

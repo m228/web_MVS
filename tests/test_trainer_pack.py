@@ -175,3 +175,20 @@ def test_belt_lesson_targets_exist():
         assert piece in scripts + html, piece
     for f in ("fill_on_pct", "stop_s"):
         assert "'%s'" % f in scripts
+
+
+def test_default_pack_falls_back_after_invalid_file(tmp_path):
+    import io
+
+    calls = []
+    data = b"lesson"
+    manifest = {"base_url": trainer_pack.GITEA_PACK, "files": {"a.mp4": {"size": len(data), "sha256": _sha(data)}}}
+
+    def open_file(url, timeout):
+        calls.append(url)
+        return io.BytesIO(b"broken" if url.startswith(trainer_pack.GITEA_PACK) else data)
+
+    status = trainer_pack.Downloader(tmp_path, manifest, opener=open_file).start(["a.mp4"], wait=True)
+    assert calls == [trainer_pack.GITEA_PACK + "a.mp4", trainer_pack.GITHUB_PACK + "a.mp4"]
+    assert status["done"] == status["total"] == len(data) and not status["errors"]
+    assert (tmp_path / "a.mp4").read_bytes() == data

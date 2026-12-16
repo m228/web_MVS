@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 import trainer_api    # noqa: E402
 import trainer_pack   # noqa: E402
 
-BASE_URL = "https://github.com/m228/web_MVS/releases/download/trainer-pack/"
+BASE_URL = "https://176.108.253.66/updates/assets/trainer-pack/"
 OUT = ROOT / "page" / "static" / "trainer-pack.json"
 
 

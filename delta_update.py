@@ -11,13 +11,17 @@ GitHub отдаёт asset с HTTP Range, поэтому у zip можно про
 from __future__ import annotations
 
 import io
+import hashlib
 import os
+import re
 import shutil
+import sqlite3
 import time
 import urllib.error
 import urllib.request
 import zipfile
 import zlib
+import update_http
 from collections import Counter, OrderedDict
 from pathlib import Path
 
@@ -32,10 +36,15 @@ class DeltaError(Exception):
     """Дельта невозможна или не получилась — вызывающий качает архив целиком."""
 
 
+class FullDownloadNeeded(DeltaError):
+    """Источник работает, но для этого файла загрузка целиком предпочтительна."""
+
+
 class HttpRangeFile(io.RawIOBase):
     """Только для чтения файл поверх HTTP Range (для zipfile.ZipFile)."""
 
-    def __init__(self, url: str, size: int, deadline: float = 0.0, timeout: float = 30.0):
+    def __init__(self, url: str, size: int, deadline: float = 0.0, timeout: float = 30.0,
+                 cache: sqlite3.Connection | None = None, attempts=ATTEMPTS):
         super().__init__()
         self.url0, self.url = url, url
         self.size = int(size)
@@ -44,6 +53,9 @@ class HttpRangeFile(io.RawIOBase):
         self.timeout = timeout
         self.fetched = 0                          # сколько байт реально пришло по сети
         self.requests = 0
+        self.reused = 0
+        self.cache = cache
+        self.attempts = attempts
         self._cache: OrderedDict = OrderedDict()
 
     def readable(self):
@@ -64,15 +76,19 @@ class HttpRangeFile(io.RawIOBase):
         start = i * BLOCK
         end = min(self.size, start + BLOCK) - 1
         last = None
-        for attempt in range(ATTEMPTS):
+        for attempt in range(self.attempts):
             if self.deadline and time.time() > self.deadline:
                 raise DeltaError("превышено общее время скачивания")
-            req = urllib.request.Request(self.url, headers=dict(UA, Range="bytes=%d-%d" % (start, end)))
+            req = urllib.request.Request(self.url, headers={**UA, "Range": "bytes=%d-%d" % (start, end), "Accept-Encoding": "identity"})
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with update_http.urlopen(req, timeout=self.timeout) as resp:
                     if resp.status != 206:
-                        raise DeltaError("сервер не поддерживает Range (HTTP %s)" % resp.status)
-                    data = resp.read()
+                        raise FullDownloadNeeded("сервер не поддерживает Range (HTTP %s)" % resp.status)
+                    if resp.headers.get("Content-Range", "").lower() != f"bytes {start}-{end}/{self.size}":
+                        raise DeltaError("неверный Content-Range")
+                    if resp.headers.get("Content-Encoding", "identity").lower() != "identity":
+                        raise DeltaError("неподходящий Content-Encoding")
+                    data = resp.read(end - start + 2)
                     self.url = resp.geturl()      # подписанный адрес хранилища: следующие блоки идут без редиректа через GitHub
                 if len(data) != end - start + 1:
                     raise OSError("блок %d: получено %d из %d байт" % (i, len(data), end - start + 1))
@@ -84,19 +100,34 @@ class HttpRangeFile(io.RawIOBase):
             except (OSError, urllib.error.URLError) as exc:      # HTTPError — тоже OSError
                 last = exc
                 self.url = self.url0                  # подписанный адрес мог протухнуть — начнём заново через GitHub
-                time.sleep(1.0 * (attempt + 1))
+                if attempt + 1 < self.attempts:
+                    time.sleep(1.0 * (attempt + 1))
         raise DeltaError("не удалось прочитать блок %d: %s" % (i, last))
 
     def _block(self, i: int) -> bytes:
         b = self._cache.get(i)
         if b is None:
-            b = self._fetch(i)
+            b = self._load_block(i)
             self._cache[i] = b
             while len(self._cache) > CACHE_BLOCKS:
                 self._cache.popitem(last=False)
         else:
             self._cache.move_to_end(i)
         return b
+
+    def _load_block(self, i: int) -> bytes:
+        if self.cache is None:
+            return self._fetch(i)
+        row = self.cache.execute("SELECT digest, data FROM blocks WHERE number=?", (i,)).fetchone()
+        if row is not None:
+            digest, data = row
+            if len(data) == min(BLOCK, self.size - i * BLOCK) and hashlib.sha256(data).digest() == digest:
+                self.reused += len(data)
+                return data
+        data = self._fetch(i)
+        with self.cache:
+            self.cache.execute("INSERT OR REPLACE INTO blocks VALUES(?, ?, ?)", (i, hashlib.sha256(data).digest(), data))
+        return data
 
     def read(self, n=-1):
         if n is None or n < 0:
@@ -149,7 +180,8 @@ def plan(zf: zipfile.ZipFile, app_dir: Path):
     return same, fetch
 
 
-def fetch_delta(url: str, size: int, app_dir: Path, out_path: Path, deadline: float = 0.0, min_gain: float = 0.3) -> dict:
+def fetch_delta(url: str, size: int, app_dir: Path, out_path: Path, deadline: float = 0.0, min_gain: float = 0.3,
+                *, cache_dir: Path | None = None, asset_sha256: str = "", file_hashes=None, attempts=ATTEMPTS) -> dict:
     """Собрать в out_path полный zip релиза: изменившиеся файлы — по сети (Range), остальные — из app_dir.
 
     min_gain — минимальная доля экономии трафика, иначе смысла нет (DeltaError, качаем целиком).
@@ -157,7 +189,16 @@ def fetch_delta(url: str, size: int, app_dir: Path, out_path: Path, deadline: fl
     """
     if size <= 0:
         raise DeltaError("неизвестен размер архива")
-    rf = HttpRangeFile(url, size, deadline)
+    # Across sources only a trusted SHA-256 of the entire original ZIP identifies the same bytes.
+    cache = None
+    cache_path = None
+    if cache_dir is not None and re.fullmatch(r"[a-fA-F0-9]{64}", asset_sha256):
+        cache_dir.mkdir(exist_ok=True, parents=True)
+        cache_path = cache_dir / f"{asset_sha256.lower()}-{size}-{BLOCK}.sqlite3"
+        cache = sqlite3.connect(cache_path)
+        cache.execute("CREATE TABLE IF NOT EXISTS blocks(number INTEGER PRIMARY KEY, digest BLOB NOT NULL, data BLOB NOT NULL)")
+    rf = HttpRangeFile(url, size, deadline, timeout=12 if attempts == 1 else 30, cache=cache, attempts=attempts)
+    done = False
     try:
         try:
             zf = zipfile.ZipFile(rf)
@@ -170,7 +211,8 @@ def fetch_delta(url: str, size: int, app_dir: Path, out_path: Path, deadline: fl
             counts = Counter((i.CRC, i.file_size) for i in fetch)
             twins = {}                              # содержимое уже докачанного файла, у которого есть двойник
             if total <= 0 or need > total * (1.0 - min_gain):
-                raise DeltaError("выигрыш мал (нужно %d из %d байт) — проще скачать целиком" % (need, total))
+                done = True
+                raise FullDownloadNeeded("выигрыш мал (нужно %d из %d байт) — проще скачать целиком" % (need, total))
             fetch_names = {i.filename for i in fetch}
             with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as out:
                 for info in zf.infolist():
@@ -198,7 +240,14 @@ def fetch_delta(url: str, size: int, app_dir: Path, out_path: Path, deadline: fl
                     got = out.getinfo(info.filename)
                     if got.CRC != info.CRC or got.file_size != info.file_size:
                         raise DeltaError("файл %s не совпал с оглавлением релиза" % info.filename)
-            return {"total": total, "fetched": rf.fetched, "files": len(same) + len(fetch), "changed": len(fetch), "requests": rf.requests}
+            done = True
+            if file_hashes is not None:
+                _verify_files(out_path, file_hashes)
+            return {"total": total, "fetched": rf.fetched, "reused": rf.reused, "files": len(same) + len(fetch), "changed": len(fetch), "requests": rf.requests}
+    except zipfile.BadZipFile as exc:
+        done = True  # discard incorrect remote range blocks before the next attempt
+        _unlink(out_path)
+        raise DeltaError(str(exc)) from exc
     except DeltaError:
         _unlink(out_path)
         raise
@@ -207,6 +256,10 @@ def fetch_delta(url: str, size: int, app_dir: Path, out_path: Path, deadline: fl
         raise DeltaError(str(exc))
     finally:
         rf.close()
+        if cache is not None:
+            cache.close()
+            if done:
+                _unlink(cache_path)
 
 
 def _unlink(path: Path):
@@ -214,3 +267,18 @@ def _unlink(path: Path):
         os.unlink(path)
     except OSError:
         pass
+
+
+def _verify_files(path, expected):
+    with zipfile.ZipFile(path) as archive:
+        entries = [item for item in archive.infolist() if not item.is_dir()]
+        names = {item.filename for item in entries}
+        if len(entries) != len(names) or names != expected.keys():
+            raise DeltaError("Состав ZIP не совпадает с опубликованным списком файлов")
+        for item in entries:
+            checksum = hashlib.sha256()
+            with archive.open(item) as stream:
+                for block in iter(lambda: stream.read(1 << 20), b""):
+                    checksum.update(block)
+            if checksum.hexdigest() != expected[item.filename]:
+                raise DeltaError("Неверная сумма SHA-256 файла " + item.filename)

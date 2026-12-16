@@ -366,7 +366,7 @@ def test_build_and_release_scripts_ship_level_service():
     assert "make_manifest.py --write-versions" in build and "make_manifest.py --dist dist" in build, "версии сервисов и манифест — из make_manifest"
     assert "make_manifest.py --plan" in build and 'if "%BUILD_main%"=="0"' in build, "приложение не менялось — PyInstaller не запускается"
     assert 'copy /Y VERSION "' not in build.replace('copy /Y VERSION "dist', ""), "версия сервисов больше не копируется из главного VERSION"
-    assert "release_files.txt" in rel and "--notes-file" in rel and "!FILES!" in rel, "release.bat публикует список из release_files.txt"
+    assert "scripts\\stage_release.py" in rel and "--publish-tag" in rel, "release.bat вызывает издатель для проверенного списка сборки"
     assert "%ZIP" not in rel, "жёсткого списка из пяти архивов больше нет"
     for f in ("UpdaterLevel.bat", "UpdaterLevel.ps1"):
         assert (ROOT / f).is_file()

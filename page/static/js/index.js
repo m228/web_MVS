@@ -1015,6 +1015,54 @@ async function loadCurrentVersion() {
   }
 }
 
+const checkingSources = new Set();
+const sourceEpoch = {};
+
+function showUpdateSources(state) {
+  if (!state?.sources) return;
+  const labels = {up: 'доступен', down: 'недоступен', timeout: 'нет ответа', pending: 'проверяется', unknown: 'ещё не проверен'};
+  document.querySelectorAll('.release-sources [data-source]').forEach((el) => {
+    const name = el.dataset.source;
+    const epoch = state.source_epoch?.[name] ?? 0;
+    if (epoch < (sourceEpoch[name] || 0)) return;
+    sourceEpoch[name] = epoch;
+    const status = checkingSources.has(name) ? 'pending' : state.sources[name] || 'unknown';
+    const selected = name === state.source;
+    el.dataset.status = status;
+    el.setAttribute('aria-current', String(selected));
+    el.setAttribute('aria-busy', String(status === 'pending'));
+    el.disabled = checkingSources.has(name);
+    el.title = 'Проверить ' + name + ' — ' + labels[status] + (selected ? ' · источник скачивания' : '');
+    el.setAttribute('aria-label', el.title);
+  });
+}
+
+async function checkUpdateSource(el) {
+  const name = el.dataset.source;
+  if (checkingSources.has(name)) return;
+  checkingSources.add(name);
+  el.disabled = true;
+  el.dataset.status = 'pending';
+  el.setAttribute('aria-busy', 'true');
+  el.setAttribute('aria-label', name + ' — проверяется');
+  try {
+    const response = await fetch('/api/update/sources/' + encodeURIComponent(name), {cache: 'no-store'});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const state = await response.json();
+    checkingSources.delete(name);
+    showUpdateSources(state);
+  } catch (error) {
+    el.dataset.status = error.message.startsWith('HTTP ') ? 'down' : 'timeout';
+    el.title = 'Проверить ' + name + ' — нет ответа от приложения';
+    el.setAttribute('aria-label', el.title);
+    el.setAttribute('aria-current', 'false');
+  } finally {
+    checkingSources.delete(name);
+    el.disabled = false;
+    el.setAttribute('aria-busy', String(el.dataset.status === 'pending'));
+  }
+}
+
 async function checkUpdates() {
   const els = getUpdateEls();
   if (!els.checkBtn) return;
@@ -1024,6 +1072,7 @@ async function checkUpdates() {
   clearUpdateActions();
 
   const data = await UpdateApi.check();
+  showUpdateSources(data);
   els.checkBtn.disabled = false;
 
   if (!data) {
@@ -1055,6 +1104,7 @@ async function downloadUpdate() {
   setUpdateStatus('Скачиваю обновление…');
 
   const data = await UpdateApi.download();
+  showUpdateSources(data);
 
   if (!data || !data.ok) {
     setUpdateStatus(data?.error || 'Не удалось скачать обновление', 'status-chip--error');
@@ -1121,6 +1171,7 @@ async function restartStaged() {
 function initAutoUpdateCard() {
   if (!window.UpdateState || !getUpdateEls().card) return;
   UpdateState.on('state', (s) => {
+    showUpdateSources(s);
     if (s.staged && s.staged !== updateReadyShown) showUpdateReady(s.staged);
   });
   UpdateState.on('countdown', () => { clearUpdateActions(); setUpdateStatus('Варки нет — перезапуск сейчас…', 'status-chip--warn'); });
@@ -1324,6 +1375,11 @@ async function applySelectedUpdate() {
 function initUpdateCard() {
   const els = getUpdateEls();
   if (!els.card) return;
+  els.card.querySelectorAll('.release-sources button').forEach(el => {
+    el.addEventListener('click', () => checkUpdateSource(el));
+  });
+  fetch('/api/update/sources', {cache: 'no-store'}).then(r => r.ok ? r.json() : null)
+    .then(showUpdateSources).catch(() => {});
 
   if (els.checkBtn) {
     els.checkBtn.addEventListener('click', checkUpdates);

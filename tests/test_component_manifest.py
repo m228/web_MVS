@@ -69,7 +69,7 @@ class _Resp:
     def __init__(self, body):
         self._b = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
 
-    def read(self):
+    def read(self, size=-1):
         return self._b
 
     def __enter__(self):
@@ -88,6 +88,7 @@ def _fake_github(monkeypatch, routes: dict, calls: list):
         return _Resp(routes[url])
     monkeypatch.setattr(updater.urllib.request, "urlopen", fn)
     monkeypatch.setattr(updater, "_tag_cache", {})        # память о релизах по тегу — у каждого теста своя
+    monkeypatch.setattr(updater, "_github_probe", None)
     for k in ("manifest", "published_at"):              # _fetch_latest_meta пишет их в общий словарь: вернуть как было, не влиять на другие тесты
         monkeypatch.setitem(updater._latest_extra, k, updater._latest_extra.get(k))
 
@@ -101,7 +102,7 @@ def _partial_release_routes():
         updater.API_LATEST: {"tag_name": "v3.0.5", "published_at": "2026-11-18T10:00:00Z", "body": "", "assets": [
             {"name": "motion_service_v3.0.2.zip", "browser_download_url": "http://x/m.zip"},
             {"name": "components.json", "browser_download_url": "http://x/components.json"}]},
-        "http://x/components.json": manifest,
+        updater.GITHUB_ASSETS + "/v3.0.5/components.json": manifest,
         "https://api.github.com/repos/%s/releases/tags/v3.0.4" % updater.REPO: {"tag_name": "v3.0.4", "assets": [
             {"name": "cv_service_v3.0.4.zip", "browser_download_url": "http://x/cv.zip"},
             {"name": "web_MVS_v3.0.4.zip", "browser_download_url": "http://x/app.zip", "size": 5}]},
@@ -118,7 +119,8 @@ def test_partial_release_main_archive_taken_from_older_release(tmp_path, monkeyp
     r = updater.check_latest(quiet=True)
     assert r["latest"] == "3.0.4" and r["update_available"] is True and r["has_asset"] is True
     tag, asset, _ = updater._fetch_latest_meta()
-    assert tag == "v3.0.5" and asset["name"] == "web_MVS_v3.0.4.zip" and asset["browser_download_url"] == "http://x/app.zip"
+    assert tag == "v3.0.5" and asset["name"] == "web_MVS_v3.0.4.zip"
+    assert asset["browser_download_url"] == updater.GITHUB_ASSETS + "/v3.0.4/web_MVS_v3.0.4.zip"
     assert any(c.endswith("/releases/tags/v3.0.4") for c in calls)
 
 
@@ -479,9 +481,9 @@ def test_main_verify_cli_reads_dist_files(tmp_path, monkeypatch):
                                                "motion": {"version": "3.0.6", "tag": "v3.0.6", "asset": "motion_service_v3.0.6.zip"}}}
     (dist / "components.json").write_text(json.dumps(man), encoding="utf-8")
     (dist / "release_files.txt").write_text("dist\\motion_service_v3.0.6.zip\ndist\\components.json\n", encoding="utf-8")
-    monkeypatch.setattr(mm, "gh_release_assets", lambda tag: {"web_MVS_v3.0.5.zip"})
+    monkeypatch.setattr(mm, "release_assets", lambda tag: {"web_MVS_v3.0.5.zip"})
     assert mm.main(["--verify", "--dist", str(dist)]) == 0
-    monkeypatch.setattr(mm, "gh_release_assets", lambda tag: set())
+    monkeypatch.setattr(mm, "release_assets", lambda tag: set())
     assert mm.main(["--verify", "--dist", str(dist)]) == 1, "в релизе v3.0.5 нет архива приложения"
 
 

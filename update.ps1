@@ -26,7 +26,7 @@
 param(
     [string]$Root = '',
     [string]$ZipPath = '',
-    [string]$Repo = 'm228/web_MVS',
+    [ValidatePattern('^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$')][string]$Repo = 'm228/web_MVS',
     [int]$Port = 8000,
     [switch]$Force,
     [switch]$NoRestart,
@@ -39,7 +39,9 @@ param(
     [switch]$NoBrowser,
     [int]$StableSec = 45,
     [string]$PythonInstaller = '',
-    [switch]$NoPython
+    [switch]$NoPython,
+    [ValidateSet('cv','level','motion','video','voice')][string]$DownloadService,
+    [string]$ArchiveOut
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # без полосы прогресса: в Windows PowerShell 5.1 она сильно тормозит скачивание
@@ -69,9 +71,10 @@ function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     return ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
-if (-not $NoElevate -and -not (Test-Admin)) {
+if (-not $DownloadService -and -not $NoElevate -and -not (Test-Admin)) {
     Write-Host '[update] Нужны права администратора — запрашиваю (подтвердите окно Windows)...'
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Elevated', '-Root', "`"$Root`"", '-Port', $Port)
+    if ($PSBoundParameters.ContainsKey('Repo')) { $argList += @('-Repo', $Repo) }
     if ($ZipPath) { $argList += @('-ZipPath', "`"$ZipPath`"") }
     if ($Force) { $argList += '-Force' }
     if ($NoRestart) { $argList += '-NoRestart' }
@@ -135,7 +138,7 @@ try {
 # sha256 из метаданных релиза GitHub ('sha256:<hex>'); пусто — у релиза нет дайджеста, проверяется только размер
 function Get-AssetSha($asset) {
     $d = [string]$asset.digest
-    if ($d.StartsWith('sha256:')) { return $d.Substring(7) }
+    if ($d -match '^sha256:([0-9a-f]{64})$') { return $Matches[1].ToLowerInvariant() }
     return ''
 }
 
@@ -153,7 +156,7 @@ function Invoke-WithRetry([scriptblock]$Action, [int]$Tries = 3) {
     }
 }
 
-function Receive-Part([string]$url, [string]$part, [int64]$size, [int]$logEverySec, [int]$stallSec) {
+function Receive-Part([string]$url, [string]$part, [int64]$size, [int]$logEverySec, [int]$stallSec, [string]$ifRange = '', [datetime]$deadline = [datetime]::MaxValue) {
     # Одна попытка скачивания: дописывает $part с того места, где он оборвался (HTTP Range). Ответ без Range (200) — пишем с начала.
     # Оборвалась связь — исключение, но всё, что успело прийти, остаётся в $part: следующая попытка продолжит оттуда.
     $have = 0
@@ -163,7 +166,10 @@ function Receive-Part([string]$url, [string]$part, [int64]$size, [int]$logEveryS
     $req.Proxy = [System.Net.WebRequest]::DefaultWebProxy
     $req.Timeout = 60000                                  # ждать ответ сервера
     $req.ReadWriteTimeout = $stallSec * 1000              # «повисшая» связь без обрыва: чтение оборвётся, и попытка начнётся снова
-    if ($have -gt 0) { $req.AddRange([int64]$have) }
+    if ($have -gt 0) {
+        $req.AddRange([int64]$have)
+        if ($ifRange) { $req.Headers['If-Range'] = $ifRange }
+    }
     try { $resp = $req.GetResponse() }
     catch [System.Net.WebException] {
         $r = $_.Exception.Response
@@ -174,9 +180,11 @@ function Receive-Part([string]$url, [string]$part, [int64]$size, [int]$logEveryS
         throw
     }
     try {
+        if ($ifRange -and [string]$resp.Headers['ETag'] -cne $ifRange) { throw 'Изменился ETag архива' }
         if ($have -gt 0) {
             $cr = [string]$resp.Headers['Content-Range']
-            if ([int]$resp.StatusCode -ne 206 -or $cr -notmatch ('^bytes ' + $have + '-')) { $have = 0 }   # сервер не умеет докачку — пишем с начала
+            if ([int]$resp.StatusCode -eq 206 -and ($cr -notmatch ('^bytes ' + $have + '-[0-9]+/([0-9]+)$') -or ($size -gt 0 -and [int64]$Matches[1] -ne $size))) { throw 'неверный диапазон ответа сервера' }
+            if ([int]$resp.StatusCode -ne 206) { $have = 0 }   # сервер не умеет докачку — пишем с начала
             else { Log ("докачиваю с {0:N1} МБ" -f ($have / 1MB)) }
         }
         $mode = [System.IO.FileMode]::Create
@@ -187,6 +195,11 @@ function Receive-Part([string]$url, [string]$part, [int64]$size, [int]$logEveryS
             $buf = New-Object byte[] 262144
             $total = $have; $lastLog = Get-Date
             while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+                if ([datetime]::UtcNow -gt $deadline) { throw 'Истекло время загрузки архива' }
+                if ($size -gt 0 -and $n -gt ($size - $total)) {
+                    $fs.SetLength($have)
+                    throw 'Сервер прислал больше объявленного размера архива'
+                }
                 $fs.Write($buf, 0, $n); $total += $n
                 if (((Get-Date) - $lastLog).TotalSeconds -ge $logEverySec) {
                     $lastLog = Get-Date
@@ -197,53 +210,65 @@ function Receive-Part([string]$url, [string]$part, [int64]$size, [int]$logEveryS
     } finally { $resp.Close() }
 }
 
-function Save-Download([string]$url, [string]$out, [int64]$size = 0, [string]$sha256 = '', [int]$logEverySec = 10, [int]$stallSec = 60, [int]$maxIdle = 15, [int]$maxPauseSec = 60) {
+function Save-Download([string]$url, [string]$out, [int64]$size = 0, [string]$sha256 = '', [int]$logEverySec = 10, [int]$stallSec = 60, [int]$maxIdle = 15, [int]$maxPauseSec = 60, [string]$identity = '', [bool]$allowResume = $true, [string]$ifRange = '', [datetime]$deadline = [datetime]::MaxValue) {
     # Скачивание с докачкой для слабого интернета. Недокачанный файл лежит в $script:DlDir как *.part и переживает обрывы, повторы и
     # даже новый запуск апдейтера: каждая попытка продолжает с места обрыва. Попытки, в которых хоть что-то пришло, не считаются:
     # сдаёмся только после $maxIdle подряд без единого байта (паузы 5, 10, 20, 40, 60... с). Размер и sha256 сверяются в конце;
     # не сошлась сумма — один раз качаем заново с нуля.
     New-Item -ItemType Directory -Force -Path $script:DlDir | Out-Null
-    $part = Join-Path $script:DlDir ((Split-Path -Leaf $out) + '.part')
-    Get-ChildItem -LiteralPath $script:DlDir -Filter '*.part' -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -ne $part } | Remove-Item -Force -ErrorAction SilentlyContinue     # обрывки от других версий не копим
-    $idle = 0; $fresh = $false
-    while ($true) {
-        $have = 0
-        if (Test-Path -LiteralPath $part) { $have = (Get-Item -LiteralPath $part).Length }
-        if ($size -gt 0 -and $have -gt $size) { Remove-Item -LiteralPath $part -Force; $have = 0 }
-        $err = ''
-        if ($size -le 0 -or $have -lt $size) {
-            try { Receive-Part $url $part $size $logEverySec $stallSec } catch { $err = $_.Exception.Message }
-        }
-        $now = 0
-        if (Test-Path -LiteralPath $part) { $now = (Get-Item -LiteralPath $part).Length }
-        $complete = if ($size -gt 0) { $now -eq $size } else { -not $err -and $now -gt 0 }
-        if ($complete) {
-            if ($sha256) {
-                $actual = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLower()
-                if ($actual -ne $sha256.ToLower()) {
-                    Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-                    if ($fresh) { throw 'контрольная сумма архива не совпала — скачивание повреждено' }
-                    $fresh = $true
-                    Log 'контрольная сумма не совпала — качаю заново с нуля' 'Yellow'
-                    continue
-                }
-                Log 'контрольная сумма подтверждена' 'Green'
+    $leaf = if ($identity) { $identity } else { Split-Path -Leaf $out }
+    $part = Join-Path $script:DlDir ($leaf + '.part')
+    $lockPath = $part + '.lock'
+    $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'Write', 'None')
+    try {
+        $idle = 0; $fresh = $false
+        while ($true) {
+            if ([datetime]::UtcNow -gt $deadline) { throw 'Истекло время загрузки архива' }
+            if (-not $allowResume) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+            $have = 0
+            if (Test-Path -LiteralPath $part) { $have = (Get-Item -LiteralPath $part).Length }
+            if ($size -gt 0 -and $have -gt $size) { Remove-Item -LiteralPath $part -Force; $have = 0 }
+            $err = ''
+            if ($size -le 0 -or $have -lt $size) {
+                try { Receive-Part $url $part $size $logEverySec $stallSec $ifRange $deadline } catch { $err = $_.Exception.Message }
             }
-            Move-Item -LiteralPath $part -Destination $out -Force
-            if (-not (Get-ChildItem -LiteralPath $script:DlDir -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $script:DlDir -Force -ErrorAction SilentlyContinue }
-            return
+            $now = 0
+            if (Test-Path -LiteralPath $part) { $now = (Get-Item -LiteralPath $part).Length }
+            $complete = if ($size -gt 0) { $now -eq $size } else { -not $err -and $now -gt 0 }
+            if ($complete) {
+                if ($sha256) {
+                    $actual = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLower()
+                    if ($actual -ne $sha256.ToLower()) {
+                        Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+                        if ($fresh) { throw 'контрольная сумма архива не совпала — скачивание повреждено' }
+                        $fresh = $true
+                        Log 'контрольная сумма не совпала — качаю заново с нуля' 'Yellow'
+                        continue
+                    }
+                    Log 'контрольная сумма подтверждена' 'Green'
+                }
+                Move-Item -LiteralPath $part -Destination $out -Force
+                return
+            }
+            if ($allowResume -and $now -gt $have) { $idle = 0 } else { $idle++ }
+            $szText = ''
+            if ($size -gt 0) { $szText = " из {0:N1}" -f ($size / 1MB) }
+            if ($idle -ge $maxIdle) {
+                if (-not $allowResume) { throw "Не удалось получить архив целиком: $err" }
+                throw ("не удалось докачать: {0} попыток подряд без данных ({1}). Скачано {2:N1}{3} МБ сохранено в {4} — следующий запуск продолжит" -f $idle, $err, ($now / 1MB), $szText, $script:DlDir)
+            }
+            $pause = [Math]::Min($maxPauseSec, 5 * [Math]::Pow(2, [Math]::Max(0, $idle - 1)))
+            if (-not $err) { $err = 'соединение закрыто раньше времени' }
+            if ($allowResume) {
+                Log ("связь оборвалась: {0} — скачано {1:N1}{2} МБ, продолжу с этого места через {3} с" -f $err, ($now / 1MB), $szText, $pause) 'Yellow'
+            } else { Log "Архив не получен целиком: $err — повторю загрузку через $pause с" 'Yellow' }
+            Start-Sleep -Seconds $pause
         }
-        if ($now -gt $have) { $idle = 0 } else { $idle++ }
-        $szText = ''
-        if ($size -gt 0) { $szText = " из {0:N1}" -f ($size / 1MB) }
-        if ($idle -ge $maxIdle) {
-            throw ("не удалось докачать: {0} попыток подряд без данных ({1}). Скачано {2:N1}{3} МБ сохранено в {4} — следующий запуск продолжит" -f $idle, $err, ($now / 1MB), $szText, $script:DlDir)
-        }
-        $pause = [Math]::Min($maxPauseSec, 5 * [Math]::Pow(2, [Math]::Max(0, $idle - 1)))
-        if (-not $err) { $err = 'соединение закрыто раньше времени' }
-        Log ("связь оборвалась: {0} — скачано {1:N1}{2} МБ, продолжу с этого места через {3} с" -f $err, ($now / 1MB), $szText, $pause) 'Yellow'
-        Start-Sleep -Seconds $pause
+    } finally {
+        if (-not $allowResume) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+        $lock.Dispose()
+        Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+        try { [IO.Directory]::Delete($script:DlDir) } catch {} # только если каталог уже пуст
     }
 }
 
@@ -257,9 +282,9 @@ function Get-AppExe([string]$root) {
 }
 
 function Get-AppProcess {
-    # web_MVS — как раньше, все; MaxVision — только из папки установки (так может называться и чужая программа)
-    @(Get-Process -Name 'web_MVS' -ErrorAction SilentlyContinue)
-    @(Get-Process -Name 'MaxVision' -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) })
+    $paths = @($ExeNames | ForEach-Object { Join-Path $Root $_ })
+    Get-Process -Name 'MaxVision','web_MVS' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path -iin $paths }
 }
 
 function Stop-App {
@@ -410,11 +435,11 @@ function Invoke-Update {
         } finally { $za.Dispose() }
         Log "версия в архиве $([IO.Path]::GetFileName($zipFile)): $latest"
     } else {
-        Log 'смотрю последний релиз на GitHub...'
+        Log 'проверяю последний релиз...'
         try {
-            $rel = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing }
+            $rel = Get-Release
+            if (-not $rel) { throw 'источники обновлений недоступны' }
             $latest = ([string]$rel.tag_name).Trim().TrimStart('v', 'V')
-            $script:relCache = $rel; $script:relTried = $true      # тот же ответ GitHub пригодится дополнениям
             $mv = Get-ManifestVersion 'main'                        # версия приложения по манифесту релиза; без манифеста — тег
             if ($mv) { $latest = $mv }
             elseif (-not ($rel.assets | Where-Object { $_.name -like 'web_MVS_*.zip' })) {
@@ -424,7 +449,7 @@ function Invoke-Update {
         } catch {
             Log 'последняя версия: NaN (не удалось определить)' 'Yellow'
             Log ("причина: " + $_.Exception.Message) 'Yellow'
-            Log 'GitHub недоступен с этой машины? Скачайте web_MVS_v*.zip на другом компьютере и запустите: update.ps1 -ZipPath <путь к архиву>' 'Yellow'
+            Log 'Источники обновлений недоступны с этой машины? Скачайте web_MVS_v*.zip на другом компьютере и запустите: update.ps1 -ZipPath <путь к архиву>' 'Yellow'
             throw 'не удалось узнать последнюю версию'
         }
     }
@@ -451,13 +476,18 @@ function Invoke-Update {
         if (-not $asset) { throw 'не нашёл архив web_MVS_*.zip ни в последнем релизе, ни в релизе из манифеста' }
         $zipFile = Join-Path $tmp $asset.name
         Log ("скачиваю {0} ({1:N1} МБ)..." -f $asset.name, ($asset.size / 1MB))
-        Save-Download $asset.browser_download_url $zipFile ([int64]$asset.size) (Get-AssetSha $asset)
+        Save-ReleaseAsset $asset $zipFile
         if ($asset.size -and ((Get-Item -LiteralPath $zipFile).Length -ne [int64]$asset.size)) { throw "размер архива не совпал ($((Get-Item -LiteralPath $zipFile).Length) вместо $($asset.size))" }
     }
     $stage = Join-Path $tmp 'stage'
     Log 'распаковываю архив...'
     Expand-Archive -LiteralPath $zipFile -DestinationPath $stage -Force
     if (-not (Test-Path -LiteralPath (Join-Path $stage 'web_MVS.exe')) -or -not (Test-Path -LiteralPath (Join-Path $stage '_internal'))) { throw 'в архиве нет web_MVS.exe или _internal — архив неполный' }
+
+    $packed = (Get-Content -LiteralPath (Join-Path $stage '_internal\VERSION') -Raw -Encoding UTF8).Trim()
+    if (-not (Test-VersionString $packed) -or $packed -cne $latest) {
+        throw "Версия в архиве $packed не совпадает с ожидаемой $latest"
+    }
 
     # --- остановить, заменить с откатом ---
     Stop-App
@@ -631,71 +661,189 @@ function Get-AddonVersion($d) {
 }
 
 function Get-Release {
-    # последний релиз GitHub (один запрос на запуск); $null — недоступен
     if ($script:relTried) { return $script:relCache }
     $script:relTried = $true
-    try { $script:relCache = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing } }
-    catch { $script:relCache = $null; Log ("релиз GitHub недоступен: " + $_.Exception.Message) 'Yellow' }
-    return $script:relCache
+    $sources = if ($repo -ceq 'm228/web_MVS') { 'Gitea','GitHub' } else { 'GitHub' }
+    $tag = ''
+    foreach ($source in $sources) {
+        try {
+            $rel = Read-RemoteRelease $source $tag
+            $tag = $rel.tag_name # если отказал манифест, резерв должен отдать тот же релиз
+            $m = Read-ReleaseManifest $rel
+            if ($source -eq 'Gitea' -and -not $m) { throw 'нет components.json' }
+            $script:manifest = $m
+            $script:manifestTried = $true
+            $script:releaseSource = $source
+            $script:relCache = $rel
+            Log "Источник метаданных: $source · $($rel.tag_name)"
+            return $rel
+        } catch { Log "$source : $($_.Exception.Message)" 'Yellow' }
+    }
+    return $null
 }
 
 $script:manifest = $null
 $script:manifestTried = $false
-function Get-Manifest {
-    # components.json последнего релиза: версии компонентов (у каждого своя). Нет файла или релиза — $null, тогда версия = тег релиза, как раньше
-    if ($script:manifestTried) { return $script:manifest }
-    $script:manifestTried = $true
-    $rel = Get-Release
-    if (-not $rel) { return $null }
-    $a = $rel.assets | Where-Object { $_.name -eq 'components.json' } | Select-Object -First 1
+$script:tagRelCache = @{}
+$script:releaseSource = 'GitHub'
+
+function Read-RemoteRelease([string]$source, [string]$tag = '') {
+    if ($tag -and $tag -notmatch '^v\d+(\.\d+){1,3}$') { throw "Некорректный тег: $tag" }
+    $base = if ($source -eq 'Gitea') { 'https://176.108.253.66/updates/releases' } else { "https://api.github.com/repos/$repo/releases" }
+    $suffix = if ($tag) { "tags/$tag" } else { 'latest' }
+    $rel = Invoke-RestMethod -Uri "$base/$suffix" -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing -TimeoutSec 12
+    if ($rel.tag_name -notmatch '^v\d+(\.\d+){1,3}$' -or ($tag -and $rel.tag_name -cne $tag) -or $rel.draft -or $rel.prerelease) {
+        throw "Некорректные данные релиза $source/$suffix"
+    }
+    $needHash = ([version]$rel.tag_name.Substring(1) -ge [version]'3.0.104')
+    $files = @{}
+    $download = if ($source -eq 'Gitea') { 'https://176.108.253.66/updates/assets' } else { "https://github.com/$repo/releases/download" }
+    foreach ($item in $rel.assets) {
+        $name = [string]$item.name
+        if ($name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -or $files.ContainsKey($name)) { throw 'Некорректное или повторное имя вложения релиза' }
+        $files[$name] = $true
+        # The exact GitHub release predates SHA256SUMS on the Gitea gateway.
+        if ($repo -ceq 'm228/web_MVS' -and $rel.tag_name -ceq 'v3.0.105') {
+            $pinned = @{
+                'components.json' = 'sha256:917492ca541ea938fb25608949a8926ef93dc10525277deadbecee14dd4abf41'
+                'web_MVS_v3.0.176.zip' = 'sha256:23e59608b13478d11d442498c59f0a34e9843cfe3f6e5cde3319f84ebda4e475'
+            }[$name]
+            if ($pinned) {
+                if ($item.digest -and $item.digest -cne $pinned) { throw "Изменился SHA-256 исходного релиза $name" }
+                $item | Add-Member NoteProperty digest $pinned -Force
+            }
+        }
+        if ($needHash -and ($name -eq 'components.json' -or $name -like '*.zip') -and $item.digest -notmatch '^sha256:[a-f0-9]{64}$') {
+            throw "В метаданных нет SHA-256 файла $name"
+        }
+        $item | Add-Member NoteProperty browser_download_url "$download/$($rel.tag_name)/$name" -Force
+    }
+    if ($needHash -and -not $files.ContainsKey('components.json')) { throw 'Нет components.json нового релиза' }
+    return $rel
+}
+
+function Read-ReleaseManifest($rel) {
+    $a = $rel.assets | Where-Object name -ceq 'components.json' | Select-Object -First 1
     if (-not $a) { return $null }
-    try {
-        $r = Invoke-WithRetry { Invoke-WebRequest -Uri $a.browser_download_url -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing }
-        $txt = $r.Content
-        if ($txt -is [byte[]]) { $txt = [System.Text.Encoding]::UTF8.GetString($txt) }
-        $script:manifest = ([string]$txt).TrimStart([char]0xFEFF) | ConvertFrom-Json
-    } catch { Log ("components.json не прочитан, версии по тегу релиза: " + $_.Exception.Message) 'Yellow' }
+    $r = Invoke-WebRequest -Uri $a.browser_download_url -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing -TimeoutSec 15
+    $bytes = $r.RawContentStream.ToArray()
+    if ($a.size -and $bytes.Length -ne [int64]$a.size) { throw 'Неверный размер components.json' }
+    if ($a.digest -match '^sha256:([a-fA-F0-9]{64})$') {
+        $expected = $Matches[1]
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try { $actual = [BitConverter]::ToString($hasher.ComputeHash($bytes)).Replace('-','') } finally { $hasher.Dispose() }
+        if ($actual -ne $expected) { throw 'SHA-256 components.json не совпал' }
+    }
+    $txt = [Text.Encoding]::UTF8.GetString($bytes)
+    $m = ([string]$txt).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    if (-not $m.components.main -or ('v' + $m.release) -cne $rel.tag_name) { throw 'Повреждён манифест релиза' }
+    return $m
+}
+
+function Get-Manifest {
+    if ($script:manifestTried) { return $script:manifest }
+    $rel = Get-Release
+    if ($rel -and -not $script:manifestTried) {
+        $script:manifest = Read-ReleaseManifest $rel
+        $script:manifestTried = $true
+    }
     return $script:manifest
 }
 
 function Get-ManifestVersion([string]$key) {
-    # версия компонента в последнем релизе по манифесту; $null — манифеста нет или версия не разобралась
     $m = Get-Manifest
     if ($m -and $m.components) {
         $c = $m.components.$key
-        if ($c) { $v = ([string]$c.version).Trim().TrimStart('v', 'V'); if (Test-VersionString $v) { return $v } }
+        if ($c) {
+            $v = if ($c -is [string]) { $c } else { [string]$c.version }
+            $v = $v.Trim().TrimStart('v','V')
+            if (Test-VersionString $v) { return $v }
+        }
     }
     return $null
 }
 
-$script:tagRelCache = @{}
-function Get-ComponentAsset($d) {
-    # архив компонента. Релизы частичные: у каждого компонента в манифесте есть tag и asset — в каком релизе лежит его актуальный архив
-    # (не обязательно в последнем). Нет записи в манифесте (старый релиз) — по маске имени в последнем релизе. $null — архива не нашли
-    $rel = Get-Release
-    $m = Get-Manifest
-    $c = $null
-    if ($m -and $m.components) { $c = $m.components.($d.Key) }
-    if ($c -and $c.tag -and $c.asset) {
-        $tag = [string]$c.tag
-        $name = [string]$c.asset
-        $r = $null
-        if ($rel -and ([string]$rel.tag_name) -eq $tag) { $r = $rel }
-        else {
-            if (-not $script:tagRelCache.ContainsKey($tag)) {
-                try { $script:tagRelCache[$tag] = Invoke-WithRetry { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers @{ 'User-Agent' = 'web_MVS-update' } -UseBasicParsing } }
-                catch { $script:tagRelCache[$tag] = $null; Log ("релиз $tag недоступен: " + $_.Exception.Message) 'Yellow' }
-            }
-            $r = $script:tagRelCache[$tag]
-        }
-        if ($r) {
-            $a = $r.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
-            if ($a) { return $a }
-        }
-        Log ("архив $name в релизе $tag не найден — ищу по маске в последнем релизе") 'Yellow'
+function Get-TaggedRelease([string]$source, [string]$tag) {
+    $key = "$source/$tag"
+    if (-not $script:tagRelCache.ContainsKey($key)) {
+        $script:tagRelCache[$key] = Read-RemoteRelease $source $tag
     }
-    if ($rel) { return ($rel.assets | Where-Object { $_.name -like $d.Asset } | Select-Object -First 1) }
+    return $script:tagRelCache[$key]
+}
+
+function Get-ComponentAsset($d) {
+    $rel = Get-Release
+    if (-not $rel) { return $null }
+    $m = Get-Manifest
+    $entry = if ($m) { $m.components.($d.Key) }
+    $tag = $rel.tag_name
+    $name = ''
+    if ($entry.tag -or $entry.asset) {
+        $tag = [string]$entry.tag
+        $name = [string]$entry.asset
+        if ($tag -notmatch '^v\d+(\.\d+){1,3}$' -or $name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -or $name -notlike $d.Asset) { throw 'Некорректная ссылка на архив в манифесте' }
+    }
+    $sources = @($script:releaseSource)
+    if ($script:releaseSource -eq 'Gitea') { $sources += 'GitHub' }
+    foreach ($source in $sources) {
+        try {
+            $r = if ($tag -ceq $rel.tag_name -and $source -eq $script:releaseSource) { $rel } else { Get-TaggedRelease $source $tag }
+            $a = if ($name) { $r.assets | Where-Object name -ceq $name | Select-Object -First 1 }
+                 else { $r.assets | Where-Object name -like $d.Asset | Select-Object -First 1 }
+            if (-not $a) { throw "нет $($d.Asset)" }
+            if ($a.name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { throw 'Недопустимое имя файла в релизе' }
+            $a | Add-Member NoteProperty ReleaseSource $source -Force
+            $a | Add-Member NoteProperty ReleaseTag $tag -Force
+            return $a
+        } catch { Log "$source/$tag : $($_.Exception.Message)" 'Yellow' }
+    }
     return $null
+}
+
+function Save-ReleaseAsset($asset, [string]$path) {
+    if (-not $asset -or [int64]$asset.size -le 0) { throw 'Нет файла или размера архива' }
+    $source = $asset.ReleaseSource
+    $tag = $asset.ReleaseTag
+    $name = $asset.name
+    $size = [int64]$asset.size
+    $sha = Get-AssetSha $asset
+    $separatePart = $false
+    foreach ($attempt in 1,2) {
+        Log "Источник загрузки: $source · $tag/$name"
+        # A partial can survive a source change only when content has a confirmed SHA-256.
+        $identity = "$tag-$name-$size-$sha"
+        if ($separatePart) { $identity += "-$source" }
+        $etag = ''
+        if (-not $sha) {
+            # A strong ETag permits resuming within this source only.
+            try {
+                $head = Invoke-WebRequest -Uri $asset.browser_download_url -Method Head -UseBasicParsing -TimeoutSec 10
+                $candidate = [string]$head.Headers['ETag']
+                if ($candidate -match '^"([a-zA-Z0-9_-]{1,80})"$' -and [int64]$head.Headers['Content-Length'] -eq $size) {
+                    $etag = $candidate
+                    $identity += "-" + $repo.Replace('/','_') + "-$source-" + $Matches[1]
+                }
+            } catch {}
+            if (-not $etag) { $identity += '-' + [Guid]::NewGuid().ToString('N') }
+        }
+        # Allow a slow first installation, but never let a trickling source occupy the updater indefinitely.
+        $deadline = [datetime]::UtcNow.AddSeconds(120 + $size / 16KB)
+        $idle = if ($source -eq 'Gitea') { 2 } else { 15 }
+        try {
+            Save-Download $asset.browser_download_url $path $size $sha -maxIdle $idle -identity $identity -allowResume ([bool]($sha -or $etag)) -ifRange $etag -deadline $deadline
+            return
+        } catch {
+            if ($source -ne 'Gitea') { throw }
+            Log "Gitea: $($_.Exception.Message) — проверяю этот файл на GitHub" 'Yellow'
+        }
+        $alt = (Get-TaggedRelease 'GitHub' $tag).assets | Where-Object name -ceq $name | Select-Object -First 1
+        $altSha = Get-AssetSha $alt
+        if (-not $alt -or [int64]$alt.size -ne $size -or ($sha -and $altSha -and $altSha -ne $sha)) { throw "Файл GitHub отличается: $tag/$name" }
+        $asset = $alt
+        $source = 'GitHub'
+        $separatePart = -not ($altSha -and $sha)
+        if ($altSha) { $sha = $altSha }
+    }
 }
 
 function Get-ZipDirVersion([string]$zip) {
@@ -754,7 +902,7 @@ function Show-Menu {
     if ($remembered.Count -gt 0) { $sel = $remembered }
     else { $sel = @('main') + @($ComponentDefs | Where-Object { $_.Key -ne 'main' -and (Test-AddonInstalled $_) } | ForEach-Object { $_.Key }) }
     Write-Host ''
-    Log 'смотрю версии (GitHub)...'
+    Log 'проверяю версии компонентов...'
     $rows = @()
     $i = 0
     foreach ($d in $ComponentDefs) {
@@ -822,7 +970,7 @@ function Update-Addon($d) {
         elseif ($ZipDir) { throw "в папке $ZipDir нет архива $($d.Asset -replace '_\*', '_v*')" }
         else {
             $rel = Get-Release
-            if (-not $rel) { throw 'не удалось получить релиз GitHub (нет связи?). Скачайте архивы на другом компьютере и запустите с -ZipDir <папка>' }
+            if (-not $rel) { throw 'не удалось получить релиз (нет связи?). Скачайте архивы на другом компьютере и запустите с -ZipDir <папка>' }
             $latest = ([string]$rel.tag_name).Trim().TrimStart('v', 'V')
             $mv = Get-ManifestVersion $d.Key            # у каждого компонента своя версия (манифест релиза); без манифеста — тег
             if ($mv) { $latest = $mv }
@@ -849,7 +997,7 @@ function Update-Addon($d) {
             if (-not $asset) { throw "не нашёл архив $($d.Asset) ни в последнем релизе, ни в релизе из манифеста" }
             $zip = Join-Path $tmp $asset.name
             Log ("скачиваю {0} ({1:N1} МБ)..." -f $asset.name, ($asset.size / 1MB))
-            Save-Download $asset.browser_download_url $zip ([int64]$asset.size) (Get-AssetSha $asset)
+            Save-ReleaseAsset $asset $zip
             if ($asset.size -and ((Get-Item -LiteralPath $zip).Length -ne [int64]$asset.size)) { throw 'размер архива не совпал — скачивание повреждено' }
         }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -953,7 +1101,13 @@ function Invoke-All {
     if ($changed -gt 0 -and -not ($sel -contains 'main')) { Log 'сервисы дополнений поднимет MaxVision (в течение минуты); если приложение закрыто — запустите его' }
 }
 
-try { Invoke-All }
+try {
+    if ($DownloadService) {
+        if (-not $ArchiveOut) { throw 'Требуется путь к архиву (-ArchiveOut)' }
+        $asset = Get-ComponentAsset (Get-ComponentDef $DownloadService)
+        Save-ReleaseAsset $asset $ArchiveOut
+    } else { Invoke-All }
+}
 catch {
     Log ("ОШИБКА: " + $_.Exception.Message) 'Red'
     if ($script:swapped) {

@@ -131,7 +131,14 @@
               <div><b>MaxVision</b><small>основное приложение</small></div>
               <strong id="updateCurrent">—</strong>
             </div>
-            <div class="d-upd"><div class="update-status" id="updateStatus"></div><div class="update-actions" id="updateActions"></div></div>
+            <div class="d-upd">
+              <div class="update-status" id="updateStatus"></div>
+              <div class="release-sources" aria-label="Источники обновлений" aria-live="polite">
+                <button type="button" data-source="Gitea" aria-label="Проверить Gitea">Gitea</button>
+                <button type="button" data-source="GitHub" aria-label="Проверить GitHub">GitHub</button>
+              </div>
+              <div class="update-actions" id="updateActions"></div>
+            </div>
             <ul class="d-services" id="dServices"></ul>
           </article>
 

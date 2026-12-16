@@ -181,6 +181,7 @@ def test_reference_set_stays_available_after_transfer_and_restore(tmp_path, monk
 @pytest.fixture
 def transfer_menu(tmp_path, monkeypatch):
     plant(tmp_path)
+    monkeypatch.setattr(maintenance, "active_processes", lambda root: [])
     monkeypatch.setenv("COMPUTERNAME", "ЗАВОД-01")
     monkeypatch.setattr("builtins.input", lambda _: "3")
     monkeypatch.setattr(maintenance, "stopped", lambda root: None)
@@ -325,3 +326,48 @@ def test_resume_restore_is_not_migration(tmp_path, transfer_menu, monkeypatch):
             maintenance.restore(tmp_path, backup)
     text = transfer_menu()
     assert "Продолжение восстановления" in text and "прежние" in text
+
+
+def test_process_scope(tmp_path):
+    root = tmp_path / "MVS"
+    def proc(pid, path, parent=0, server=False, born=10):
+        return dict(path=str(path), pid=pid, parent=parent, server=server, born=born)
+
+    py = root / "motion_service/.venv/Scripts/python.exe"
+    rows = [proc(1, root / "MaxVision.exe"), proc(2, root / "web_MVS.exe"),
+            proc(3, py, server=True), proc(4, "python.exe", 3, True),
+            proc(5, tmp_path / "MVS2/MaxVision.exe"), proc(6, py),
+            proc(7, "python.exe", 3, True, born=5), proc(8, "python.exe", 3),
+            proc(9, root / ".venv/Scripts/python.exe", server=True)]
+    assert [r["pid"] for r, _ in maintenance._owned(root, rows)] == [1, 2, 4, 3]
+
+
+@pytest.mark.parametrize("answer", ["", "Нет", "n"])
+def test_decline_keeps_processes(tmp_path, monkeypatch, answer):
+    monkeypatch.setattr(maintenance, "active_processes", lambda root: [({"pid": 42, "path": "MaxVision.exe"}, "MaxVision")])
+    monkeypatch.setattr(maintenance, "close_processes", lambda rows: pytest.fail("unexpected close"))
+    monkeypatch.setattr("builtins.input", lambda _: answer)
+    assert maintenance.menu(tmp_path) == 1
+    assert not list(tmp_path.iterdir())
+
+
+def test_stop_rechecks_before_menu(tmp_path, monkeypatch):
+    process = ({"pid": 42, "path": "MaxVision.exe"}, "MaxVision")
+    closed = []
+    monkeypatch.setattr(maintenance, "active_processes", lambda root: [process])
+    monkeypatch.setattr(maintenance, "close_processes", closed.extend)
+    monkeypatch.setattr("builtins.input", lambda _: "Да")
+    assert maintenance.menu(tmp_path) == 1
+    assert closed == [process] and not list(tmp_path.iterdir())
+
+
+def test_confirm_then_backup(tmp_path, monkeypatch):
+    plant(tmp_path)
+    process = ({"pid": 42, "path": "MaxVision.exe"}, "MaxVision")
+    closed = []
+    monkeypatch.setattr(maintenance, "active_processes", lambda root: [] if closed else [process])
+    monkeypatch.setattr(maintenance, "close_processes", closed.extend)
+    answers = iter(["да", "1", ""])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert maintenance.menu(tmp_path) == 0
+    assert closed == [process] and list(tmp_path.glob("backups/snapshots/*/snapshot.json"))

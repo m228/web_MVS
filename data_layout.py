@@ -45,7 +45,10 @@ def installation_lock(root, exclusive):
     handle = create(str(root / ".maxvision-data.lock"), 0x80000000, 0 if exclusive else 1,
                     None, 4, 0x80, None)
     if handle == ctypes.c_void_p(-1).value:
-        raise OSError("Установка занята или каталог недоступен. Закройте MaxVision.")
+        code = ctypes.get_last_error()
+        if code == 32:
+            raise OSError("Файл .maxvision-data.lock занят. Проверьте, не открыто ли другое окно DataMaintenance. Не удаляйте файл блокировки.")
+        raise ctypes.WinError(code)
     try:
         yield
     finally:

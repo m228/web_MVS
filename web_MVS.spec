@@ -129,7 +129,7 @@ exe_sc = EXE(
 
 exe_maintenance = EXE(
     PYZ(maintenance.pure), maintenance.scripts, [], exclude_binaries=True,
-    name='DataMaintenance', console=True, strip=False, upx=False,
+    name='DataMaintenance', console=True, strip=False, upx=False, uac_admin=True,
 )
 
 coll = COLLECT(

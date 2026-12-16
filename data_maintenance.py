@@ -518,30 +518,111 @@ def restore(root, folder):
     return restored
 
 
+def _powershell(command, **env):
+    # Use the system executable even when an installation contains its own tools.
+    exe = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    result = subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-Command",
+                             "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);\n" + command],
+                            env={**os.environ, **env}, capture_output=True, timeout=35)
+    if result.returncode:
+        raise RuntimeError("Не удалось проверить или остановить процессы. Проверьте права администратора и доступ к WMI.")
+    return result.stdout.decode("utf-8-sig").strip()
+
+
+def _owned(root, rows):
+    """Match the actual launchers from services.py, never arbitrary command-line substrings."""
+    apps = {root / "MaxVision.exe", root / "web_MVS.exe"}
+    services = {root / (name + "_service") / ".venv" / "Scripts" / exe: name
+                for name in ("motion", "voice", "video", "level", "cv")
+                for exe in ("python.exe", "pythonw.exe")}
+    found = []
+    launchers = {}
+    for row in rows:
+        path = Path(row["path"])
+        if path in apps:
+            found.append((row, "MaxVision"))
+        elif path in services and row["server"]:
+            launchers[row["pid"]] = (row, services[path])
+    # Windows venv starts a second python.exe from the base installation.
+    for row in rows:
+        parent = launchers.get(row["parent"])
+        if parent and row["server"] and row["born"] >= parent[0]["born"]:
+            found.append((row, parent[1]))
+    return found + list(launchers.values())
+
+
+def active_processes(root):
+    data = _powershell(r"""
+$rows = @(Get-CimInstance Win32_Process -Filter "Name='MaxVision.exe' OR Name='web_MVS.exe' OR Name='python.exe' OR Name='pythonw.exe'" |
+    Where-Object { $_.ExecutablePath } | ForEach-Object {
+        [pscustomobject]@{
+            pid=$_.ProcessId; parent=$_.ParentProcessId; path=$_.ExecutablePath
+            born=$_.CreationDate.ToFileTimeUtc()
+            server=($_.CommandLine -match '^\s*(?:"[^"]+"|\S+)\s+"?(?:\.\\)?server\.py"?(\s|$)')
+        }
+    })
+ConvertTo-Json -InputObject $rows -Compress
+""")
+    return _owned(root, json.loads(data))
+
+
+def close_processes(processes):
+    # Keep a process handle open while checking creation time and image, to avoid PID reuse.
+    _powershell(r"""
+foreach ($row in (ConvertFrom-Json -InputObject $env:MV_CONFIRMED)) {
+    $p = Get-Process -Id $row.pid -ErrorAction SilentlyContinue
+    if (!$p) { continue }
+    try {
+        $null = $p.Handle
+        if ($p.Path -ine $row.path -or [math]::Abs($p.StartTime.ToFileTimeUtc() - [long]$row.born) -ge 10) { continue }
+        if (!$p.CloseMainWindow() -or !$p.WaitForExit(3000)) { $p.Kill() }
+        if (!$p.WaitForExit(10000)) { throw 'Timeout' }
+    } catch {
+        if (!$p.HasExited) { throw }
+    } finally { $p.Dispose() }
+}
+# A venv launcher may already have exited with its child.
+exit 0
+""", MV_CONFIRMED=json.dumps([row for row, _ in processes]))
+
+
+def describe(processes):
+    for row, label in processes:
+        print(f"  {label}  PID {row['pid']}  {row['path']}", flush=True)
+
+
+def prepare(root):
+    print("Проверяю процессы MaxVision в папке", root, flush=True)
+    processes = active_processes(root)
+    if not processes:
+        return True
+    print("Для обслуживания нужно закрыть процессы этой установки.")
+    describe(processes)
+    print("Запись с камер и обработка данных прервутся.")
+    if input("Закрыть эти процессы и продолжить? [Да / Нет, Enter — нет] ").strip().casefold() not in ("да", "д", "yes", "y"):
+        print("Отменено. Процессы не закрывались.")
+        return False
+    print("Останавливаю приложение и сервисы...", flush=True)
+    close_processes(processes)
+    stopped(root)
+    print("Процессы остановлены.", flush=True)
+    return True
+
+
 def stopped(root):
     print("Проверяю, что MaxVision и сервисы остановлены...", flush=True)
-    # Old versions and standalone service venvs do not hold our installation lock.
-    env = dict(os.environ, MV_OFFLINE_ROOT=str(root) + os.sep, MV_OFFLINE_PID=str(os.getpid()))
-    command = """
-$ErrorActionPreference='Stop'
-Get-CimInstance Win32_Process | Where-Object {
-  $_.ProcessId -ne [int]$env:MV_OFFLINE_PID -and
-  ($_.Name -in 'MaxVision.exe','web_MVS.exe','python.exe','pythonw.exe') -and
-  (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:MV_OFFLINE_ROOT,[StringComparison]::OrdinalIgnoreCase)) -or
-   ($_.CommandLine -and $_.CommandLine.IndexOf($env:MV_OFFLINE_ROOT,[StringComparison]::OrdinalIgnoreCase) -ge 0))
-} | ForEach-Object { $_.ProcessId }
-"""
-    result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", command], env=env,
-                            capture_output=True, timeout=30)
-    if result.returncode:
-        raise RuntimeError("Windows не удалось проверить запущенные сервисы. Проверьте доступ к WMI и права на просмотр процессов.")
-    if result.stdout.strip():
-        raise RuntimeError("Закройте приложение и сервисы этой установки перед обслуживанием.")
+    processes = active_processes(root)
+    if processes:
+        describe(processes)
+        raise RuntimeError("Остались или запустились новые процессы. Повторите запуск DataMaintenance.")
 
 
 def menu(root):
     try:
+        if not prepare(root):
+            return 1
         with installation_lock(root, True):
+            print("Доступ к данным получен. Продолжаю обслуживание.", flush=True)
             if (root / PENDING).exists():
                 print("Перенос или восстановление прерваны. Для продолжения выберите 3.")
             else:

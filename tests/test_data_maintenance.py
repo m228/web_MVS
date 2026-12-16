@@ -272,6 +272,40 @@ def test_report_on_move_conflict(tmp_path, transfer_menu, monkeypatch):
     assert "Конфликт" in text and "FileExistsError" in text and str(tmp_path) not in text
 
 
+def test_progress_full_cycle(tmp_path, capsys, monkeypatch):
+    plant(tmp_path)
+    dest = tmp_path / "backups/snapshots/plant"
+    original = maintenance.digest
+
+    def first_read(path, progress):
+        assert dest.with_suffix(".partial").is_dir() and not dest.exists()
+        return original(path, progress)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(maintenance, "digest", first_read)
+        maintenance.snapshot(tmp_path, dest)
+    out = capsys.readouterr().out
+    assert out.index(".partial") < out.index("SHA-256") < out.index("Копирование файлов")
+    assert out.count("100%") == 3 and "[3/3]" in out
+    maintenance.migrate(tmp_path)
+    maintenance.restore(tmp_path, dest)
+    out = capsys.readouterr().out
+    assert "Перенос 1/" in out and "Проверка после переноса" in out
+    assert "перед восстановлением" in out and "Копирование файлов" in out
+
+
+def test_progress_inside_file(tmp_path, capsys, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "large").write_bytes(b"x" * (2 * 1024**2))
+    clock = iter(range(0, 1000, 6))
+    monkeypatch.setattr(maintenance.time, "monotonic", lambda: next(clock))
+    maintenance.copy_files(source, tmp_path / "dest", {"large": "hash"})
+    out = capsys.readouterr().out
+    assert "50%" in out and "100%" in out and "МБ/с" in out and "осталось" in out
+    assert (tmp_path / "dest/large").read_bytes() == (source / "large").read_bytes()
+
+
 def test_report_error_is_not_transfer_error(tmp_path, transfer_menu, capsys):
     (tmp_path / "reports").write_text("keep")
     assert maintenance.menu(tmp_path) == 0

@@ -8,6 +8,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import time
 import uuid
 from contextlib import closing
 from datetime import datetime
@@ -67,11 +68,57 @@ def paths(modern, extras=True, root=None):
     return names
 
 
-def digest(p):
+def duration(seconds):
+    minutes, seconds = divmod(int(seconds), 60)
+    return f"{minutes // 60:02}:{minutes % 60:02}:{seconds:02}"
+
+
+def volume(size):
+    if size >= 1024 ** 3:
+        return f"{size / 1024**3:.2f} ГБ"
+    return f"{size / 1024**2:.2f} МБ"
+
+
+class Progress:
+    """Report actual work, including long reads within one file."""
+    def __init__(self, title, count=0, size=0):
+        self.count, self.size = count, size
+        self.done = self.bytes = 0
+        self.start = self.last = time.monotonic()
+        print(title, flush=True)
+
+    def update(self, amount=0, *, complete=False, final=False):
+        self.bytes += amount
+        self.done += int(complete)
+        now = time.monotonic()
+        if not final and now - self.last < (1 if sys.stdout.isatty() else 5):
+            return
+        self.last = now
+        elapsed = now - self.start
+        if not self.count:
+            print(f"  Найдено файлов {self.done} | {volume(self.bytes)} | {duration(elapsed)}", flush=True)
+            return
+        fraction = self.bytes / self.size if self.size else self.done / self.count
+        percent = 100 if final else min(99, int(100 * fraction))
+        bar = ("#" * (percent // 5)).ljust(20, "-")
+        line = f"  [{bar}] {percent:3}% | файлов {self.done}/{self.count}"
+        line += f" | {volume(self.bytes)} / {volume(self.size)}"
+        speed = self.bytes / elapsed if elapsed else 0
+        timing = f"  Прошло {duration(elapsed)}"
+        if speed and elapsed >= 1:
+            timing += f" | {speed / 1024**2:.2f} МБ/с"
+            if not final and self.size > self.bytes:
+                timing += f" | осталось ~{duration((self.size - self.bytes) / speed)}"
+        print(line + "\n" + timing, flush=True)
+
+
+def digest(p, progress):
     with p.open("rb") as f:
         h = hashlib.sha256()
         for block in iter(lambda: f.read(1024 * 1024), b""):
             h.update(block)
+            progress.update(len(block))
+        progress.update(complete=True)
         return h.hexdigest()
 
 
@@ -85,6 +132,7 @@ def walk(p):
 
 def inventory(root, modern, extras=True):
     files = {}
+    scan = Progress("Анализ файлов и объёма данных...")
     for key in ("cam_events.db", "sysmon.db", "mvs.db"):
         db = checked(root, MOVED[key] if modern else key)
         if any(db.parent.glob(db.name + "*.download")):
@@ -100,8 +148,39 @@ def inventory(root, modern, extras=True):
                 if item.name.endswith("-shm"):
                     continue  # SQLite rebuilds its shared memory index
                 rel = item.relative_to(root).as_posix()
-                files[rel] = None if item.is_dir() else digest(item)
+                files[rel] = None if item.is_dir() else item.stat().st_size
+                if files[rel] is not None:
+                    scan.update(files[rel], complete=True)
+    scan.update(final=True)
+    if scan.done:
+        progress = Progress("Расчёт SHA-256...", scan.done, scan.bytes)
+        for rel, size in files.items():
+            if size is not None:
+                files[rel] = digest(checked(root, rel), progress)
+        progress.update(final=True)
     return files
+
+
+def copy_files(source, dest, files):
+    scan = Progress("Подготовка копирования...")
+    for rel, checksum in files.items():
+        if checksum is not None:
+            scan.update(checked(source, rel).stat().st_size, complete=True)
+    progress = Progress("Копирование файлов...", scan.done, scan.bytes)
+    for rel, checksum in files.items():
+        target = checked(dest, rel)
+        if checksum is None:
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        src = checked(source, rel)
+        with src.open("rb") as reader, target.open("xb") as writer:
+            for block in iter(lambda: reader.read(1024 * 1024), b""):
+                writer.write(block)
+                progress.update(len(block))
+        shutil.copystat(src, target)
+        progress.update(complete=True)
+    progress.update(final=True)
 
 
 class TransferReport:
@@ -174,13 +253,25 @@ class TransferReport:
 
 
 def inspect(root, modern, files, report=None):
+    print("Проверка JSON, баз SQLite и ссылок на фотографии...", flush=True)
     def where(key):
         return root / (MOVED[key] if modern else key)
     rows = {}
     missing = found = 0
     json_count = 0
     shots_checked = False
+    started = last = time.monotonic()
+
+    def show_checks():
+        nonlocal last
+        now = time.monotonic()
+        if now - last >= 3:
+            print(f"  Проверка {duration(now - started)} | баз {len(rows)} | JSON {json_count} | ссылок на фото {found + missing}", flush=True)
+            last = now
+        return 0
+
     for rel, checksum in files.items():
+        show_checks()
         if checksum is None:
             continue
         p = root / rel
@@ -210,6 +301,7 @@ def inspect(root, modern, files, report=None):
         wal = p.with_name(p.name + "-wal")
         query = "?mode=ro" if wal.is_file() and wal.stat().st_size else "?mode=ro&immutable=1"
         with closing(sqlite3.connect(p.as_uri() + query, uri=True)) as db:
+            db.set_progress_handler(show_checks, 100000)
             if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise ValueError(f"Повреждена база: {rel}")
             tables = [t for t, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
@@ -226,6 +318,7 @@ def inspect(root, modern, files, report=None):
                     report.stage = "Проверка ссылок на фото событий"
                 base = where("event_shots")
                 for shot, in db.execute("SELECT DISTINCT shot FROM episodes WHERE shot <> ''"):
+                    show_checks()
                     if checked(base, shot).is_file():
                         found += 1
                     else:
@@ -258,18 +351,16 @@ def snapshot(root, dest):
     temp = dest.with_name(dest.name + ".partial")
     if dest.exists():
         raise FileExistsError(dest)
+    temp.mkdir(parents=True)
+    print("Создана временная папка:", temp, flush=True)
+    print("[1/3] Подготовка резервной копии", flush=True)
     files = inventory(root, modern)
     if not any(x is not None for x in files.values()):
         raise ValueError("Нет данных для копирования")
-    temp.mkdir(parents=True)
-    for rel, checksum in files.items():
-        p = temp / "files" / rel
-        if checksum is None:
-            p.mkdir(parents=True, exist_ok=True)
-        else:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(root / rel, p)
+    print("[2/3] Запись резервной копии", flush=True)
+    copy_files(root, temp / "files", files)
     atom(temp / META, {"format": 1, "modern": modern, "files": files})
+    print("[3/3] Проверка резервной копии", flush=True)
     verify(temp)
     temp.rename(dest)
     return dest
@@ -303,7 +394,9 @@ def resume(root, report=None):
         report.step("Совместимость сервисов и перенос по журналу")
     if job["modern"]:
         check_components(root)
-    for src, dst in job["moves"]:
+    total = len(job["moves"])
+    for index, (src, dst) in enumerate(job["moves"], 1):
+        print(f"Перенос {index}/{total} — {src}", flush=True)
         a, b = checked(root, src), checked(root, dst)
         if a.exists():
             if b.exists():
@@ -318,6 +411,7 @@ def resume(root, report=None):
     modern = job["modern"]
     if report:
         report.step("Состав файлов и контрольные суммы SHA-256 по журналу")
+    print("Проверка после переноса...", flush=True)
     actual = inventory(root, modern, job["extras"])
     if actual != job["files"]:
         raise ValueError("После переноса не совпали состав или контрольные суммы.")
@@ -372,6 +466,7 @@ def migrate(root, report=None):
         check_legacy_motion(root)
     if report:
         report.step("Состав файлов и расчёт SHA-256")
+    print("Проверка новых путей..." if modern else "Проверка перед переносом...", flush=True)
     files = inventory(root, modern, False)
     if report:
         report.step("Проверка данных" if modern else "Проверка данных до переноса")
@@ -393,6 +488,7 @@ def migrate(root, report=None):
 
 
 def restore(root, folder):
+    print("Проверка выбранной резервной копии...", flush=True)
     meta, result = verify(folder)
     if meta["modern"]:
         check_components(root)
@@ -402,13 +498,8 @@ def restore(root, folder):
     stage = root / bucket / "new"
     stage.mkdir(parents=True)
     # Copy only the allowlisted, verified inventory.
-    for rel, checksum in meta["files"].items():
-        target = checked(stage, rel)
-        if checksum is None:
-            target.mkdir(parents=True, exist_ok=True)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(checked(folder / "files", rel), target)
+    copy_files(folder / "files", stage, meta["files"])
+    print("Проверка подготовленных данных перед восстановлением...", flush=True)
     if inventory(stage, meta["modern"]) != meta["files"]:
         raise ValueError("Ошибка проверки копии перед восстановлением")
     moves = []
@@ -428,6 +519,7 @@ def restore(root, folder):
 
 
 def stopped(root):
+    print("Проверяю, что MaxVision и сервисы остановлены...", flush=True)
     # Old versions and standalone service venvs do not hold our installation lock.
     env = dict(os.environ, MV_OFFLINE_ROOT=str(root) + os.sep, MV_OFFLINE_PID=str(os.getpid()))
     command = """

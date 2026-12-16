@@ -106,6 +106,16 @@ def _write_state(path, state: dict) -> None:
         log_event("auto_update", "Не удалось записать auto_update.json: %s" % e, "warn")
 
 
+def remember_manual_restart(target: str) -> None:
+    """Ручной запуск тоже должен завершиться итогом при возврате на прежнюю версию."""
+    current = read_version()
+    if current == target:
+        return
+    state = _read_state(STATE_FILE)
+    state["pending"] = {"from": current, "to": target, "t": time.time(), "pre": None}
+    _write_state(STATE_FILE, state)
+
+
 def _read_attempts(path) -> dict:
     try:
         return {str(k): int(v) for k, v in (_read_state(path).get("attempts") or {}).items()}
@@ -356,7 +366,11 @@ class AutoUpdater:
             state["pending"] = {"from": read_version(), "to": staged, "t": self._wall(), "pre": pre}
         _write_state(self._state_file, state)
         if with_main:
-            r = updater.run_update_script(APP_PORT, staged=True, components=",".join(comps), no_browser=True)
+            try:
+                r = updater.run_update_script(APP_PORT, staged=True, components=",".join(comps),
+                                              no_browser=True, automatic=True)
+            except OSError as exc:
+                r = {"ok": False, "error": str(exc)}
         else:
             r = updater.run_update_script(APP_PORT, components=",".join(comps), no_browser=True)
         names = ", ".join(comps)
@@ -406,6 +420,9 @@ class AutoUpdater:
             elif pending.get("from") == current:
                 self._notify("failed", "info", "Обновление до v%s не удалось, работаю на v%s" % (pending.get("to"), current),
                              {"from": pending.get("from"), "to": pending.get("to")})
+            elif self._start_reason_fn() == "app_update":
+                # PowerShell мог получить более свежий пакет после проверки в интерфейсе.
+                self._start_health(now, pending.get("from") or "", current, None)
             return
         if pending is not None:
             _write_state(self._state_file, state)

@@ -184,6 +184,7 @@ STAGED = STAGING / "staged"          # распакованное содержи
 
 # скачивание идёт в фоне, пока приложение работает (камера, пробы, цикл не прерываются); одновременно — только одно
 _DL_LOCK = threading.Lock()
+_fallback_main = None  # время завершения докачки и версия для резервного запуска PowerShell
 
 
 def staged_zip():
@@ -660,6 +661,9 @@ def _report_step(state, version, label, source=None):
 
 
 def _download_latest_locked(extract: bool, delta_only: bool = False):
+    global _fallback_main
+    if delta_only:
+        _fallback_main = None
     try:
         # переиспользуем свежий ответ от check_latest (последние 2 минуты),
         # чтобы не делать второй запрос и скачать ту же версию, что в UI
@@ -713,6 +717,7 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
     except Exception as exc:
         _report_step("download_err", _norm(tag), "Ошибка скачивания обновления")
         if delta_only:
+            _fallback_main = (time.monotonic(), _norm(tag))
             shutil.rmtree(STAGING, ignore_errors=True)
             return {"ok": False, "delta_failed": True, "error": str(exc), **source_state()}
         log_event("updater.download", "Ошибка скачивания/распаковки", "error", {"error": str(exc)})
@@ -733,6 +738,8 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
             pass
     log_event("updater.download", "Релиз скачан и проверен", "success", {"version": staged_ver, "extracted": extract, "delta": delta})
     res = {"ok": True, "version": staged_ver or _norm(tag), **source_state()}
+    if delta_only:
+        _fallback_main = (time.monotonic(), res["version"])
     _report_step("staged", res["version"], "Пакет скачан и проверен", res.get("active_source"))
     if delta:
         res["delta"] = delta
@@ -931,14 +938,28 @@ def parse_components(value) -> list:
     return out
 
 
-def run_update_script(port: int = 8000, staged: bool = False, components=None, yes: bool = False, no_browser: bool = False) -> dict:
+def run_update_script(port: int = 8000, staged: bool = False, components=None, yes: bool = False, no_browser: bool = False,
+                      *, automatic: bool = False) -> dict:
     """Ручной и автоматический перезапуск из проверенного пакета."""
     target = ""
-    if staged and "main" in (parse_components(components) or ["main"]):
-        try:
-            target = staged_version()
-        except OSError:
-            pass
+    if "main" in (parse_components(components) or ["main"]):
+        if staged:
+            try:
+                target = staged_version()
+            except OSError:
+                pass
+        else:
+            # При отказе докачки /multi запускает полную загрузку в PowerShell.
+            # Берём проверенную версию приложения, без повторного запроса к сети.
+            cached = _meta_cache
+            fallback = _fallback_main
+            if fallback and 0 <= time.monotonic() - fallback[0] < 120:
+                target = fallback[1]
+            elif cached and 0 <= time.time() - cached[0] < 120:
+                asset = cached[1][1]
+                version = (asset or {}).get("_version")
+                if version and _version_tuple(version) > _version_tuple(read_version()):
+                    target = _norm(version)
     try:
         result = _run_update_script(port, staged, components, yes, no_browser)
     except OSError:
@@ -947,6 +968,12 @@ def run_update_script(port: int = 8000, staged: bool = False, components=None, y
         raise
     if target:
         if result.get("ok"):
+            if not automatic:
+                try:
+                    import auto_update
+                    auto_update.remember_manual_restart(target)
+                except Exception as exc:
+                    log_event("updater.run", "Не удалось записать этап перезапуска: %s" % exc, "warn")
             _report_step("restarting", target, "Запущен перезапуск приложения")
         else:
             _report_step("launch_err", target, "Не удалось запустить обновление")

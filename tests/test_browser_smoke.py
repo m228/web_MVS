@@ -208,13 +208,15 @@ def test_auto_refresh_tabs(server, browser):
             page.wait_for_function("AS.ready")
             page.evaluate("""i => {
               setLayout(4);
-              state.tiles[i].serial = 'demo' + i;
-              state.tiles[i].kind = 'rtsp';
+              // Автозаполнение уже расставило камеры. Перенос в другую ячейку освобождает прежнюю.
+              assignSource(0, 'demo0');
+              assignSource(1, 'demo1');
+              assignSource(3, 'offline');
               state.tiles[i].connected = true;
-              state.tiles[3].serial = 'offline';
               saveView({focus:i, dock:true, tab:'zones'});
               MV.dirty = true;
             }""", i)
+            assert page.evaluate("state.tiles.map(t => t.serial)") == ["demo0", "demo1", None, "offline"]
         version[0] = current
         for page in pages:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")

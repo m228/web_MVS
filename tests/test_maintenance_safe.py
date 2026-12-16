@@ -351,3 +351,37 @@ def test_repair_uses_only_selected_service(plant,monkeypatch):
     monkeypatch.setattr(ui,"service_status",lambda root:["cv: тест"])
     assert dm.menu(plant)==0
     assert (plant/"cv_service/model/best.pt").read_bytes()==b"original"
+
+
+def test_interrupted_binary_update_blocks_start(plant,monkeypatch):
+    import run
+    rollback = plant / ".maxvision-update-rollback"
+    rollback.mkdir()
+    (rollback / "pending.json").write_text("{}")
+    monkeypatch.setattr(run,"DATA_DIR",plant)
+    monkeypatch.setattr(run,"_run",lambda: "started")
+    monkeypatch.delenv("MV_UPDATE_TRIAL", raising=False)
+    assert dm.menu(plant)==1
+    with pytest.raises(SystemExit,match="update.bat"):
+        run.main()
+    monkeypatch.setenv("MV_UPDATE_TRIAL",str(plant))
+    run.main()
+
+
+def test_first_start_archives_legacy_config(plant,monkeypatch):
+    import run, crash_guard
+    monkeypatch.setattr(run,"DATA_DIR",plant)
+    monkeypatch.setattr(run.sys,"frozen",True,raising=False)
+    monkeypatch.setattr(run.sys,"argv",["MaxVision.exe"])
+    monkeypatch.delenv("WEB_MVS_DIAG", raising=False)
+    monkeypatch.setattr(crash_guard,"should_supervise",lambda *a:False)
+    class StopBeforeApp(Exception):
+        pass
+    def before_app():
+        raise StopBeforeApp()
+    monkeypatch.setattr(crash_guard,"init_child",before_app)
+    with pytest.raises(StopBeforeApp):
+        run.main()
+    assert any(p.read_bytes()==(plant/"plate_config.json").read_bytes()
+               for p in vault.vault(plant).glob("plate_config*.json"))
+    assert not (plant/MARKER).exists()

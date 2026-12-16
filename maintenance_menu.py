@@ -298,7 +298,8 @@ def diagnostics(root,report):
         report.stage="Обновление сервиса "+key
         subprocess.run([str(Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"),
                         "-NoProfile","-ExecutionPolicy","Bypass","-File",str(updater),"-Root",str(root),
-                        "-Components",key,"-NoRestart","-Force"],cwd=root,check=True)
+                        "-Components",key,"-NoRestart","-Force"],cwd=root,check=True,
+                       env={**os.environ, "MV_MAINTENANCE_REPAIR": str(root)})
         if any(not (root/(key+"_service")/name).is_file() for name in required):
             raise RuntimeError("Установка неполная. Проверьте update.log")
         print("Файлы сервиса установлены. Проверьте запуск в MaxVision.")

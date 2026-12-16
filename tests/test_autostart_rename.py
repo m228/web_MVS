@@ -126,55 +126,23 @@ def test_move_task_in_real_scheduler(tmp_path):
             autostart._run(["schtasks", "/Delete", "/TN", name, "/F"])
 
 
-# ---------- апдейтер из самого приложения: сгенерированный скрипт выполняется по-настоящему ----------
-
-def _apply(tmp_path, monkeypatch, staged_names, break_copy=False):
-    """Запустить скрипт apply_update в песочнице. «Exe» — копии where.exe: запускаются и сразу выходят."""
-    import os
-    import shutil
-    import subprocess
-
+# Реальная установка и откат PowerShell проверяются в test_update_restart.py.
+def test_apply_requires_complete_archive_and_script(tmp_path, monkeypatch):
     import updater
-
-    dummy = Path(os.environ["SystemRoot"]) / "System32" / "where.exe"
-    app, staging = tmp_path / "каталог программы", tmp_path / ".update"
-    staged = staging / "staged"
-    (app / "_internal").mkdir(parents=True)
-    (app / "_internal" / "VERSION").write_text("old", encoding="utf-8")
-    shutil.copy(dummy, app / "web_MVS.exe")
-    (staged / "_internal").mkdir(parents=True)
-    (staged / "_internal" / "VERSION").write_text("new", encoding="utf-8")
-    for name in staged_names:
-        shutil.copy(dummy, staged / name)
-    if break_copy:                                   # на месте файла из архива — папка: копирование падает, нужен откат
-        (staged / "clash").write_text("x", encoding="utf-8")
-        (app / "clash" / "inner").mkdir(parents=True)
     monkeypatch.setattr(updater, "is_frozen", lambda: True)
-    monkeypatch.setattr(updater, "_app_dir", lambda: app)
-    monkeypatch.setattr(updater, "STAGING", staging)
-    monkeypatch.setattr(updater, "STAGED", staged)
-    monkeypatch.setattr(updater, "BACKUP", tmp_path / ".update_backup")
-    monkeypatch.setattr(updater.crash_guard, "guard_pid", lambda: None)
-    monkeypatch.setattr(updater.os, "getpid", lambda: 999999)
-    started = []
-    monkeypatch.setattr(updater.subprocess, "Popen", lambda cmd, **kw: started.append(cmd))
-    assert updater.apply_update()["ok"]
-    monkeypatch.undo()
-    r = subprocess.run(started[0], capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
-    assert r.returncode == 0, r.stderr
-    return app, (app / "update.log").read_text(encoding="utf-8-sig")
+    monkeypatch.setattr(updater, "_app_dir", lambda: tmp_path)
+    monkeypatch.setattr(updater, "STAGING", tmp_path)
+    assert not updater.apply_update()["ok"]
+    (tmp_path / "web_MVS_v3.0.180.zip").touch()
+    assert not updater.apply_update()["ok"]
 
 
-@pytest.mark.skipif(autostart.sys.platform != "win32", reason="апдейтер — только Windows PowerShell")
-def test_apply_installs_both_and_starts_new_exe(tmp_path, monkeypatch):
-    app, log = _apply(tmp_path, monkeypatch, ("MaxVision.exe", "web_MVS.exe"))
-    assert (app / "MaxVision.exe").is_file() and (app / "web_MVS.exe").is_file()
-    assert (app / "_internal" / "VERSION").read_text(encoding="utf-8") == "new"
-    assert "перезапуск" in log and "MaxVision.exe" in log, log
-
-
-@pytest.mark.skipif(autostart.sys.platform != "win32", reason="апдейтер — только Windows PowerShell")
-def test_apply_rollback_restores_old_exe(tmp_path, monkeypatch):
-    app, log = _apply(tmp_path, monkeypatch, ("web_MVS.exe", "MaxVision.exe"), break_copy=True)
-    assert "выполнен откат" in log, log
-    assert (app / "web_MVS.exe").is_file() and (app / "_internal" / "VERSION").read_text(encoding="utf-8") == "old"
+def test_apply_uses_transactional_updater(tmp_path, monkeypatch):
+    import updater
+    monkeypatch.setattr(updater, "is_frozen", lambda: True)
+    monkeypatch.setattr(updater, "_app_dir", lambda: tmp_path)
+    monkeypatch.setattr(updater, "staged_zip", lambda: tmp_path / "update.zip")
+    monkeypatch.setattr(updater, "run_update_script", lambda **args: args)
+    assert updater.apply_update() == {"staged": True, "components": ["main"]}
+    (tmp_path / ".maxvision-transfer.json").touch()
+    assert not updater.apply_update()["ok"]

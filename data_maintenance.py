@@ -633,6 +633,9 @@ def stopped(root):
 
 
 def menu(root):
+    if (root / ".maxvision-update-rollback/pending.json").exists():
+        print("Обновление прервано. Запустите update.bat для возврата программы.")
+        return 1
     import maintenance_menu as ui
     try:
         health = ui.service_status(root) if not (root/PENDING).exists() else []

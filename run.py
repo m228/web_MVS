@@ -119,6 +119,9 @@ def run_net_diag():
 
 def main():
     from data_layout import installation_lock
+    if ((DATA_DIR / ".maxvision-update-rollback/pending.json").exists()
+            and os.path.normcase(os.environ.get("MV_UPDATE_TRIAL", "")) != os.path.normcase(str(DATA_DIR))):
+        sys.exit("Обновление прервано. Запустите update.bat для возврата программы.")
     with installation_lock(DATA_DIR, False):
         _run()
 
@@ -142,6 +145,14 @@ def _run():
     import crash_guard
     if crash_guard.should_supervise(sys.argv[1:], os.environ, bool(getattr(sys, "frozen", False))):
         sys.exit(crash_guard.run(DATA_DIR, PORT, sys.argv[1:], read_version()))
+    # The first upgrade still runs the previously installed updater. Preserve
+    # the existing configuration before importing the application or saving defaults.
+    if getattr(sys, "frozen", False):
+        import config_vault
+        try:
+            config_vault.archive(DATA_DIR)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print("Не удалось сохранить отдельную копию настроек:", exc, flush=True)
     crash_guard.init_child()
     # ассеты (page/) ищутся относительно CWD -> переходим в каталог бандла
     os.chdir(BUNDLE_DIR)

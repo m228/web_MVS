@@ -270,3 +270,86 @@ def test_downgrade_to_archive_without_new_exe(tmp_path, stub_exe):
     code, out = _run_update(root, zp, port, 0)
     assert code == 0, out
     assert not (root / "MaxVision.exe").exists() and _names(root) == ["web_MVS.exe"], out
+
+def _seed_maintenance(root, zp):
+    # This fixture is deliberately NOT executable, with no --archive-configs capability.
+    for name in ("DataMaintenance.exe", "DataMaintenance.bat", "SelfCheck.exe", "data_layout.py"):
+        (root/name).write_bytes(b"old")
+        with zipfile.ZipFile(zp, "a") as z:
+            z.writestr(name, b"new")
+    (root/"plate_config.json").write_bytes(b'{"revision":7}')
+    (root/"config_backups").mkdir()
+    (root/"config_backups/plate_config_old.json").write_bytes(b'{"revision":5}')
+
+
+def _assert_original(root):
+    assert (root/"_internal/VERSION").read_text().strip()=="2.0.0"
+    assert (root/"web_MVS.exe").is_file()
+    assert not (root/".maxvision-update-rollback").exists()
+    for name in ("DataMaintenance.exe", "DataMaintenance.bat", "SelfCheck.exe", "data_layout.py"):
+        assert (root/name).read_bytes()==b"old"
+    assert (root/"plate_config.json").read_bytes()==b'{"revision":7}'
+    assert (root/"config_backups/plate_config_old.json").read_bytes()==b'{"revision":5}'
+    assert not (root/".maxvision-data-v2").exists()
+
+
+def test_package_failure_keeps_old_tools(tmp_path,stub_exe):
+    port=_free_port()
+    root,zp=_install(tmp_path,stub_exe,port,"run1=dead\r\nrun2=dead\r\nrun3=ok\r\n")
+    _seed_maintenance(root,zp)
+    code,out=_run_update(root,zp,port,1)
+    assert code==1 and "откат выполнен" in out,out
+    _assert_original(root)
+
+
+def test_partial_move_rolls_back_without_deleting_unmoved_exe(tmp_path,stub_exe):
+    port=_free_port()
+    root,zp=_install(tmp_path,stub_exe,port,"")
+    _seed_maintenance(root,zp)
+    with (root/"SelfCheck.exe").open("rb") as held:
+        code,out=_run_update(root,zp,port,0,"-NoRestart")
+        assert code==1 and "прежняя версия возвращена" in out,out
+    _assert_original(root)
+
+
+def test_interrupted_swap_recovers_on_next_run(tmp_path,stub_exe):
+    import json
+    port=_free_port()
+    root,zp=_install(tmp_path,stub_exe,port,"")
+    _seed_maintenance(root,zp)
+    backup=root/".maxvision-update-rollback"
+    backup.mkdir()
+    names=["_internal","web_MVS.exe","DataMaintenance.exe"]
+    (backup/"pending.json").write_text(json.dumps({"format":1,"replace":names+["MaxVision.exe"],"existed":names}))
+    for n in names[:2]:
+        (root/n).rename(backup/n)
+    (root/"_internal").mkdir()
+    (root/"_internal/VERSION").write_bytes(b"broken")
+    (root/"MaxVision.exe").write_bytes(b"partial")
+    code,out=_run_update(root,zp,port,0,"-NoRestart")
+    assert code==1 and "Прерванное обновление" in out,out
+    assert not (root/"MaxVision.exe").exists()
+    _assert_original(root)
+
+
+@pytest.mark.parametrize("kind", ["pending","data","busy","incomplete"])
+def test_update_fails_closed(tmp_path,stub_exe,kind):
+    import contextlib
+    from data_layout import installation_lock
+    port=_free_port()
+    root,zp=_install(tmp_path,stub_exe,port,"")
+    _seed_maintenance(root,zp)
+    if kind=="incomplete":
+        # A newer package cannot leave the old maintenance binary on new libraries.
+        with zipfile.ZipFile(zp,"w") as z:
+            z.write(stub_exe,"web_MVS.exe")
+            z.writestr("_internal/VERSION","2.0.1")
+    if kind=="pending":
+        (root/".maxvision-transfer.json").write_bytes(b"{}")
+    if kind=="data":
+        with zipfile.ZipFile(zp,"a") as z:
+            z.writestr("plate_config.json",b"{}")
+    with installation_lock(root,True) if kind=="busy" else contextlib.nullcontext():
+        code,out=_run_update(root,zp,port,0,"-NoRestart")
+        assert code==1,out
+    _assert_original(root)

@@ -519,12 +519,7 @@ def api_update_log(since: float = 0.0):
 @app.get("/api/update/apply")
 def api_update_apply():
     api_log("api.update", "Применение обновления (перезапуск)")
-    result = updater.apply_update()
-    if result.get("ok"):
-        # даём ответу уйти клиенту, затем выходим — апдейтер ждёт выхода процесса,
-        # заменяет файлы и снова запускает приложение
-        threading.Timer(2.0, lambda: os._exit(0)).start()
-    return result
+    return updater.apply_update()
 
 
 # ---------- Микроскоп: плата micro (Modbus TCP) + автомат ----------

@@ -20,7 +20,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import time
@@ -31,7 +30,6 @@ from pathlib import Path
 
 import delta_update
 import update_http
-import crash_guard
 from logger import log_event
 from paths import DATA_DIR, read_version
 
@@ -183,9 +181,6 @@ _latest_extra = {"published_at": "", "manifest": None}   # дополнение 
 
 STAGING = DATA_DIR / ".update"      # сюда качаем и распаковываем обновление
 STAGED = STAGING / "staged"          # распакованное содержимое архива
-# бэкап прежних _internal\ + exe (для отката). ВНЕ STAGING: apply в конце сносит
-# STAGING целиком, а бэкап должен пережить сбой и остаться для восстановления.
-BACKUP = DATA_DIR / ".update_backup"
 
 # скачивание идёт в фоне, пока приложение работает (камера, пробы, цикл не прерываются); одновременно — только одно
 _DL_LOCK = threading.Lock()
@@ -838,154 +833,16 @@ def _fetch_whole(item, version, part, dest, deadline, pinned_digest, quick_fail)
         raise
 
 
-def _ps_quote(value) -> str:
-    """Экранировать значение для вставки внутрь одинарных кавычек PowerShell.
-
-    В PS одинарная кавычка внутри '...' удваивается. Пути берутся из sys.executable,
-    но имя пользователя может содержать апостроф (например O'Brien) — без экранирования
-    такой путь разорвёт строку и сломает (в худшем случае — исказит) генерируемый скрипт.
-    """
-    return str(value).replace("'", "''")
-
-
 def apply_update():
-    """Запустить отделённый апдейтер. Вызвавший эндпоинт после этого должен завершить
-    процесс, чтобы апдейтер смог заменить файлы и перезапустить приложение."""
+    """Use the same validated package and rollback journal as update.bat."""
     if not is_frozen():
         return {"ok": False, "error": "Обновление доступно только в собранной версии (.exe)"}
-    if not (STAGED / OLD_EXE_NAME).is_file():
-        return {"ok": False, "error": "Сначала скачайте обновление"}
-
-    app_dir = _app_dir()
-    import config_vault
     from data_layout import PENDING
-    if (app_dir / PENDING).exists():
+    if (_app_dir() / PENDING).exists():
         return {"ok": False, "error": "Сначала завершите обслуживание данных"}
-    try:
-        config_vault.archive(app_dir)
-    except (ValueError, OSError) as exc:
-        return {"ok": False, "error": "Ошибка сохранения конфигураций: " + str(exc)}
-    pid = os.getpid()
-    guard = crash_guard.guard_pid() or pid          # сторож держит те же файлы в _internal, пока не вышел
-    log_file = app_dir / "update.log"
-
-    # PowerShell-апдейтер: ждёт выхода приложения, заменяет файлы и перезапускает exe
-    # НАПРЯМУЮ. Раньше перезапуск шёл через run.bat с запросом UAC в фоне — в detached
-    # без окна повышение прав молча проваливалось, и приложение не стартовало. Теперь
-    # права даёт встроенный в exe манифест (uac_admin), а detached-хелпер и так наследует
-    # админ-токен запущенного приложения. Ход пишем в update.log рядом с exe — для отладки.
-    ps = f"""$ErrorActionPreference = 'Continue'
-$app = '{_ps_quote(app_dir)}'
-$staging = '{_ps_quote(STAGING)}'
-$staged = '{_ps_quote(STAGED)}'
-$backup = '{_ps_quote(BACKUP)}'
-$log = '{_ps_quote(log_file)}'
-function W($m) {{ "$(Get-Date -Format 'HH:mm:ss') $m" | Out-File -FilePath $log -Append -Encoding utf8 }}
-W "=== apply: жду выхода приложения (pid {pid}) ==="
-try {{ Wait-Process -Id {pid} -Timeout 60 }} catch {{}}
-try {{ Wait-Process -Id {guard} -Timeout 30 }} catch {{}}
-Start-Sleep -Seconds 1
-$internal = Join-Path $app '_internal'
-# бэкап держим рядом с данными (DATA_DIR\\.update\\backup), а НЕ в %TEMP%: он должен
-# пережить сбой/убийство этого скрипта, чтобы приложение можно было восстановить.
-# Снимаем прошлый (успешный) бэкап и создаём чистый.
-Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Path $backup -Force | Out-Null
-
-# бэкап текущих _internal и exe ПЕРЕМЕЩЕНИЕМ (быстро и обратимо) — чтобы при сбое
-# копирования новой версии откатиться, а не остаться без рабочего приложения.
-# Ждём освобождения файлов до $maxTries * $stepMs миллисекунд.
-$exeNames = @('{EXE_NAME}', '{OLD_EXE_NAME}')
-$maxTries = 30
-$stepMs = 500
-$ok = $true
-for ($i = 0; $i -lt $maxTries; $i++) {{
-    try {{
-        if (Test-Path -LiteralPath $internal) {{
-            Move-Item -LiteralPath $internal -Destination (Join-Path $backup '_internal') -Force -ErrorAction Stop
-        }}
-        foreach ($name in $exeNames) {{
-            $f = Join-Path $app $name
-            if (Test-Path -LiteralPath $f) {{ Move-Item -LiteralPath $f -Destination (Join-Path $backup $name) -Force -ErrorAction Stop }}
-        }}
-        break
-    }} catch {{
-        W "ожидание освобождения файлов: $_"
-        Start-Sleep -Milliseconds $stepMs
-        if ($i -eq ($maxTries - 1)) {{ $ok = $false; W "ОШИБКА: файлы не освободились за $($maxTries * $stepMs / 1000) c" }}
-    }}
-}}
-if ($ok) {{
-    try {{
-        Copy-Item -Path (Join-Path $staged '*') -Destination $app -Recurse -Force -ErrorAction Stop
-        W "файлы заменены"
-    }} catch {{ W "ОШИБКА копирования: $_ — откатываюсь"; $ok = $false }}
-}}
-if (-not $ok) {{
-    # откат: вернуть сохранённые _internal и exe на место
-    if (Test-Path -LiteralPath (Join-Path $backup '_internal')) {{
-        Remove-Item -LiteralPath $internal -Recurse -Force -ErrorAction SilentlyContinue
-        Move-Item -LiteralPath (Join-Path $backup '_internal') -Destination $internal -Force -ErrorAction SilentlyContinue
-    }}
-    foreach ($name in $exeNames) {{
-        $b = Join-Path $backup $name
-        if (Test-Path -LiteralPath $b) {{
-            Remove-Item -LiteralPath (Join-Path $app $name) -Force -ErrorAction SilentlyContinue
-            Move-Item -LiteralPath $b -Destination (Join-Path $app $name) -Force -ErrorAction SilentlyContinue
-        }}
-    }}
-    W "выполнен откат к предыдущей версии"
-}}
-$restarted = $false
-$exe = $exeNames | ForEach-Object {{ Join-Path $app $_ }} | Where-Object {{ Test-Path -LiteralPath $_ }} | Select-Object -First 1
-if ($exe) {{
-    W "перезапуск $exe"
-    try {{ Start-Process -FilePath $exe -WorkingDirectory $app -ErrorAction Stop; $restarted = $true }}
-    catch {{ W "ОШИБКА перезапуска: $_" }}
-}} else {{
-    W "ОШИБКА: исполняемый файл не найден после обновления"
-}}
-# бэкап удаляем ТОЛЬКО при успешном обновлении И успешном перезапуске; иначе
-# оставляем его на диске для ручного восстановления (путь пишем в лог).
-if ($ok -and $restarted) {{
-    Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
-}} else {{
-    W "бэкап предыдущей версии сохранён: $backup"
-}}
-Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
-W "=== apply: готово ==="
-Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-"""
-    helper = Path(tempfile.gettempdir()) / f"web_mvs_apply_{pid}.ps1"
-    # UTF-8 с BOM — иначе PowerShell 5.1 неверно прочитает не-ASCII в путях
-    helper.write_bytes(b"\xef\xbb\xbf" + ps.encode("utf-8"))
-
-    CREATE_NEW_CONSOLE = 0x00000010
-    CREATE_NEW_PROCESS_GROUP = 0x00000200
-    CREATE_BREAKAWAY_FROM_JOB = 0x01000000
-    # ВАЖНО: хелперу нужна СВОЯ консоль (CREATE_NEW_CONSOLE) — без консоли PowerShell-хост
-    # молча не инициализируется и скрипт не выполняется (проверено: с DETACHED_PROCESS
-    # хелпер не стартовал, update.log не появлялся). Окно прячем через -WindowStyle Hidden.
-    # Своя консоль + новая группа также отвязывают хелпер от приложения, чтобы он пережил
-    # его выход. CREATE_BREAKAWAY_FROM_JOB — на случай kill-on-close job; если job его не
-    # разрешает (или job нет), CreateProcess падает с OSError → откатываемся без него.
-    # абсолютный путь к powershell.exe (а не через PATH) — на случай PATH hijacking:
-    # apply запускается с админ-токеном, подмена powershell в PATH дала бы выполнение
-    # чужого кода. Если по каким-то причинам файла нет — откат на поиск по PATH.
-    ps_exe = os.path.expandvars(r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe")
-    if not os.path.isfile(ps_exe):
-        ps_exe = "powershell"
-    cmd = [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass",
-           "-WindowStyle", "Hidden", "-File", str(helper)]
-    base = CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP
-    try:
-        subprocess.Popen(cmd, creationflags=base | CREATE_BREAKAWAY_FROM_JOB, close_fds=True)
-    except OSError:
-        subprocess.Popen(cmd, creationflags=base, close_fds=True)
-
-    log_event("updater.apply", "Запущен апдейтер; приложение завершается для замены файлов",
-              "warn", {"helper": str(helper)})
-    return {"ok": True}
+    if staged_zip() is None:
+        return {"ok": False, "error": "Скачайте архив обновления заново"}
+    return run_update_script(staged=True, components=["main"])
 
 
 _LOG_LINE = re.compile(r"^\ufeff?(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (.*)$")

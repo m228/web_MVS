@@ -334,7 +334,10 @@ function Start-AppAndWait([string]$root, [string]$expectVersion, [int]$stableSec
     # попадал в консоль, включался QuickEdit и приложение замирало на записи в консоль («Failed to fetch», пульса нет).
     $sp = @{ FilePath = $exe; WorkingDirectory = $root; WindowStyle = 'Minimized'; PassThru = $true }
     if ($NoBrowser) { $sp.ArgumentList = @('--no-open') }
+    $oldTrial = $env:MV_UPDATE_TRIAL
+    if ($script:swapped) { $env:MV_UPDATE_TRIAL = $Root }
     try { $p = Start-Process @sp } catch { Log ("не удалось запустить приложение: " + $_.Exception.Message) 'Yellow'; return $false }
+    finally { $env:MV_UPDATE_TRIAL = $oldTrial }
     $null = $p.Handle                                    # без этого Windows PowerShell 5.1 не отдаёт ExitCode после выхода процесса
     $deadline = $started.AddSeconds(90)
     $answered = $false
@@ -409,8 +412,87 @@ function Restore-OldAutostart([string]$root) {
 
 # ---------- основной поток ----------
 $tmp = Join-Path $env:TEMP ('web_mvs_upd_' + [Guid]::NewGuid().ToString('N'))
-$backup = Join-Path $Root '.update_backup'
+$backup = Join-Path $Root '.maxvision-update-rollback'
+$transaction = Join-Path $backup 'pending.json'
 $script:swapped = $false
+$packageNames = @('_internal','MaxVision.exe','web_MVS.exe','SelfCheck.exe','DataMaintenance.exe',
+    'DataMaintenance.bat','data_layout.py','run.bat','SelfCheck_HW.bat','NetDiag.bat',
+    'UpdateDiag.bat','UpdateDiag.ps1','Uninstall.bat','Uninstall.ps1')
+foreach ($addonName in 'CV','Motion','Voice','Level','Video') {
+    $packageNames += @("Updater$addonName.bat", "Updater$addonName.ps1")
+}
+
+function Complete-Swap {
+    # Commit by retiring the journal before removing any saved program files.
+    $done = Join-Path $Root ('.maxvision-update-done-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::Move($backup,$done)
+    $script:swapped = $false
+    try { Remove-Item -LiteralPath $done -Recurse -Force -ErrorAction Stop }
+    catch { Log "Не удалось очистить временные файлы обновления: $done" 'Yellow' }
+}
+
+function Restore-Swap {
+    $plan = Get-Content -LiteralPath $transaction -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($plan.format -ne 1 -or '_internal' -notin $plan.replace) { throw 'Повреждён журнал обновления' }
+    foreach ($name in $plan.replace) {
+        if ($name -notin $packageNames) { throw 'Недопустимый путь в журнале обновления' }
+    }
+    if ((Get-Item -LiteralPath $backup -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Папка отката содержит ссылку' }
+    foreach ($file in (Get-ChildItem -LiteralPath $backup -Force)) {
+        if ($file.Name -ne 'pending.json' -and $file.Name -notin $plan.replace -and
+            ($file.Name -notlike 'failed-*' -or $file.Name.Substring(7) -notin $plan.replace)) {
+            throw 'В папке отката есть посторонние файлы'
+        }
+    }
+    Stop-App
+    foreach ($name in $plan.replace) {
+        $path = Join-Path $Root $name
+        $saved = Join-Path $backup $name
+        if (!(Test-Path -LiteralPath $saved) -and $name -in $plan.existed) {
+            if (!(Test-Path -LiteralPath $path)) { throw "Нет исходного файла: $name" }
+            continue # not moved yet, or already restored
+        }
+        if (Test-Path -LiteralPath $path) {
+            Move-Item -LiteralPath $path -Destination (Join-Path $backup ('failed-' + $name)) -ErrorAction Stop
+        }
+        if (Test-Path -LiteralPath $saved) {
+            Move-Item -LiteralPath $saved -Destination $path -ErrorAction Stop
+        }
+    }
+    Complete-Swap
+}
+
+function Begin-Swap([string]$stage) {
+    $replace = @($ExeNames)
+    foreach ($item in (Get-ChildItem -LiteralPath $stage -Force)) {
+        if ($item.Name -in @('update.ps1','update.bat')) { continue }
+        if ($item.Name -notin $packageNames -or $item.PSIsContainer -ne ($item.Name -eq '_internal')) {
+            throw "В архиве посторонний объект: $($item.Name)"
+        }
+        if ($item.Name -notin $replace) { $replace += $item.Name }
+    }
+    $existed = @($replace | Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) })
+    foreach ($name in $existed) {
+        $item = Get-Item -LiteralPath (Join-Path $Root $name) -Force
+        if ($item.PSIsContainer -ne ($name -eq '_internal') -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Неожиданный тип файла: $name"
+        }
+    }
+    $work = Join-Path $Root ('.maxvision-update-plan-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
+    $record = @{format=1; replace=$replace; existed=$existed} | ConvertTo-Json -Compress
+    $bytes = [Text.Encoding]::UTF8.GetBytes($record)
+    $file = [IO.File]::Open((Join-Path $work 'pending.json'),'CreateNew','Write','None')
+    try { $file.Write($bytes,0,$bytes.Length); $file.Flush($true) } finally { $file.Dispose() }
+    [IO.Directory]::Move($work,$backup)
+    $script:swapped = $true
+    Log 'сохраняю прежнюю версию на случай отката...'
+    foreach ($name in $existed) {
+        Move-Item -LiteralPath (Join-Path $Root $name) -Destination (Join-Path $backup $name) -ErrorAction Stop
+    }
+}
+
+
 function Invoke-Update {
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     Write-Host ''
@@ -489,6 +571,11 @@ function Invoke-Update {
         throw "Версия в архиве $packed не совпадает с ожидаемой $latest"
     }
 
+    foreach ($tool in @('DataMaintenance.exe','DataMaintenance.bat','data_layout.py','SelfCheck.exe')) {
+        if ((Test-Path -LiteralPath (Join-Path $Root $tool)) -and !(Test-Path -LiteralPath (Join-Path $stage $tool) -PathType Leaf)) {
+            throw "Неполный комплект программы: отсутствует $tool"
+        }
+    }
     # Preserve settings before replacing the application. Older utilities only have a menu.
     $maintenance = Join-Path $Root 'DataMaintenance.exe'
     $launcher = Join-Path $Root 'DataMaintenance.bat'
@@ -500,14 +587,7 @@ function Invoke-Update {
 
     # --- остановить, заменить с откатом ---
     Stop-App
-    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
-    New-Item -ItemType Directory -Force -Path $backup | Out-Null
-    Log 'сохраняю прежнюю версию на случай отката...'
-    foreach ($name in @('_internal') + $ExeNames) {
-        $src = Join-Path $Root $name
-        if (Test-Path -LiteralPath $src) { Move-Item -LiteralPath $src -Destination (Join-Path $backup $name) -Force }
-    }
-    $script:swapped = $true
+    Begin-Swap $stage
     Log 'копирую новую версию...'
     # update.bat / update.ps1 не затираем посреди работы: сам скрипт обновим в самом конце
     Get-ChildItem -LiteralPath $stage -Force | Where-Object { $_.Name -notin @('update.bat', 'update.ps1') } |
@@ -529,13 +609,7 @@ function Invoke-Update {
     }
     if (-not $up) {
         Log 'новая версия не поднялась — возвращаю прежнюю' 'Red'
-        Stop-App
-        foreach ($name in @('_internal') + $ExeNames) { Remove-Item -LiteralPath (Join-Path $Root $name) -Recurse -Force -ErrorAction SilentlyContinue }
-        foreach ($name in @('_internal') + $ExeNames) {
-            $b = Join-Path $backup $name
-            if (Test-Path -LiteralPath $b) { Move-Item -LiteralPath $b -Destination (Join-Path $Root $name) -Force }
-        }
-        $script:swapped = $false
+        Restore-Swap
         $back = Get-InstalledVersion $Root
         Log "откат выполнен, снова версия $back"
         Start-AppAndWait $Root $back | Out-Null
@@ -545,12 +619,19 @@ function Invoke-Update {
     # поставили версию до переименования (нет MaxVision.exe) — задачу автозапуска вернуть под прежние имя и exe
     if (-not (Test-Path -LiteralPath (Join-Path $stage 'MaxVision.exe'))) { Restore-OldAutostart $Root }
 
-    # скрипт обновления обновляем последним
-    foreach ($name in @('update.ps1', 'update.bat')) {
-        $s = Join-Path $stage $name
-        if ((Test-Path -LiteralPath $s) -and $name -eq 'update.ps1') { try { Copy-Item -LiteralPath $s -Destination (Join-Path $Root $name) -Force } catch {} }
+    Complete-Swap
+    # Replace the updater atomically only after the application has been accepted.
+    $incoming = Join-Path $stage 'update.ps1'
+    if (Test-Path -LiteralPath $incoming -PathType Leaf) {
+        $target = Join-Path $Root 'update.ps1'
+        $pendingScript = Join-Path $Root ('update-' + [guid]::NewGuid().ToString('N') + '.tmp')
+        try {
+            Copy-Item -LiteralPath $incoming -Destination $pendingScript -ErrorAction Stop
+            if (Test-Path -LiteralPath $target) { [IO.File]::Replace($pendingScript, $target, $pendingScript + '.old') }
+            else { [IO.File]::Move($pendingScript, $target) }
+            Remove-Item -LiteralPath ($pendingScript + '.old') -ErrorAction SilentlyContinue
+        } catch { Log 'Сохранён прежний update.ps1. Проверьте права на замену скрипта.' 'Yellow' }
     }
-    Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host ''
     Log "ГОТОВО: было $current  →  стало $installed" 'Green'
 }
@@ -1115,24 +1196,46 @@ try {
         if (-not $ArchiveOut) { throw 'Требуется путь к архиву (-ArchiveOut)' }
         $asset = Get-ComponentAsset (Get-ComponentDef $DownloadService)
         Save-ReleaseAsset $asset $ArchiveOut
-    } else { Invoke-All }
+    } else {
+        $updateLock = [IO.File]::Open((Join-Path $Root '.maxvision-update.lock'),'OpenOrCreate','ReadWrite','None')
+        # DataMaintenance holds the exclusive data lock when it repairs one add-on.
+        $repair = $NoRestart -and $Force -and $Components -in @('cv','level','motion','video','voice') -and !$ZipPath -and !$ZipDir
+        if ($repair) {
+            $repair = $env:MV_MAINTENANCE_REPAIR -eq $Root
+            if ($repair) {
+                $parentId = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+                $parent = Get-Process -Id $parentId -ErrorAction Stop
+                $repair = $parent.Path -eq (Join-Path $Root 'DataMaintenance.exe')
+            }
+        }
+        if (!$repair -or (Test-Path -LiteralPath $transaction)) {
+            $dataGuard = [IO.File]::Open((Join-Path $Root '.maxvision-data.lock'),'OpenOrCreate','Read','Read')
+        }
+        if (Test-Path -LiteralPath (Join-Path $Root '.maxvision-transfer.json')) {
+            throw 'Обслуживание данных прервано. Завершите его через DataMaintenance.'
+        }
+        if (Test-Path -LiteralPath $transaction) {
+            Log 'Прерванное обновление. Восстанавливаю прежнюю программу.' 'Yellow'
+            Restore-Swap
+            Log 'Прежняя версия возвращена. Для новой попытки запустите обновление повторно.'
+            $script:exitCode = 1
+        } else { Invoke-All }
+    }
 }
 catch {
     Log ("ОШИБКА: " + $_.Exception.Message) 'Red'
     if ($script:swapped) {
         # сбой посреди замены: вернуть сохранённое, чтобы приложение не осталось без файлов
         try {
-            foreach ($name in @('_internal') + $ExeNames) { Remove-Item -LiteralPath (Join-Path $Root $name) -Recurse -Force -ErrorAction SilentlyContinue }
-            foreach ($name in @('_internal') + $ExeNames) {
-                $b = Join-Path $backup $name
-                if (Test-Path -LiteralPath $b) { Move-Item -LiteralPath $b -Destination (Join-Path $Root $name) -Force }
-            }
+            Restore-Swap
             Log 'прежняя версия возвращена на место' 'Yellow'
         } catch { Log ("не удалось вернуть прежнюю версию: " + $_.Exception.Message + " — копия лежит в $backup") 'Red' }
     }
     $script:exitCode = 1
 }
 finally {
+    if ($dataGuard) { $dataGuard.Dispose() }
+    if ($updateLock) { $updateLock.Dispose() }
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     if ($Elevated) { Write-Host ''; Read-Host '[update] Нажмите Enter, чтобы закрыть окно' | Out-Null }
 }

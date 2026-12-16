@@ -86,7 +86,7 @@ def _fake_github(monkeypatch, routes: dict, calls: list):
         if url not in routes:
             raise OSError("нет маршрута " + url)
         return _Resp(routes[url])
-    monkeypatch.setattr(updater.urllib.request, "urlopen", fn)
+    monkeypatch.setattr(updater.update_http, "urlopen", fn)
     monkeypatch.setattr(updater, "_tag_cache", {})        # память о релизах по тегу — у каждого теста своя
     monkeypatch.setattr(updater, "_github_probe", None)
     for k in ("manifest", "published_at"):              # _fetch_latest_meta пишет их в общий словарь: вернуть как было, не влиять на другие тесты

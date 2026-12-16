@@ -49,6 +49,9 @@ class API(BaseHTTPRequestHandler):
             if not sha:
                 return self.reply({}, 404)
             return self.reply({"object": {"type": "commit", "sha": sha}} if forge == "github" else {"commit": {"sha": sha}})
+        if path[:2] == ["releases", "tags"]:
+            old = next((r for r in releases.values() if r["tag_name"] == path[-1]), None)
+            return self.reply(old or {}, 200 if old else 404)
         if path == ["releases", "latest"]:
             latest = next((r for r in reversed(list(releases.values())) if not r["draft"]), None)
             return self.reply(latest or {}, 200 if latest else 404)
@@ -263,6 +266,31 @@ class PublisherTest(unittest.TestCase):
         self.stage("v1.0")
         self.assertEqual(self.server.publications, ["github", "gitea"])
         self.assertEqual(self.server.uploads, 8)
+
+    def test_client_download_check_rejects_bad_metadata_and_bytes(self):
+        import io
+        from unittest.mock import patch
+        payload = b"manifest"
+        name = "components.json"
+        sha = hashlib.sha256(payload).hexdigest()
+        files = {name: (None, len(payload), sha)}
+        forge = self.forges[0]
+        forge.public = ("https://fixture/releases", "https://fixture/assets")
+        latest = {"tag_name": "v1.0", "assets": [{"name": name, "size": len(payload), "digest": "sha256:" + sha}]}
+        with patch("stage_release.build_opener") as create:
+            def responses(data):
+                stream = io.BytesIO(data)
+                stream.status = 200
+                create.return_value.open.side_effect = [io.BytesIO(json.dumps(latest).encode()), stream]
+            responses(payload)
+            forge.verify_public("v1.0", files)
+            responses(b"damaged!")
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                forge.verify_public("v1.0", files)
+            latest["assets"][0]["digest"] = None
+            responses(payload)
+            with self.assertRaisesRegex(ValueError, "metadata"):
+                forge.verify_public("v1.0", files)
 
     def test_partial_publication_resumes(self):
         self.server.fail_publish = "gitea"

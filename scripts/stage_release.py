@@ -167,6 +167,15 @@ class Forge:
         if tag_sha != revision:
             raise ValueError(f"{self.label}: {tag} points to a different commit")
 
+    def published(self, tag):
+        # A carried component always points at a public release. Avoid paging through years of drafts.
+        try:
+            return self.get("releases/tags/" + quote(tag, safe=""))
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise
+            return None
+
     def draft(self, tag, rev, notes):
         data = {"tag_name": tag, "name": tag, "target_commitish": rev, "draft": True, "body": notes}
         with self.request(self.api + "/releases", "POST", json.dumps(data).encode(),
@@ -306,8 +315,8 @@ def _stage(forges, tag, files, components, notes, revision, publish_tag, dry, re
     for old_tag, name in sorted({(c["tag"], c["asset"]) for c in components.values() if c["tag"] != tag}):
         checksums = set()
         for forge in forges:
-            old = forge.release(old_tag)
-            if not old or old["draft"]:
+            old = forge.published(old_tag)
+            if not old or old["tag_name"] != old_tag or old["draft"] or old.get("prerelease"):
                 raise ValueError(f"{forge.label}: missing published {old_tag}")
             row = forge.assets(old).get(name)
             if not row:

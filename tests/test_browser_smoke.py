@@ -169,3 +169,70 @@ def test_home_filters_and_toggles(open_page):
     for i in range(min(chips.count(), 3)):
         chips.nth(i).click(timeout=5000)
     _assert_clean(p)
+
+
+def test_auto_refresh_tabs(server, browser):
+    """Две открытые вкладки пропустили отсчёт. У каждой свои камеры и выбранная ячейка."""
+    ctx = browser.new_context()
+    pages = []
+    errors = []
+    version = ["old"]
+
+    def alive(route):
+        route.fulfill(json={"boot": "same", "app": version[0]})
+
+    def document(route):
+        response = route.fetch()
+        html = response.text()
+        if version[0] == "old":
+            html = html.replace("crash-watch.js?v=", "crash-watch.js?v=old&origin=")
+        route.fulfill(response=response, body=html)
+
+    try:
+        ctx.route("**/api/motion/**", lambda route: route.fulfill(json={"error": "offline"}))
+        cameras = [{"serial": key, "label": key, "url": "rtsp://127.0.0.1:1/" + key}
+                   for key in ("demo0", "demo1", "offline")]
+        ctx.route("**/api/rtsp/saved", lambda route: route.fulfill(json={"items": cameras}))
+        ctx.route("**/api/alive?*", alive)
+        ctx.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
+          window.started = [];
+          window.startStream = i => { window.started.push(i); state.tiles[i].connected = true; };
+        });""")
+        ctx.route("**/multi?*", document)
+        current = ctx.request.get(server + "/api/version").json()["app"]
+        for i in range(2):
+            page = ctx.new_page()
+            pages.append(page)
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(server + "/multi?test=refresh#zones")
+            page.wait_for_function("AS.ready")
+            page.evaluate("""i => {
+              setLayout(4);
+              state.tiles[i].serial = 'demo' + i;
+              state.tiles[i].kind = 'rtsp';
+              state.tiles[i].connected = true;
+              state.tiles[3].serial = 'offline';
+              saveView({focus:i, dock:true, tab:'zones'});
+              MV.dirty = true;
+            }""", i)
+        version[0] = current
+        for page in pages:
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        pages[0].wait_for_timeout(350)
+        for i, page in enumerate(pages):
+            assert "v=" not in page.url
+            page.evaluate("MV.dirty=false; document.dispatchEvent(new Event('visibilitychange'))")
+            page.wait_for_url("**/multi?test=refresh&v=" + current + "#zones", timeout=9000)
+            page.wait_for_function("AS.ready")
+            saved = page.evaluate("AS.pending")
+            assert saved["tiles"][i] == "demo" + str(i)
+            assert saved["layout"] == 4 and saved["active"] == ["demo" + str(i)]
+            assert saved["tiles"][3] == "offline" and saved["view"]["focus"] == i
+            page.wait_for_function("MV.dockOpen && MD.tab === 'zones'", timeout=6000)
+            assert page.evaluate("takeUpdateFlag() === null")
+            assert page.evaluate("window.started") == [i]
+            assert page.evaluate("state.focused") == i
+            assert page.evaluate("state.tiles.map(t => t.serial)") == saved["tiles"]
+        assert not errors
+    finally:
+        ctx.close()

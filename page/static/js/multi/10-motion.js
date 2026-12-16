@@ -28,7 +28,7 @@ async function mvApi(path, opts) {
     const r = await fetch(path, opts);
     return await r.json();
   } catch (e) {
-    return { error: String(e) };
+    return { error: String(e), transportError: true };
   }
 }
 

@@ -149,6 +149,7 @@ class AutoUpdater:
         self._restart_at = None
         self._cancelled = False        # «Отмена» на этом заходе в окно; сбрасывается, когда окно закрылось
         self._waiting = ""
+        self._progress = None
         self._launched = False
 
     # ---- жизненный цикл
@@ -201,6 +202,17 @@ class AutoUpdater:
             self._err_logged_at = now
             log_event("auto_update", "Автообновление: " + message, "warn", {"next_try_min": round((self._next_check - now) / 60)})
 
+    def _step(self, state, target, label):
+        # Промежуточные события идут через outbox, без уведомления Telegram.
+        if not target or self._progress == (state, target):
+            return
+        try:
+            if self._report_fn("update_step", "info", label, {
+                    "state": state, "from": read_version(), "to": target}):
+                self._progress = (state, target)
+        except Exception as exc:
+            log_event("auto_update", "Не удалось передать этап обновления: %s" % exc, "warn")
+
     def _check(self, now: float, cfg: dict) -> None:
         res = updater.check_latest(quiet=True)
         if res.get("error"):
@@ -231,7 +243,7 @@ class AutoUpdater:
                   "success", {"auto_restart": cfg["auto_restart"]})
         if not r.get("already"):                        # «уже скачано» — об этом сказали раньше (например, кнопка на странице)
             self._notify("staged", "info", "Скачана v%s, %s" % (ver, "перезапущусь после варки" if cfg["auto_restart"] else "жду перезапуска по кнопке"),
-                         {"to": ver})
+                         {"from": read_version(), "to": ver, "source": r.get("active_source")})
 
     def _soak_hold(self, cfg: dict, res: dict) -> str:
         """Выдержка: релизу меньше soak_h часов — ждём (вышел новый — отсчёт заново: смотрим только на последний). [urgent] в релизе, soak_h=0
@@ -266,12 +278,16 @@ class AutoUpdater:
             self._close_window(self._soak_wait)
             return
         if not cfg["auto_restart"]:
+            if main_due:
+                self._step("manual", staged, "Ожидает перезапуска по кнопке")
             self._close_window("автоперезапуск выключен в настройках")
             return
         attempts = _read_attempts(self._state_file)
         ready, reasons = [], []
         if main_due:
             ok, reason = self._hours_fn(cfg) if self._micro_fn is not None and not self._micro_fn() else self._window_fn()
+            if not ok:
+                self._step("waiting", staged, "Ожидает окна перезапуска")
             (ready if ok else reasons).append("main" if ok else reason)
         for key in due:
             ok, reason = self._addon_window(key, cfg)
@@ -286,6 +302,8 @@ class AutoUpdater:
             return
         fresh = [k for k in ready if attempts.get(self._attempt_key(k, staged, due), 0) < MAX_ATTEMPTS]
         if not fresh:
+            if "main" in ready:
+                self._step("blocked", staged, "Исчерпаны попытки перезапуска")
             self._waiting = "автоперезапуск отключён: прошлые попытки не удались, нажмите «Перезапустить»"
             return
         if self._restart_at is None:
@@ -293,6 +311,8 @@ class AutoUpdater:
             if held < HOLD_S:
                 self._waiting = "варки нет, жду %d с" % math.ceil(HOLD_S - held)
                 return
+            if "main" in fresh:
+                self._step("countdown", staged, "Отсчёт до перезапуска")
             self._restart_at = now + cfg["warn_s"]
             self._waiting = ""
             log_event("auto_update", "Окно открыто — обновление (%s) через %d с" % (", ".join(fresh), cfg["warn_s"]), "warn")
@@ -419,6 +439,8 @@ class AutoUpdater:
             self._restart_at = None
             self._cancelled = True
             self._waiting = "отменено — до следующей пропарки"
+            if self._progress and self._progress[0] == "countdown":
+                self._step("cancelled", self._progress[1], "Перезапуск отменён оператором")
             log_event("auto_update", "Автоперезапуск отменён оператором", "info")
         return self.state()
 

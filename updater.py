@@ -649,6 +649,16 @@ def _try_delta(asset: dict, tag: str, size: int, part_path: Path, deadline: floa
     return st
 
 
+def _report_step(state, version, label, source=None):
+    # Наблюдение не должно влиять на установку или требовать работающего мониторинга.
+    try:
+        import sysmon
+        sysmon.report("update_step", "info", label, {"state": state, "from": read_version(),
+                                                    "to": version, "source": source})
+    except Exception as exc:
+        log_event("updater.download", "Не удалось передать этап обновления: %s" % exc, "warn")
+
+
 def _download_latest_locked(extract: bool, delta_only: bool = False):
     try:
         # переиспользуем свежий ответ от check_latest (последние 2 минуты),
@@ -692,6 +702,7 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
         shutil.rmtree(stash, ignore_errors=True)
 
     try:
+        _report_step("downloading", _norm(tag), "Скачивание обновления")
         delta = _fetch_package(asset, tag, part_path, dl_path, delta_only)
         if extract:
             extracting = STAGING / "extracting"
@@ -700,6 +711,7 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
             os.replace(extracting, STAGED)
         os.replace(part_path, zip_path)
     except Exception as exc:
+        _report_step("download_err", _norm(tag), "Ошибка скачивания обновления")
         if delta_only:
             shutil.rmtree(STAGING, ignore_errors=True)
             return {"ok": False, "delta_failed": True, "error": str(exc), **source_state()}
@@ -721,6 +733,7 @@ def _download_latest_locked(extract: bool, delta_only: bool = False):
             pass
     log_event("updater.download", "Релиз скачан и проверен", "success", {"version": staged_ver, "extracted": extract, "delta": delta})
     res = {"ok": True, "version": staged_ver or _norm(tag), **source_state()}
+    _report_step("staged", res["version"], "Пакет скачан и проверен", res.get("active_source"))
     if delta:
         res["delta"] = delta
     return res
@@ -919,6 +932,28 @@ def parse_components(value) -> list:
 
 
 def run_update_script(port: int = 8000, staged: bool = False, components=None, yes: bool = False, no_browser: bool = False) -> dict:
+    """Ручной и автоматический перезапуск из проверенного пакета."""
+    target = ""
+    if staged and "main" in (parse_components(components) or ["main"]):
+        try:
+            target = staged_version()
+        except OSError:
+            pass
+    try:
+        result = _run_update_script(port, staged, components, yes, no_browser)
+    except OSError:
+        if target:
+            _report_step("launch_err", target, "Не удалось запустить обновление")
+        raise
+    if target:
+        if result.get("ok"):
+            _report_step("restarting", target, "Запущен перезапуск приложения")
+        else:
+            _report_step("launch_err", target, "Не удалось запустить обновление")
+    return result
+
+
+def _run_update_script(port: int = 8000, staged: bool = False, components=None, yes: bool = False, no_browser: bool = False) -> dict:
     """Запустить update.ps1 из папки установки (тот же апдейтер, что update.bat): он сам остановит приложение, заменит файлы из
     последнего релиза, запустит приложение и дождётся ответа (при сбое откатит). Здесь только отвязанный запуск: сам скрипт
     приложение останавливает — выходить из процесса тут не нужно. Приложение работает с правами админа (манифест exe), поэтому

@@ -285,6 +285,51 @@ def quarantine(root, mode, files):
     return dest
 
 
+def archive_plan(root, bucket, digest, target, changed):
+    """Only the current verified switch, still under the installation lock."""
+    try:
+        for name in (PENDING, ".maxvision-update-rollback/pending.json"):
+            try:
+                dm.checked(root, name).lstat()
+            except FileNotFoundError:
+                continue
+            return
+        if modern(root) != target:
+            return
+        folder = dm.checked(root, bucket)
+        plan = folder / "plan.json"
+        # Staging can leave empty parents from either layout. Never move a tree
+        # containing previous, unexpected directories, links or other files.
+        stage = folder / "new"
+        allowed = {stage}
+        for name in changed:
+            allowed.update(stage / parent for parent in Path(name).parents)
+        inspected = []
+        for item in dm.walk(folder):
+            if item == folder or item == plan:
+                continue
+            if item not in allowed or not item.is_dir():
+                return
+            inspected.append(item)
+        if not plan.is_file() or plan.lstat().st_nlink != 1:
+            return
+        if hashlib.sha256(plan.read_bytes()).hexdigest() != digest:
+            return
+        archive = dm.checked(root, "reports/maintenance")
+        archive.mkdir(parents=True, exist_ok=True)
+        dm.safe(archive)
+        dest = archive / bucket.removeprefix(PREFIX)
+        # Reserve a fresh directory, even an empty existing one is a conflict.
+        dest.mkdir()
+        plan.rename(dest / "plan.json")
+        for item in reversed(inspected):
+            item.rmdir()
+        folder.rmdir()
+    except Exception:
+        # The switch has already committed. Never enter rollback for housekeeping.
+        return
+
+
 def switch(root, report, *, target=None, backup=None, config=None, confirm=None):
     if (root / PENDING).exists():
         raise ValueError("Сначала завершите начатую операцию.")
@@ -461,7 +506,7 @@ def switch(root, report, *, target=None, backup=None, config=None, confirm=None)
         if not (root/PENDING).exists():
             remove_stage(stage)
     try:
-        return perform(root,job,report)
+        result = perform(root,job,report)
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
         if (root / PENDING).exists():
             print("Ошибка переключения. Возвращаю исходные данные...",error)
@@ -469,3 +514,6 @@ def switch(root, report, *, target=None, backup=None, config=None, confirm=None)
             report.lines.append("Исходное состояние восстановлено и проверено.")
             print("Откат завершён. Исходные данные проверены. Переключение отменено.", flush=True)
         raise
+    if safety and not damaged:
+        archive_plan(root, bucket, job["sha256"], target, changed)
+    return result

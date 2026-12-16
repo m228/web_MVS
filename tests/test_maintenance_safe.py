@@ -133,7 +133,91 @@ with installation_lock(root,True):
         ops.recover(plant,dm.TransferReport(),undo)
     assert not (plant/PENDING).exists()
     assert ops.modern(plant)==(not undo)
+    assert not (plant/"reports/maintenance").exists()
+    assert len(list(plant.glob(".maxvision-switch-*/plan.json"))) == 1
     assert dm.inventory(plant,not undo)==ops.translate(before,False,not undo)
+
+
+def test_only_new_completed_plans_are_archived(plant):
+    old = plant / (ops.PREFIX + "0"*32)
+    old.mkdir()
+    (old/"plan.json").write_bytes(b"old")
+    backup = ops.save(plant)
+    archive = plant/"reports/maintenance"
+    with installation_lock(plant, True):
+        switch(plant, target=True)
+        add_sample(plant)
+        switch(plant, target=False)
+        switch(plant, backup=backup)
+        switch(plant, target=False)
+    assert list(plant.glob(ops.PREFIX+"*")) == [old]
+    assert (old/"plan.json").read_bytes() == b"old"
+    plans = list(archive.glob("*/plan.json"))
+    assert len(plans) == 3
+    for path in plans:
+        plan = json.loads(path.read_bytes())
+        assert any(ops.PREFIX + path.parent.name in part for pair in plan["moves"] for part in pair)
+        assert Path(plan["safety"]).is_dir()
+    assert not (plant/PENDING).exists()
+    assert dm.inspect(plant,False,dm.inventory(plant,False))[0]["mvs.db"]["samples"] == 1
+
+
+@pytest.mark.parametrize("problem", [
+    "collision", "empty", "denied", "unexpected", "directory", "tamper",
+    "hardlink", "junction", "update", "pending", "previous",
+])
+def test_archive_is_optional_and_conservative(plant, monkeypatch, problem):
+    original = ops.archive_plan
+    archive = plant/"reports/maintenance"
+    if problem == "junction":
+        outside = plant.parent/"outside"
+        outside.mkdir()
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(plant/"reports"), str(outside)], check=True)
+        else:
+            (plant/"reports").symlink_to(outside, target_is_directory=True)
+
+    def inject(root, bucket, *args):
+        folder = root/bucket
+        plan = folder/"plan.json"
+        dest = archive/bucket.removeprefix(ops.PREFIX)
+        if problem in ("collision", "empty"):
+            dest.mkdir(parents=True)
+            if problem == "collision":
+                (dest/"plan.json").write_bytes(b"existing")
+        elif problem == "denied":
+            def deny(*args):
+                raise PermissionError()
+            monkeypatch.setattr(Path, "rename", deny)
+        elif problem == "unexpected":
+            (folder/"new/only.bin").write_bytes(b"keep")
+        elif problem == "directory":
+            (folder/"new/unexpected").mkdir()
+        elif problem == "tamper":
+            plan.write_bytes(b"changed")
+        elif problem == "hardlink":
+            (root/"linked").hardlink_to(plan)
+        elif problem == "update":
+            dm_path = root/".maxvision-update-rollback"
+            dm_path.mkdir()
+            (dm_path/"pending.json").touch()
+        elif problem == "pending":
+            (root/PENDING).touch()
+        elif problem == "previous":
+            (folder/"previous").mkdir()
+        original(root, bucket, *args)
+
+    monkeypatch.setattr(ops, "archive_plan", inject)
+    switch(plant, target=True)
+    assert ops.modern(plant)
+    folder, = plant.glob(ops.PREFIX+"*")
+    assert (folder/"plan.json").is_file()
+    if problem == "unexpected":
+        assert (folder/"new/only.bin").read_bytes() == b"keep"
+    if problem == "junction":
+        assert not list(outside.iterdir())
+    assert [p.read_bytes() for p in archive.glob("*/plan.json")] == (
+        [b"existing"] if problem == "collision" else [])
 
 
 def test_archive_tamper(plant):

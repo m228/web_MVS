@@ -604,7 +604,7 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     def health():
         sts = [w.state() for w in mgr.workers.values()]
         alive = sum(1 for s in sts if s["result"] and s["result"]["alive"])
-        return {"ok": True, "service": "motion", "version": SERVICE_VERSION, "clear_camera_history": True, "clear_status": dict(clear_status), "cameras": len(sts), "alive": alive}
+        return {"ok": True, "service": "motion", "version": SERVICE_VERSION, "clear_camera_history": True, "learn_flow": True, "clear_status": dict(clear_status), "cameras": len(sts), "alive": alive}
 
     @app.get("/perf")
     def perf():

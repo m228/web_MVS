@@ -778,6 +778,7 @@ def test_server_end_to_end_with_video_file(tmp_path):
         assert _wait(lambda: server.started, 10)
         code, h, _ = _http(port, "/health")
         assert code == 200 and h["service"] == "motion" and h["cameras"] == 0
+        assert h["learn_flow"] is True
 
         cfg = {"modbus": {"enable": True, "host": "plc", "write_period_s": 0.2}, "cameras": [{
             "id": "belt", "name": "Ленты", "url": str(video), "proc_fps": 5, "freeze_timeout_s": 30,

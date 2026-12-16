@@ -166,8 +166,8 @@ const bgTargets = cam => (cam?.zones || []).filter(z => z.enabled !== false && z
 async function openFlowLearning() {
   const { cam } = mdCamera();
   const zones = bgTargets(cam);
-  if (!zones.length || mvReadOnly() || MV.dirty || mdEl('flowDialog')) return;
-  const signature = c => JSON.stringify([c?.id, c?.frame_size, c?.frame_gap, c?.proc_fps, bgTargets(c)]);
+  if (!MV.canLearnFlow || !cam?.enabled || !zones.length || mvReadOnly() || MV.dirty || mdEl('flowDialog')) return;
+  const signature = c => JSON.stringify([c?.id, c?.url, c?.enabled, c?.frame_size, c?.frame_gap, c?.proc_fps, bgTargets(c)]);
   const initial = signature(cam);
   const dlg = document.createElement('dialog');
   dlg.id = 'flowDialog';
@@ -263,7 +263,7 @@ async function openFlowLearning() {
   get('[data-undo]').onclick = () => { points.pop(); draw(); };
   get('[data-clear]').onclick = shape.onchange = () => { points.length = 0; draw(); };
   dlg.querySelectorAll('input,[data-duration]').forEach(e => e.onchange = draw);
-  const current = () => !mvReadOnly() && !MV.dirty && signature(mdCamera().cam) === initial;
+  const current = () => MV.online && MV.canLearnFlow && !mvReadOnly() && !MV.dirty && signature(mdCamera().cam) === initial;
   function show(samples) {
     proposal = [];
     let safe = true;

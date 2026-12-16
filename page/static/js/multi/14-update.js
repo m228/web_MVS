@@ -56,27 +56,43 @@ async function muCountdown(text) {
   return !cancelled;
 }
 
+// Клиент может пропустить отсчёт или перезапуск. У каждой вкладки своя раскладка.
+let muSnapshot = null;
+function muLayout(from) {
+  return {
+    ts: Date.now(), from, layout: state.layout, view: { ...viewNow },
+    tiles: state.tiles.map((t) => t.serial || null),
+    active: state.tiles.filter((t) => t.connected && t.serial).map((t) => t.serial),
+  };
+}
+
+function muKeepTab(from) {
+  if (!AS.ready) return;
+  const snapshot = muSnapshot ? { ...muSnapshot, view: { ...viewNow } } : muLayout(from);
+  try {
+    sessionStorage.setItem(MU_FLAG, JSON.stringify({ ...snapshot, ts: Date.now(), from }));
+    if (muSnapshot && localStorage.getItem(MU_FLAG) === JSON.stringify(muSnapshot)) muDropFlag();
+  } catch (e) { muSaveFlag(from); }
+}
+
 function muSaveFlag(from) {
   try {
-    localStorage.setItem(MU_FLAG, JSON.stringify({
-      ts: Date.now(),
-      from,
-      layout: state.layout,
-      tiles: state.tiles.map((t) => t.serial || null),
-      active: state.tiles.filter((t) => t.connected && t.serial).map((t) => t.serial),
-    }));
+    muSnapshot = muLayout(from);
+    localStorage.setItem(MU_FLAG, JSON.stringify(muSnapshot));
   } catch (e) { /* без localStorage камеры подключатся только по «Автостарту» */ }
 }
 
 function muPatchFlag(patch) {
   try {
+    if (muSnapshot) Object.assign(muSnapshot, patch);
     const raw = localStorage.getItem(MU_FLAG);
     const flag = raw ? JSON.parse(raw) : null;
-    if (flag) localStorage.setItem(MU_FLAG, JSON.stringify(Object.assign(flag, patch)));
+    if (flag && (!muSnapshot || flag.ts === muSnapshot.ts)) localStorage.setItem(MU_FLAG, JSON.stringify(Object.assign(flag, patch)));
   } catch (e) { /* ignore */ }
 }
 
 function muDropFlag() {
+  muSnapshot = null;
   try { localStorage.removeItem(MU_FLAG); } catch (e) { /* ignore */ }
 }
 
@@ -123,21 +139,13 @@ async function muWatch(before, latest, noBrowser, since) {
     }
     lg = await muLogState(since);
     if (v !== before) {
-      if (noBrowser) {
-        muSay(`Готово: v${v}. Перезагружаю страницу…`, 'ok');
-        await muSleep(1000);
-        window.location.reload();
-      } else {
-        muDropFlag();
-        muSay(`Обновлено до v${v}. Приложение открыло страницу в новой вкладке, это окно можно закрыть.`, 'ok');
-        muFinish();
-      }
+      window.mvsReload(v);
       return;
     }
     if (wentDown) {
       // приложение перезапускалось, но версия прежняя — апдейтер откатился: вернуть камеры и объяснить на перезагруженной странице
       muPatchFlag({ note: `Обновление до v${latest || '?'} не удалось, возвращена v${v}.${lg.failed ? ' ' + lg.failed + '.' : ''} Подробности в update.log в папке программы.` });
-      if (noBrowser) window.location.reload();
+      if (noBrowser) window.mvsReload(v);
       else {
         muDropFlag();
         muSay(`Обновление не удалось, возвращена v${v}.${lg.failed ? ' ' + lg.failed + '.' : ''} Подробности: update.log в папке программы.`, 'error');

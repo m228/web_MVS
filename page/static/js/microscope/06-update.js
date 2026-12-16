@@ -82,7 +82,7 @@
       const poll = async () => {
         try {
           const i = await (await fetch("/api/version", { cache: "no-store" })).json();
-          if (i && i.app && i.app !== (window.__verBefore || "")) { window.location.reload(); return; }
+          if (i && i.app && i.app !== (window.__verBefore || "")) { window.mvsReload(i.app); return; }
         } catch (e) { /* приложение перезапускается */ }
         if (Date.now() - started > 8 * 60 * 1000) { say("долго — проверь update.log", 0); btn.classList.remove("is-busy"); return; }
         setTimeout(poll, 3000);
@@ -122,9 +122,9 @@
         const poll = async () => {
           try {
             const i = await (await fetch("/api/version", { cache: "no-store" })).json();
-            if (i && i.app && before && i.app !== before) { window.location.reload(); return; }
+            if (i && i.app && before && i.app !== before) { window.mvsReload(i.app); return; }
             // приложение останавливалось, а версия прежняя — апдейтер откатился: перезагрузка вернёт камеру по метке microCamReconnect
-            if (wentDown) { window.location.reload(); return; }
+            if (wentDown) { window.mvsReload(i.app); return; }
             // 90 с, а приложение так и не остановилось — апдейтер не сработал: вернуть камеру
             if (Date.now() - started > 90 * 1000) {
               btn.classList.remove("is-busy"); say("обновление не запустилось — проверь update.log", 0);

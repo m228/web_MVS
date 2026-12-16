@@ -91,6 +91,37 @@ function initRtspPage() {
   };
 
   let serial = null;
+  let resume = false;
+  let savedSerial = '';
+  let lookup = null;
+  let formChanged = false;
+  const resumeKey = 'mvsRtspResume';
+  // В хранилище вкладки не пишем пароли и RTSP-URL. Для сохранённого источника достаточно его ключа.
+  window.addEventListener('mvs-before-refresh', (e) => {
+    const { url, password, ...fields } = readConnection();
+    if (!resume && !url && !password && !formChanged) return;
+    if (url && !lookup) {
+      lookup = RtspApi.listSaved().then((data) => {
+        if (readConnection().url === url) savedSerial = data?.items?.find((it) => it.url === url)?.serial || '';
+      }).catch(() => { lookup = null; });
+      e.preventDefault();
+      return;
+    }
+    if ((url && !savedSerial) || (!url && password)) {
+      // Не уничтожать вручную введённые реквизиты при смене версии.
+      e.preventDefault();
+      if (!document.getElementById('rtspRefreshNotice')) {
+        const note = document.createElement('p');
+        note.id = 'rtspRefreshNotice';
+        note.textContent = 'Доступна новая версия. Чтобы сохранить введённые данные RTSP, вкладка остаётся открытой до очистки адреса или пароля.';
+        form.prepend(note);
+      }
+      return;
+    }
+    try { sessionStorage.setItem(resumeKey, JSON.stringify({ fields, savedSerial, resume })); }
+    catch (err) { e.preventDefault(); }
+  });
+  form.addEventListener('input', () => { formChanged = true; resume = false; lookup = null; savedSerial = ''; });
   let isConnected = false;
   let isLoading = false;
   let isStoppingStream = false;
@@ -289,10 +320,12 @@ function initRtspPage() {
     isLoading = true;
     updateToolbarState();
 
+    resume = true;
     rtspFrame.src = RtspApi.buildStreamUrl(serial, connection);
   }
 
   async function stopCamera() {
+    resume = false;
     if (!serial) return;
     log.info('Остановка RTSP-потока', { serial });
 
@@ -302,6 +335,7 @@ function initRtspPage() {
   }
 
   async function forceStopCamera() {
+    resume = false;
     if (!serial) return;
     log.warn('Принудительная остановка RTSP-потока', { serial });
 
@@ -1151,6 +1185,22 @@ function initRtspPage() {
   showNoVideo();
   updateToolbarState();
   updateModeIndicators();
+  async function restoreStream() {
+    const saved = JSON.parse(sessionStorage.getItem(resumeKey) || 'null');
+    if (!saved) return;
+    sessionStorage.removeItem(resumeKey);
+    if (saved.savedSerial) {
+      const data = await RtspApi.listSaved();
+      const entry = data?.items?.find((it) => it.serial === saved.savedSerial);
+      if (!entry || !entry.url) return;
+      form.elements.url.value = entry.url;
+    }
+    for (const [key, value] of Object.entries(saved.fields)) {
+      if (form.elements[key]) form.elements[key].value = value;
+    }
+    if (saved.resume) connectCamera();
+  }
+  restoreStream().catch(() => log.warn('Не удалось восстановить просмотр RTSP'));
 }
 
 window.addEventListener('DOMContentLoaded', initRtspPage);

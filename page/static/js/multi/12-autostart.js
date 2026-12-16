@@ -38,9 +38,11 @@ const MU_FLAG = 'multiRestoreAfterUpdate';
 const MU_FLAG_MAX_AGE_MS = 30 * 60 * 1000;
 function takeUpdateFlag() {
   try {
-    const raw = localStorage.getItem(MU_FLAG);
+    const tab = window.TRAINER ? null : sessionStorage.getItem(MU_FLAG);
+    const raw = tab || localStorage.getItem(MU_FLAG);
     if (!raw) return null;
-    localStorage.removeItem(MU_FLAG);
+    if (tab) sessionStorage.removeItem(MU_FLAG);
+    else localStorage.removeItem(MU_FLAG);
     const flag = JSON.parse(raw);
     if (!flag || !Array.isArray(flag.tiles) || Date.now() - Number(flag.ts || 0) > MU_FLAG_MAX_AGE_MS) return null;
     flag.active = Array.isArray(flag.active) ? flag.active : [];
@@ -128,6 +130,10 @@ async function loadMultiAutostart() {
   AS.on = !!(cfg && cfg.autostart);
   AS.saved = (cfg && cfg.layout) || null;
   AS.pending = takeUpdateFlag();
+  if (AS.pending?.view) {
+    Object.assign(VIEW, AS.pending.view);
+    Object.assign(viewNow, AS.pending.view);
+  }
   const box = document.getElementById('multiAutostartToggle');
   if (box) box.checked = AS.on;
 }

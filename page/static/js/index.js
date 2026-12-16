@@ -1145,7 +1145,7 @@ async function pollUntilBack(timeoutMs = 180000) {
       if (resp.ok) {
         setUpdateStatus('Готово! Перезагружаю страницу…', 'status-chip--ok');
         await new Promise((r) => setTimeout(r, 1200));
-        window.location.reload();
+        window.mvsReload((await resp.json()).app);
         return;
       }
     } catch (e) {

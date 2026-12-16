@@ -13,6 +13,7 @@
 
   // раскладка и камеры /multi: только если обновление сейчас не идёт — оно ставит метку само
   function keepCameras() {
+    if (typeof AS !== 'undefined' && !AS.ready) return;
     if (flagged || typeof muSaveFlag !== 'function' || typeof MU === 'undefined' || MU.busy) return;
     if (freshFlag()) return;      // метку уже поставили (обновление из другой вкладки)
     muSaveFlag('');
@@ -66,16 +67,58 @@
     document.body.appendChild(bar);
   }
 
+  // Версия загруженной страницы важна и при первом ответе после сна или BFCache.
+  const pageVersion = new URL(document.currentScript.src).searchParams.get('v');
+  const trainer = location.pathname === '/trainer' || location.pathname.startsWith('/trainer/');
+  let navigating = false;
+  let timer;
+  let polling = false;
+  let edited = null;
+  let deferred = false;
+  document.addEventListener('input', (e) => { edited = e.target; }, true);
+
+  function hasDraft() {
+    if (edited === document.activeElement && edited?.matches('textarea, input:not([type=checkbox],[type=radio],[type=range]), [contenteditable=true]')) return true;
+    if (document.querySelector('input.is-dirty, select.is-dirty, textarea.is-dirty, #cvCurve.is-dirty')) return true;
+    if (typeof MV !== 'undefined' && MV.dirty) return true;
+    if (typeof MD !== 'undefined' && (MD.mark || MD.editGrp)) return true;
+    return edited?.isConnected && edited.closest('[role=dialog],dialog')?.getClientRects().length;
+  }
+
+  // Общая точка для автообновления, кнопки и восстановления после сбоя.
+  window.mvsReload = function (version) {
+    if (navigating) return;
+    deferred = true;
+    if (hasDraft()) return;
+    if (!trainer && !window.dispatchEvent(new Event('mvs-before-refresh', { cancelable: true }))) return;
+    if (!trainer && typeof muKeepTab === 'function') muKeepTab(pageVersion);
+    navigating = true;
+    if (!version || version === pageVersion) {
+      location.reload();
+      return;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set('v', version);
+    location.replace(url.href);
+  };
+
   async function poll() {
+    if (polling || navigating) return;
+    polling = true;
+    clearTimeout(timer);
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
+    const timeout = setTimeout(() => abort.abort(), TIMEOUT_MS);
     try {
-      const r = await fetch('/api/alive?page=1', { cache: 'no-store', signal: abort.signal });
+      const path = trainer ? '/api/trainer/version' : '/api/alive?page=1';
+      const r = await fetch(path, { cache: 'no-store', signal: abort.signal });
       const data = r.ok ? await r.json() : null;
+      if (data?.app && (deferred || (pageVersion && data.app !== pageVersion))) {
+        window.mvsReload(data.app);
+        return;
+      }
       if (data && data.boot) {
         if (boot && data.boot !== boot && data.after_crash && !(typeof MU !== 'undefined' && MU.busy)) {
-          keepCameras();
-          window.location.reload();
+          window.mvsReload();
           return;
         }
         boot = data.boot;
@@ -83,12 +126,15 @@
         paint(data.crash);
       }
     } catch (e) {
-      if (boot) keepCameras();      // сервер пропал: снимаем состояние, пока ячейки ещё помнят свои камеры
+      if (boot) keepCameras();
     } finally {
-      clearTimeout(timer);
+      clearTimeout(timeout);
+      polling = false;
+      if (!navigating) timer = setTimeout(poll, POLL_MS);
     }
-    setTimeout(poll, POLL_MS);
   }
 
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) { navigating = false; poll(); } });
   poll();
 })();

@@ -176,3 +176,118 @@ def test_reference_set_stays_available_after_transfer_and_restore(tmp_path, monk
     ref.unlink()
     maintenance.restore(tmp_path, backup)
     assert (model_check.ref_dir({}) / ref.name).read_bytes() == b"reference"
+
+
+@pytest.fixture
+def transfer_menu(tmp_path, monkeypatch):
+    plant(tmp_path)
+    monkeypatch.setenv("COMPUTERNAME", "ЗАВОД-01")
+    monkeypatch.setattr("builtins.input", lambda _: "3")
+    monkeypatch.setattr(maintenance, "stopped", lambda root: None)
+
+    def run_menu(expected=0):
+        folder = tmp_path / "reports"
+        before = set(folder.glob("*.txt"))
+        assert maintenance.menu(tmp_path) == expected
+        path, = set(folder.glob("*.txt")) - before
+        assert path.name.startswith("DataMaintenance_ЗАВОД-01_")
+        text = path.read_text("utf-8-sig")
+        assert "ЗАВОД-01" in text and maintenance.datetime.now().strftime("%d.%m.%Y") in text
+        return text
+
+    return run_menu
+
+
+def test_transfer_report_and_repeat(tmp_path, transfer_menu):
+    (tmp_path / "monitor.json").write_text('{"token":"never-export"}')
+    text = transfer_menu()
+    assert "Результат    ЗАВЕРШЕНО" in text and "SHA-256" in text
+    assert "never-export" not in text and str(tmp_path) not in text
+    assert text.count("cam_events.db  |  таблиц 1  |  строк 2") == 2
+    assert text.count("файлов JSON — 1") == 2
+    assert "доступны 1  |  отсутствуют 1" in text and "До операции" in text
+    repeat = transfer_menu()
+    assert "без переноса" in repeat and "До переноса" not in repeat
+    assert "по журналу" not in repeat and "До операции" not in repeat
+
+
+def test_report_on_failure_and_resume(tmp_path, transfer_menu, monkeypatch):
+    original = maintenance.atom
+    with monkeypatch.context() as patch:
+        def interrupt(path, data):
+            if path.name == PENDING and path.exists():
+                raise OSError("private-password")
+            original(path, data)
+        patch.setattr(maintenance, "atom", interrupt)
+        text = transfer_menu(1)
+        assert "НЕ ЗАВЕРШЕНО" in text and "Повторите пункт 3" in text
+        assert "private-password" not in text and "закрытие журнала" not in text
+    text = transfer_menu()
+    assert "Продолжение переноса" in text and "После переноса" in text
+    assert not (tmp_path / PENDING).exists()
+
+
+def test_report_bad_json(tmp_path, transfer_menu):
+    (tmp_path / "monitor.json").write_text('{"token":"never-export"')
+    text = transfer_menu(1)
+    assert "Некорректный JSON" in text and "never-export" not in text
+    assert "После переноса" not in text and not (tmp_path / MARKER).exists()
+
+
+def test_report_checksum_mismatch(tmp_path, transfer_menu, monkeypatch):
+    original = maintenance.inventory
+
+    def tamper(root, modern, extras):
+        if modern:
+            (root / "data/core/monitor.json").write_text('{"token":"never-export"}')
+        return original(root, modern, extras)
+
+    monkeypatch.setattr(maintenance, "inventory", tamper)
+    text = transfer_menu(1)
+    assert "не совпали состав или контрольные суммы" in text
+    assert "never-export" not in text and "После переноса\nФайлов сверено" not in text
+    assert (tmp_path / PENDING).exists()
+
+
+def test_report_omits_custom_db_name(tmp_path, transfer_menu):
+    folder = tmp_path / "motion_service/data"
+    folder.mkdir(parents=True)
+    (folder / "never-export.db").write_bytes((tmp_path / "cam_events.db").read_bytes())
+    text = transfer_menu()
+    assert "never-export" not in text and "база №2" in text
+    assert "С ПРЕДУПРЕЖДЕНИЕМ" in text
+
+
+def test_report_on_move_conflict(tmp_path, transfer_menu, monkeypatch):
+    original = maintenance.resume
+
+    def conflict(root, report):
+        target = root / "data/core/cam_events.db"
+        target.parent.mkdir(parents=True)
+        target.touch()
+        return original(root, report)
+
+    monkeypatch.setattr(maintenance, "resume", conflict)
+    text = transfer_menu(1)
+    assert "Конфликт" in text and "FileExistsError" in text and str(tmp_path) not in text
+
+
+def test_report_error_is_not_transfer_error(tmp_path, transfer_menu, capsys):
+    (tmp_path / "reports").write_text("keep")
+    assert maintenance.menu(tmp_path) == 0
+    assert (tmp_path / MARKER).exists() and (tmp_path / "reports").read_text() == "keep"
+    assert "Не удалось сохранить отчёт" in capsys.readouterr().err
+
+
+def test_resume_restore_is_not_migration(tmp_path, transfer_menu, monkeypatch):
+    backup = tmp_path / "backups/snapshots/legacy"
+    maintenance.snapshot(tmp_path, backup)
+    maintenance.migrate(tmp_path)
+    with monkeypatch.context() as patch:
+        def interrupt(root):
+            raise OSError
+        patch.setattr(maintenance, "resume", interrupt)
+        with pytest.raises(OSError):
+            maintenance.restore(tmp_path, backup)
+    text = transfer_menu()
+    assert "Продолжение восстановления" in text and "прежние" in text

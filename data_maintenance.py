@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -103,22 +104,100 @@ def inventory(root, modern, extras=True):
     return files
 
 
-def inspect(root, modern, files):
+class TransferReport:
+    """Keep only check results. Paths and exception messages can contain credentials."""
+    def __init__(self):
+        self.started = datetime.now().astimezone()
+        self.operation = "Перенос данных"
+        self.stage = "Проверка остановки приложения и сервисов"
+        self.lines = []
+        self.missing = 0
+
+    def step(self, stage):
+        self.lines.append("[OK] " + self.stage)
+        self.stage = stage
+
+    def save(self, root, error=None):
+        try:
+            pc = os.environ.get("COMPUTERNAME") or socket.gethostname()
+            pc = "".join(c if c.isalnum() or c in ".-_" else "_" for c in pc)[:63]
+            end = datetime.now().astimezone()
+            status = "НЕ ЗАВЕРШЕНО" if error else "ЗАВЕРШЕНО"
+            if self.missing and not error:
+                status += " С ПРЕДУПРЕЖДЕНИЕМ"
+            lines = [
+                "MaxVision  |  DataMaintenance",
+                f"Компьютер    {pc}",
+                f"Начало       {self.started:%d.%m.%Y %H:%M:%S %z}",
+                f"Окончание    {end:%d.%m.%Y %H:%M:%S %z}",
+                f"Операция     {self.operation}",
+                f"Результат    {status}", "",
+                *self.lines,
+            ]
+            if error:
+                lines.append(f"[ОШИБКА] {self.stage} ({type(error).__name__})")
+                if isinstance(error, json.JSONDecodeError):
+                    lines.append(f"Некорректный JSON, строка {error.lineno}, столбец {error.colno}.")
+                elif isinstance(error, (ValueError, OSError, RuntimeError)):
+                    # Keep known diagnostics, omit the path or setting after the colon.
+                    reason = str(error).partition(":")[0]
+                    if reason in ("Повреждена база", "Пустая база", "Неверный формат настроек",
+                                  "Неполная загрузка SQLite", "Неполная загрузка", "Уже существует назначение",
+                                  "База требует завершения отката SQLite", "Файл журнала без базы",
+                                  "Конфликт", "Нет источника и назначения",
+                                  "После переноса не совпали состав или контрольные суммы.",
+                                  "Изменились таблицы или ссылки на фотографии.",
+                                  "Закройте приложение и сервисы этой установки перед обслуживанием."):
+                        lines.append(reason)
+                    elif reason.startswith("Windows не удалось проверить запущенные сервисы"):
+                        lines.append("Windows не удалось проверить процессы через WMI.")
+                    elif reason.startswith("Данные Motion вынесены через MOTION_DATA"):
+                        lines.append("Задан внешний каталог MOTION_DATA.")
+                    elif reason.startswith("Сначала обновите "):
+                        lines.append("Требуется обновить Motion или Voice.")
+                lines.append("Остальные проверки не завершены.")
+                if (root / PENDING).exists():
+                    lines.append("Перенос прерван. Повторите пункт 3 до запуска MaxVision.")
+            else:
+                lines.append("[OK] " + self.stage)
+                lines.append("Пути данных    " + ("новые" if (root / MARKER).is_file() else "прежние"))
+            folder = checked(root, "reports")
+            folder.mkdir(exist_ok=True)
+            path = folder / f"DataMaintenance_{pc}_{end:%Y%m%d_%H%M%S_%f}.txt"
+            # Do not expose a truncated success report if the drive fills up.
+            with path.with_suffix(".partial").open("x", encoding="utf-8-sig") as out:
+                out.write("\n".join(lines) + "\n")
+            path.with_suffix(".partial").rename(path)
+            print("Отчёт сохранён:", path)
+        except (OSError, ValueError) as exc:
+            print("Не удалось сохранить отчёт:", exc, file=sys.stderr)
+
+
+def inspect(root, modern, files, report=None):
     def where(key):
         return root / (MOVED[key] if modern else key)
     rows = {}
     missing = found = 0
+    json_count = 0
+    shots_checked = False
     for rel, checksum in files.items():
         if checksum is None:
             continue
         p = root / rel
         if p.suffix.lower() == ".json" and not ("backup" in rel.lower() or "corrupt" in rel.lower()):
+            if report:
+                name = p.name if p.name in MOVED or p.name == "motion_config.json" else f"файл №{json_count + 1}"
+                report.stage = f"Проверка JSON, {name}"
             parsed = json.loads(p.read_text("utf-8-sig"))
             if p.name in ("motion_config.json", "plate_config.json", "monitor.json", "save_settings.json") and not isinstance(parsed, dict):
                 raise ValueError(f"Неверный формат настроек: {rel}")
+            json_count += 1
         if p.suffix.lower() != ".db":
             continue
         print("Проверяю SQLite:", rel, flush=True)
+        if report:
+            name = p.name if p.name in MOVED or p.name in ("motion.db", "voice.db") else f"база №{len(rows) + 1}"
+            report.stage = f"Целостность SQLite и подсчёт строк, {name}"
         if p.stat().st_size == 0:
             raise ValueError(f"Пустая база: {rel}")
         # SQLite can create an empty WAL even on a read-only connection.
@@ -139,13 +218,25 @@ def inspect(root, modern, files):
                 escaped = table.replace('"', '""')
                 counts[table] = db.execute(f'SELECT count(*) FROM "{escaped}"').fetchone()[0]
             rows[rel] = counts
+            if report:
+                report.lines.append(f"[OK] SQLite  {name}  |  таблиц {len(counts)}  |  строк {sum(counts.values())}")
             if p == where("cam_events.db") and "shot" in [r[1] for r in db.execute("PRAGMA table_info(episodes)")]:
+                shots_checked = True
+                if report:
+                    report.stage = "Проверка ссылок на фото событий"
                 base = where("event_shots")
                 for shot, in db.execute("SELECT DISTINCT shot FROM episodes WHERE shot <> ''"):
                     if checked(base, shot).is_file():
                         found += 1
                     else:
                         missing += 1
+    if report:
+        report.lines.append(f"Проверено баз SQLite — {len(rows)}, файлов JSON — {json_count}")
+        if shots_checked:
+            report.missing = missing
+            report.lines.append(f"Ссылки на фото    доступны {found}  |  отсутствуют {missing}")
+        else:
+            report.lines.append("Ссылки на фото не проверялись (нет episodes.shot).")
     return rows, found, missing
 
 
@@ -203,9 +294,13 @@ def renamed(rel):
     return rel
 
 
-def resume(root):
+def resume(root, report=None):
     journal = root / PENDING
     job = json.loads(journal.read_text("utf-8"))
+    if report:
+        if job["extras"]:
+            report.operation = "Продолжение восстановления из копии"
+        report.step("Совместимость сервисов и перенос по журналу")
     if job["modern"]:
         check_components(root)
     for src, dst in job["moves"]:
@@ -221,12 +316,24 @@ def resume(root):
         job["moves"] = job["moves"][1:]
         atom(journal, job)
     modern = job["modern"]
+    if report:
+        report.step("Состав файлов и контрольные суммы SHA-256 по журналу")
     actual = inventory(root, modern, job["extras"])
     if actual != job["files"]:
         raise ValueError("После переноса не совпали состав или контрольные суммы.")
-    result = inspect(root, modern, actual)
+    if report:
+        report.step("Проверка данных после переноса")
+        report.lines.append("\nПосле переноса")
+        report.lines.append(f"Файлов сверено — {sum(v is not None for v in actual.values())}")
+    result = inspect(root, modern, actual, report)
+    if report:
+        report.stage = "Сравнение таблиц, числа строк и счётчиков ссылок на фото"
     if json.loads(json.dumps(result)) != job["result"]:
         raise ValueError("Изменились таблицы или ссылки на фотографии.")
+    if report:
+        report.step("Завершение операции и закрытие журнала")
+        if result[2]:
+            report.lines.append(f"До операции уже не хватало фотографий — {result[2]}.")
     if modern:
         initialize(root)
     else:
@@ -249,15 +356,30 @@ def check_legacy_motion(root):
         raise ValueError(f"Данные Motion вынесены через MOTION_DATA в {configured}. Сохраните их отдельно.")
 
 
-def migrate(root):
+def migrate(root, report=None):
     if (root / PENDING).exists():
-        return resume(root)
+        if report:
+            report.operation = "Продолжение переноса"
+            report.step("Чтение журнала прерванной операции")
+        return resume(root, report)
+    if report:
+        report.step("Совместимость сервисов и пути данных")
     check_components(root)
     modern = (root / MARKER).is_file()
+    if report and modern:
+        report.operation = "Повторная проверка новых путей без переноса"
     if not modern:
         check_legacy_motion(root)
+    if report:
+        report.step("Состав файлов и расчёт SHA-256")
     files = inventory(root, modern, False)
-    result = inspect(root, modern, files)
+    if report:
+        report.step("Проверка данных" if modern else "Проверка данных до переноса")
+        report.lines.append("\nТекущие данные" if modern else "\nДо переноса")
+        report.lines.append(f"Файлов учтено — {sum(v is not None for v in files.values())}")
+    result = inspect(root, modern, files, report)
+    if report:
+        report.stage = "Проверка данных" if modern else "Проверка назначений и создание журнала"
     if modern:
         return result
     for name in paths(True, False):
@@ -267,7 +389,7 @@ def migrate(root):
     atom(root / PENDING, {"moves": moves, "modern": True, "extras": False,
                           "files": {renamed(k): v for k, v in files.items()},
                           "result": [{renamed(k): v for k, v in result[0].items()}, *result[1:]]})
-    return resume(root)
+    return resume(root, report)
 
 
 def restore(root, folder):
@@ -347,8 +469,14 @@ def menu(root):
                 stopped(root)
                 result = restore(root, folder)
             elif choice == "3":
-                stopped(root)
-                result = migrate(root)
+                report = TransferReport()
+                try:
+                    stopped(root)
+                    result = migrate(root, report)
+                except (Exception, KeyboardInterrupt) as exc:
+                    report.save(root, exc)
+                    raise
+                report.save(root)
             else:
                 return 1
             print(f"Проверено баз: {len(result[0])}. Доступных ссылок на фото: {result[1]}. Ранее отсутствовали: {result[2]}.")

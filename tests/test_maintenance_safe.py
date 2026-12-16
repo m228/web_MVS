@@ -422,3 +422,81 @@ def test_reject_unexpected_json_name_in_shots(plant):
     with pytest.raises(dm.InvalidJSON,match="motion_config.json"):
         switch(plant,target=True)
     assert not (plant/PENDING).exists()
+
+
+@pytest.mark.parametrize("base", ["motion_service/data", "data/motion"])
+@pytest.mark.parametrize("name", ["motion_config.json", "motion_config--.json", "motion_config_20261128_115352.json"])
+@pytest.mark.parametrize("data", [b'{"token":"never-export",\n}', b'\xff', b'[]'])
+def test_old_motion_config_is_warning_only(plant, base, name, data):
+    rel = f"{base}/old/{name}"
+    f = plant / rel
+    f.parent.mkdir(parents=True)
+    f.write_bytes(data)
+    report = dm.TransferReport()
+    assert not dm.check_json(plant, rel, report)
+    assert report.warning and rel in report.lines[-1]
+    assert "never-export" not in report.lines[-1]
+    assert f.read_bytes() == data
+
+
+@pytest.mark.parametrize("rel", [
+    "motion_service/data/motion_config.json", "data/motion/motion_config.json",
+    "motion_service/data/old/other.json", "data/motion/old/plate_config.json",
+    "data/motion/old/tmp/motion_config.json", "data/motion/older/motion_config.json",
+    "data/motion/old/motion_config_live.json", "data/motion/old/motion_config.json.json",
+    "voice_service/data/old/motion_config.json", "archive/data/motion/old/motion_config.json",
+    "data/motion/archive/old/motion_config.json", "old/motion_config.json",
+])
+def test_old_motion_exception_is_path_specific(plant, rel):
+    f = plant / rel
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b'{"broken":')
+    with pytest.raises(dm.InvalidJSON):
+        dm.check_json(plant, rel, dm.TransferReport())
+
+
+def test_motion_old_snapshot_round_trip_and_tamper(plant, monkeypatch):
+    import hashlib
+
+    folder = plant / "motion_service/data"
+    (folder / "old").mkdir(parents=True)
+    rel = "motion_service/data/old/motion_config.json"
+    cfg = folder / "motion_config.json"
+    cfg.write_bytes(b'{"cameras":[{"id":"test"}]}')
+    live = cfg.read_bytes()
+    broken = b'{"a":1,' + b"\r\n"*440
+    (plant / rel).write_bytes(broken)
+
+    def perform(*args):
+        answers = iter(args)
+        monkeypatch.setattr("builtins.input", lambda _: next(answers))
+        assert dm.menu(plant) == 0
+        base = location(plant, "motion_service/data")
+        assert (base / "old/motion_config.json").read_bytes() == broken
+        assert (base / "motion_config.json").read_bytes() == live
+        text = sorted((plant / "reports").glob("*.txt"))[-1].read_text("utf-8-sig")
+        assert "С ПРЕДУПРЕЖДЕНИЕМ" in text and "old/motion_config.json" in text
+
+    perform("1", "1", "")
+    backup = next(ops.store(plant).glob("MaxVision-*"))
+    meta, _ = dm.verify(backup)
+    assert meta["files"][rel] == hashlib.sha256(broken).hexdigest()
+    perform("7", "1", "1")
+    perform("2", "p", str(backup), "")
+    perform("3", "да")
+    assert ops.modern(plant)
+    perform("4", "да")
+    assert not ops.modern(plant)
+    (plant / rel).unlink()
+    perform("2", "p", str(backup), "да", "да")
+    damaged = backup / "files" / rel
+    damaged.write_bytes(broken[:-1]+b"!")
+    answers = iter(["2", "p", str(backup)])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert dm.menu(plant) == 1
+    text = sorted((plant / "reports").glob("*.txt"))[-1].read_text("utf-8-sig")
+    assert "контрольные суммы копии не совпадают" in text
+    with pytest.raises(ValueError, match="контрольные суммы"):
+        switch(plant, backup=backup)
+    assert (plant / rel).read_bytes() == broken and cfg.read_bytes() == live
+    assert not (plant / PENDING).exists()

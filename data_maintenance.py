@@ -148,21 +148,30 @@ def parse_json(path, rel):
 def check_json(root, rel, report=None):
     if not rel.lower().endswith(".json") or "backup" in rel.lower() or "corrupt" in rel.lower():
         return False
+    # Only known archive basenames directly under Motion's old/ directory.
+    # This changes JSON validation only: inventory, copying and SHA-256 stay mandatory.
+    archived = re.fullmatch(
+        r"(?:motion_service/data|data/motion)/old/motion_config(?:--|_[0-9]{8}_[0-9]{6})?\.json",
+        rel, re.IGNORECASE | re.ASCII,
+    )
     try:
         value = parse_json(root / rel, rel)
+        configs = ("motion_config.json", "plate_config.json", "monitor.json", "save_settings.json")
+        if (archived or Path(rel).name in configs) and not isinstance(value, dict):
+            raise InvalidJSON(f"Неверный формат настроек: {rel}")
     except InvalidJSON as exc:
-        # Only non-operational metadata of an individual Motion snapshot.
-        # Keep and hash the bytes, never repair or discard them automatically.
-        if not re.fullmatch(r"(?:motion_service/data|data/motion)/shots/[0-9]{8}/[0-9]{6}/log\.json", rel):
+        if archived:
+            kind = "Архивная конфигурация Motion сохранена"
+        elif re.fullmatch(r"(?:motion_service/data|data/motion)/shots/[0-9]{8}/[0-9]{6}/log\.json", rel):
+            kind = "Журнал снимка сохранён"
+        else:
             raise
-        warning = f"[ВНИМАНИЕ] {exc}. Журнал снимка сохранён без изменений."
+        warning = f"[ВНИМАНИЕ] {exc}. {kind} без изменений."
         print(warning, flush=True)
         if report is not None and warning not in report.lines:
             report.lines.append(warning)
             report.warning = True
         return False
-    if Path(rel).name in ("motion_config.json", "plate_config.json", "monitor.json", "save_settings.json") and not isinstance(value, dict):
-        raise InvalidJSON(f"Неверный формат настроек: {rel}")
     return True
 
 
@@ -273,6 +282,7 @@ class TransferReport:
                                   "Неполная загрузка SQLite", "Неполная загрузка", "Уже существует назначение",
                                   "База требует завершения отката SQLite", "Файл журнала без базы",
                                   "Конфликт", "Нет источника и назначения",
+                                  "Комплект файлов или контрольные суммы копии не совпадают",
                                   "После переноса не совпали состав или контрольные суммы.",
                                   "Изменились таблицы или ссылки на фотографии.",
                                   "Закройте приложение и сервисы этой установки перед обслуживанием."):
@@ -418,7 +428,7 @@ def snapshot(root, dest, *, skip=(), protected=False, report=None):
     return dest
 
 
-def verify(folder):
+def verify(folder, report=None):
     safe(folder)
     meta = parse_json(checked(folder, META), META)
     if meta["format"] != (2 if meta.get("skip") else 1) or type(meta["modern"]) != bool:
@@ -432,7 +442,7 @@ def verify(folder):
         raise ValueError("Ошибка состава выборочной копии")
     if not files or files != meta["files"]:
         raise ValueError("Комплект файлов или контрольные суммы копии не совпадают")
-    return meta, inspect(content, meta["modern"], files)
+    return meta, inspect(content, meta["modern"], files, report)
 
 
 def renamed(rel):

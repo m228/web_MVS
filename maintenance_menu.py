@@ -126,8 +126,8 @@ def choose_copy(root):
         return items[int(value)-1]
 
 
-def verify_info(folder):
-    meta, result = dm.verify(folder)
+def verify_info(folder, report=None):
+    meta, result = dm.verify(folder, report)
     print("Проверено:", folder)
     print("Объём:",dm.volume(ops.size(folder/"files",meta["files"])), "| баз:", len(result[0]))
     print("Пути:", "новые" if meta["modern"] else "прежние")
@@ -135,7 +135,7 @@ def verify_info(folder):
     return meta
 
 
-def manage(root):
+def manage(root, report):
     print("1. Проверить копию   2. Скопировать   3. Восстановить")
     print("4. Удалить выбранную копию   5. Выбрать папку резервных копий")
     action = ask("Действие")
@@ -147,7 +147,7 @@ def manage(root):
     folder = choose_copy(root)
     if not folder:
         return
-    meta = verify_info(folder)
+    meta = verify_info(folder, report)
     if action == "2":
         base = ask("Папка назначения")
         if not base:
@@ -326,10 +326,11 @@ def dispatch(root, choice, report):
     if choice=="1":
         backup(root,report)
     elif choice in ("2","7"):
-        folder=choose_copy(root) if choice=="2" else manage(root)
+        folder=choose_copy(root) if choice=="2" else manage(root, report)
         if folder:
             report.operation=NAMES[2]
-            verify_info(folder)
+            if choice == "2":
+                verify_info(folder, report)
             print("Исключённые из копии данные останутся текущими.")
             if yes("Создать страховочную копию и подготовить восстановление?"):
                 return ops.switch(root,report,backup=folder,confirm=lambda:yes("Применить проверенную копию?"))

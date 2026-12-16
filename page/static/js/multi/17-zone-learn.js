@@ -158,3 +158,176 @@ function mdLearnTick(cam, res) {
     mdLearnRepaint(cam, z);
   });
 }
+
+// Временный фон существует только в этом окне и в записи сервиса, без зоны в конфиге.
+const bgTargets = cam => (cam?.zones || []).filter(z => z.enabled !== false && z.type === 'motion'
+  && z.motion !== false && z.metric === 'flow' && !z.invert);
+
+async function openFlowLearning() {
+  const { cam } = mdCamera();
+  const zones = bgTargets(cam);
+  if (!zones.length || mvReadOnly() || MV.dirty || mdEl('flowDialog')) return;
+  const signature = c => JSON.stringify([c?.id, c?.frame_size, c?.frame_gap, c?.proc_fps, bgTargets(c)]);
+  const initial = signature(cam);
+  const dlg = document.createElement('dialog');
+  dlg.id = 'flowDialog';
+  dlg.className = 'network-modal__card motion-mark__card mk-card';
+  dlg.setAttribute('aria-labelledby', 'flowTitle');
+  dlg.innerHTML = `
+    <div class="network-modal__header">
+      <div class="network-modal__title-group"><h2 id="flowTitle">Обучить без остановки</h2>
+      <span class="network-modal__serial">${escapeHtml(cam.name || cam.id)} · Flow</span></div>
+      <button type="button" class="modal-close-btn" data-close aria-label="Закрыть">×</button>
+    </div>
+    <div class="network-modal__body mk-body">
+      <div class="mk-side">
+        <b>1. Отметьте неподвижный фон</b>
+        <span>Выберите стойку или основание рядом с механизмами. Для прямоугольника укажите два противоположных угла.</span>
+        <div class="md-zone__row"><select aria-label="Форма фона" data-shape><option value="rect">Прямоугольник</option><option value="poly">Полигон</option></select>
+          <button class="btn-secondary" data-undo>Назад</button><button class="btn-secondary" data-clear>Очистить</button></div>
+        <b>2. Выберите вращающиеся зоны</b>
+        ${zones.map((z,i) => `<label class="flow-choice"><input type="checkbox" checked value="${i}">${escapeHtml(z.name || z.id)}</label>`).join('')}
+        <div class="md-zone__row"><select data-duration aria-label="Время обучения">${mdSel(MD_LEARN_DURS,60)}</select>
+          <button class="btn-primary" data-start disabled>Обучить</button></div>
+        <span role="status" data-info>Получаю кадр…</span>
+        <div data-results></div>
+        <button class="btn-primary" data-apply hidden>Применить пороги</button>
+      </div>
+      <div class="mk-main"><div class="flow-stage"><img alt="Кадр камеры"><svg viewBox="0 0 1 1"></svg></div>
+        <div class="flow-key"><b>■ Фон</b>　<span>■ Выбранные зоны</span>　Кадр разметки</div>
+      </div>
+    </div>`;
+  document.body.appendChild(dlg);
+  const get = s => dlg.querySelector(s);
+  const svg = get('svg'), img = get('img'), start = get('[data-start]'), info = get('[data-info]');
+  const shape = get('[data-shape]'), apply = get('[data-apply]'), results = get('[data-results]');
+  const chosen = () => [...dlg.querySelectorAll('input:checked')].map(e => zones[+e.value]);
+  const points = [], size = [];
+  let token = '', timer, proposal, url;
+  const request = (action, data={}) => mvJson('/api/motion/learn_flow?camera=' + encodeURIComponent(cam.id), {action, token, ...data});
+  function stop() {
+    clearTimeout(timer);
+    if (token) request('cancel');
+    token = '';
+  }
+  const roleChanged = () => { if (mvReadOnly()) dlg.close(); };
+  window.addEventListener('mvs-role', roleChanged);
+  dlg.onclose = () => {
+    stop();
+    window.removeEventListener('mvs-role', roleChanged);
+    if (url) URL.revokeObjectURL(url);
+    dlg.remove();
+  };
+  function close() {
+    if (!dlg.open || dlg.dataset.closing) return;
+    dlg.dataset.closing = '1';
+    stop();
+    dlg.inert = true;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) dlg.close();
+    else dlg.animate([{opacity:1},{opacity:0}],{duration:130}).finished.then(() => dlg.close());
+  }
+  dlg.oncancel = e => { e.preventDefault(); close(); };
+  get('[data-close]').onclick = close;
+  dlg.showModal();
+  function controls() {
+    dlg.querySelectorAll('select,input,[data-clear],[data-undo]').forEach(e => e.disabled = !!token);
+    start.textContent = token ? 'Отменить' : 'Обучить';
+    start.disabled = !token && (!mkContour(shape.value,points) || !chosen().length);
+  }
+  function draw() {
+    controls();
+    apply.hidden = true;
+    results.replaceChildren();
+    if (!size.length) return;
+    const poly = mkContour(shape.value,points);
+    const fs = cam.frame_size || size;
+    const selected = chosen();
+    const paths = zones.map(z => {
+      const pts = z.points.map(([x,y]) => [x*size[0]/fs[0],y*size[1]/fs[1]]);
+      const color = selected.includes(z) ? '#31d898' : '#9ca5b0';
+      return `<polygon points="${pts.join(' ')}" fill="${color}" stroke="${color}"/>`;
+    });
+    if (points.length) paths.push(`<${poly?'polygon':'polyline'} points="${(poly||points).join(' ')}" fill="#48caff" stroke="#48caff"/>`);
+    svg.innerHTML = paths.join('') + points.map(([x,y]) => `<circle cx="${x}" cy="${y}" r="${size[0]/180}" fill="#48caff"/>`).join('');
+    info.textContent = !chosen().length ? 'Выберите хотя бы одну зону.' : !poly ?
+      (shape.value === 'rect' ? 'Укажите два угла фона.' : 'Обведите фон по точкам. Минимум три, контур замкнётся сам.') :
+      'Фон выделен. Во время записи все выбранные механизмы должны двигаться.';
+  }
+  svg.onclick = e => {
+    if (token || !size.length || points.length >= 64) return;
+    if (shape.value === 'rect' && points.length === 2) points.length = 0;
+    const r = svg.getBoundingClientRect();
+    points.push([Math.round((e.clientX-r.left)*size[0]/r.width),Math.round((e.clientY-r.top)*size[1]/r.height)]);
+    draw();
+  };
+  get('[data-undo]').onclick = () => { points.pop(); draw(); };
+  get('[data-clear]').onclick = shape.onchange = () => { points.length = 0; draw(); };
+  dlg.querySelectorAll('input,[data-duration]').forEach(e => e.onchange = draw);
+  const current = () => !mvReadOnly() && !MV.dirty && signature(mdCamera().cam) === initial;
+  function show(samples) {
+    proposal = [];
+    let safe = true;
+    for (const z of chosen()) {
+      const s = samples.find(v => v.id === z.id);
+      const r = s && mdLearnCalc(s.bg, s.move);
+      const ok = r?.ok && r.grade === 'good' && r.off < r.on && Math.max(...s.bg) < r.off && Math.min(...s.move) > r.on;
+      safe = safe && !!ok;
+      const line = document.createElement('div');
+      line.className = 'flow-row ' + (ok ? 'md-learn--good' : 'md-learn--bad');
+      line.innerHTML = `<b>${escapeHtml(z.name || z.id)}</b> · ${ok ? 'запас ×'+mdLearnX(r.ratio) : 'недостаточно данных или запаса'}` +
+        (r ? `<br>Макс. фона ${mdLearnFmt(Math.max(...s.bg))} · мин. движения ${mdLearnFmt(Math.min(...s.move))}` : '') +
+        (ok ? `<br>▼ OFF ${mdLearnNum(z.off)} → <b>${mdLearnNum(r.off)}</b>　▲ ON ${mdLearnNum(z.on)} → <b>${mdLearnNum(r.on)}</b>` : '');
+      results.appendChild(line);
+      if (ok) proposal.push({id:z.id, on:r.on, off:r.off});
+    }
+    info.textContent = safe ? 'Проверьте пороги. Фон только оценивает шум. Подтвердите остановку при первой возможности.' :
+      'Пороги не применены. Измените фон или выбор зон и повторите запись.';
+    apply.hidden = !safe;
+  }
+  async function poll(id, action, data) {
+    const r = await request(action,data);
+    if (token !== id || !dlg.open) return;
+    if (!r || r.error || r.detail || !current() || !Number.isFinite(r.left)) {
+      stop();
+      controls();
+      info.textContent = r?.error || r?.detail || 'Камера или настройки изменились. Откройте обучение заново.';
+    } else if (r.samples) {
+      stop();
+      controls();
+      show(r.samples);
+    } else {
+      info.textContent = `Осталось ${Math.ceil(r.left)} с · замеров ${r.count}`;
+      timer = setTimeout(() => poll(id,'status'), 800);
+    }
+  }
+  start.onclick = () => {
+    if (token) { stop(); draw(); return; }
+    if (!current()) { info.textContent = 'Настройки изменились. Откройте обучение заново.'; return; }
+    draw();
+    token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    controls();
+    poll(token,'start',{size, points:mkContour(shape.value,points), duration:+get('[data-duration]').value, zones:chosen().map(z=>z.id)});
+  };
+  apply.onclick = () => {
+    if (!current()) { apply.hidden = true; info.textContent = 'Настройки изменились. Повторите обучение.'; return; }
+    const now = mdCamera().cam;
+    mdEdit(() => {
+      for (const {id,on,off} of proposal) Object.assign(now.zones.find(z=>z.id===id),{on,off});
+    }, true);
+    close();
+  };
+  try {
+    const res = await fetch('/api/motion/snapshot?camera='+encodeURIComponent(cam.id)+'&w=1280&t='+Date.now());
+    if (!res.ok) throw Error();
+    const blob = await res.blob();
+    if (!dlg.open) return;
+    img.src = url = URL.createObjectURL(blob);
+    await img.decode();
+    const w = +res.headers.get('X-Frame-W'), h = +res.headers.get('X-Frame-H');
+    if (!w || !h) throw Error();
+    size.push(w,h);
+    svg.setAttribute('viewBox', '0 0 '+w+' '+h);
+    svg.setAttribute('preserveAspectRatio','none');
+    draw();
+  } catch { info.textContent = 'Нет кадра. Проверьте камеру и откройте окно заново.'; }
+}

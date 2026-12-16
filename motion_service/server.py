@@ -837,6 +837,13 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
             raise HTTPException(404, "нет такой группы-уровня: %s" % group)
         return {"shots": rows}
 
+    @app.post("/cameras/{cid}/learn_flow")
+    def learn_flow(cid: str, req: dict = Body(...)):
+        try:
+            return mgr.worker(cid).engine.learn_flow(req)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @app.get("/cameras/{cid}/history")
     def history(cid: str, n: int = 300, window: float = 0, points: int = 600):
         # window > 0 — последние window секунд из длинной истории (до 2 ч), ужатые до points точек; иначе последние n кадров

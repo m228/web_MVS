@@ -1568,6 +1568,11 @@ def motion_health():
     return {"service_url": url, "online": h is not None, "service": h}
 
 
+@app.post("/api/motion/learn_flow")
+def motion_learn_flow(camera: str, req: dict = Body(...)):
+    return motion_client.learn_flow(_motion_url(), camera, req)
+
+
 @app.get("/api/motion/config")
 def motion_get_config():
     return motion_client.get_config(_motion_url())

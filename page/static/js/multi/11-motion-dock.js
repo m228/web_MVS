@@ -297,6 +297,11 @@ function renderMotionDock() {
   mdEl('mdClear').hidden = all || ro;
   mdEl('mdClear').disabled = !MV.online || !cam || MV.dirty;
   mdEl('mdMark').hidden = all;
+  const learn = mdEl('mdFlowLearn');
+  if (learn) {
+    learn.hidden = all || ro || !!window.TRAINER || !bgTargets(cam).length;
+    learn.disabled = !cam?.enabled || MV.dirty || !MV.online;
+  }
   mdEl('mdRec').hidden = all;
   mdEl('mdAll').hidden = all;
   mdEl('mdMark').disabled = !(cam && cam.enabled);
@@ -2404,6 +2409,7 @@ function initMotionDock() {
   mdEl('mdAll')?.addEventListener('click', () => setFocus(-1));   // общий вид: фокус снимаем
   mdEl('mdClear')?.addEventListener('click', mdClearCamera);
   mdEl('mdMark')?.addEventListener('click', () => openMarkModal('zone'));
+  mdEl('mdFlowLearn')?.addEventListener('click', openFlowLearning);
   mdEl('mdLead')?.addEventListener('click', mdOnLead);
   mdEl('mdRec')?.addEventListener('click', mdOnRec);
   mdEl('mdRecAll')?.addEventListener('click', mdOnRecAll);

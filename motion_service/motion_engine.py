@@ -2708,6 +2708,84 @@ def monotonic_level(bits_by_id: dict, order: list) -> tuple[dict, int]:
 
 
 # ───────────────────────────── движок камеры ─────────────────────────────
+class FlowLearning:
+    """Один временный фон на камеру. Использует пары кадров движка, не входит в конфиг и выходы."""
+    def __init__(self, engine, req):
+        self.token = req["token"]
+        self.duration = req.get("duration")
+        self.wh = engine.frame_wh
+        if not self.wh or req.get("size") != list(self.wh):
+            raise ValueError("Нет кадра или изменился размер. Откройте обучение заново.")
+        ids = req.get("zones")
+        if self.duration not in (30, 60, 120) or not isinstance(ids, list) or not ids:
+            raise ValueError("Выберите зоны и длительность.")
+        self.targets = [z for z in engine.zones if z.id in ids and z.cfg["type"] == "motion"
+                        and z.motion and z.cfg["metric"] == "flow" and not z.cfg["invert"]]
+        if len(self.targets) != len(ids):
+            raise ValueError("Изменились зоны Flow. Откройте обучение заново.")
+        pts = req.get("points")
+        if not isinstance(pts, list) or not 3 <= len(pts) <= 64 or not all(
+                isinstance(p, list) and len(p) == 2 and all(type(v) in (float, int) and 0 <= v <= lim
+                                                          for v, lim in zip(p, self.wh)) for p in pts):
+            raise ValueError("Проверьте контур фона.")
+        xy = np.array(pts, dtype=np.int32)
+        x, y, w, h = cv2.boundingRect(xy)
+        if min(w, h) < MIN_FLOW_SIDE or cv2.contourArea(xy) < 256 or w*h > 640*480:
+            raise ValueError("Выделите компактный участок фона от 16 × 16 пикселей до 0,3 Мп.")
+        self.bg = ZoneRT(_norm_zone({"id": "bg", "points": pts, "smooth": 1}, engine.cfg["id"]), self.wh, self.wh)
+        x, y, w, h = self.bg.bbox
+        for z in engine.zones:
+            if z.cfg["type"] != "motion" or not z.motion:
+                continue
+            a, b, c, d = z.bbox
+            left, top, right, bottom = max(x, a), max(y, b), min(x+w, a+c), min(y+h, b+d)
+            if left < right and top < bottom and np.any(
+                    self.bg.mask[top-y:bottom-y, left-x:right-x] & z.mask[top-b:bottom-b, left-a:right-a]):
+                raise ValueError("Фон пересекает рабочую зону. Выберите неподвижный участок рядом.")
+        self.rows = []
+        self.breaks = set()
+        self.start = time.monotonic()
+        self.error = None
+
+    def sample(self, prev, gray, dt, fresh):
+        elapsed = time.monotonic() - self.start
+        if self.error or elapsed >= self.duration or len(self.rows) >= 4000:
+            return
+        try:
+            if self.wh != (gray.shape[1], gray.shape[0]):
+                self.error = "Разрешение камеры изменилось."
+                return
+            self.bg.step(prev, gray, dt)
+            self.rows.append([elapsed, fresh, self.bg.flow] + [z.flow for z in self.targets])
+        except Exception:
+            self.error = "Не удалось измерить фон. Повторите разметку."
+
+    def status(self):
+        if self.error:
+            raise ValueError(self.error)
+        left = max(0, self.duration - (time.monotonic() - self.start))
+        result = {"left": left, "count": len(self.rows)}
+        if not left:
+            rows = self.rows.copy()
+            times = [0] + [r[0] for r in rows if r[1]] + [self.duration]
+            if len(times) < 10 or max(b-a for a, b in zip(times, times[1:])) > self.duration/4:
+                raise ValueError("Слишком мало кадров или был обрыв. Повторите запись.")
+            result["samples"] = []
+            for i, z in enumerate(self.targets):
+                n = z.cfg["smooth"]
+                # Окно как у ZoneRT, включая повторы кадров, но сам повтор не считаем замером.
+                ends = []
+                first = 0
+                for j, row in enumerate(rows, 1):
+                    if j-1 in self.breaks:
+                        first = j-1
+                    if row[1] and j-first >= n:
+                        ends.append(j)
+                bg = [sum(r[2] for r in rows[j-n:j])/n for j in ends]
+                result["samples"].append({"id": z.id, "bg": bg, "move": [rows[j-1][i+3] for j in ends]})
+        return result
+
+
 class CameraEngine:
     """Один поток кадров → состояния зон/групп. Потокобезопасность — на вызывающем (один поток на камеру)."""
 
@@ -2715,6 +2793,8 @@ class CameraEngine:
         self.cfg = cam_cfg
         self.gap = cam_cfg["frame_gap"]
         self.proc_interval = 1.0 / cam_cfg["proc_fps"]
+        self.flow_learning = None
+        self.learning_lock = threading.Lock()
         self.buf: deque = deque(maxlen=self.gap + 1)
         self.zones: Optional[list[ZoneRT]] = None
         self.frame_wh: Optional[tuple] = None
@@ -2769,8 +2849,13 @@ class CameraEngine:
         except OSError:
             pass
 
-    def reset(self):
-        """После потери камеры/переподключения: буфер кадров и состояния — с нуля."""
+    def reset(self, *, file_loop=False):
+        """При перемотке файла исключаем окна на стыке. При обрыве камеры прерываем обучение."""
+        with self.learning_lock:
+            if file_loop and self.flow_learning is not None:
+                self.flow_learning.breaks.add(len(self.flow_learning.rows))
+            else:
+                self.flow_learning = None
         self.buf.clear()
         for z in self.zones or []:
             z.reset()
@@ -2818,6 +2903,25 @@ class CameraEngine:
         return BeltRT(z, scale_points(z["points"], fs, wh), wh, scale_points(z["outline"], fs, wh) if z.get("outline") else None,
                       Hysteresis(c["on"], c["off"], False, z["frames_to_on"], z["frames_to_off"]) if c else None)
 
+    def learn_flow(self, req):
+        token = req.get("token")
+        if not isinstance(token, str) or not 8 <= len(token) <= 80:
+            raise ValueError("Нет номера записи.")
+        with self.learning_lock:
+            job = self.flow_learning
+            if req.get("action") not in ("start", "status", "cancel"):
+                raise ValueError("Неизвестная команда обучения.")
+            if req.get("action") == "start":
+                if job and not job.error and time.monotonic() - job.start < job.duration:
+                    raise ValueError("На этой камере уже идёт обучение.")
+                self.flow_learning = job = FlowLearning(self, req)
+            if not job or job.token != token:
+                raise ValueError("Запись прервана. Запустите обучение заново.")
+            if req.get("action") == "cancel":
+                self.flow_learning = None
+                return {"cancelled": True}
+            return job.status()
+
     def process(self, gray: np.ndarray, now: float, frame: Optional[np.ndarray] = None, fresh: bool = True) -> Optional[dict]:
         """Следующий (уже отобранный по proc_fps) серый кадр → состояние. None, пока копится буфер для FRAME_GAP.
         frame — тот же кадр в цвете: нужен зонам-циклам (цвет палки); без него (серый поток) они «палку не видят».
@@ -2833,6 +2937,13 @@ class CameraEngine:
         cid, budget = self.cfg["id"], self.proc_interval * 1000.0
         t0 = time.perf_counter()
         bits = {z.id: z.step(prev, gray, dt) for z in self.zones}
+        learning = self.flow_learning
+        if learning is not None:
+            learning.sample(prev, gray, dt, fresh)
+            if time.monotonic() - learning.start > learning.duration + 30:
+                with self.learning_lock:
+                    if learning is self.flow_learning:
+                        self.flow_learning = None
         for z in self.zones:
             bits[z.id] = z.step_color(frame, bits[z.id])
             z.step_watch(frame, now)

@@ -1207,7 +1207,7 @@ class CameraWorker(threading.Thread):
                 if not cap.grab():
                     if file_src and cfg["loop"]:
                         cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                        self.engine.reset()
+                        self.engine.reset(file_loop=True)
                         last_gray = None
                         continue
                     self._note_conn(False, "поток оборвался")

@@ -48,6 +48,10 @@ def health(service_url: str, timeout: float = 1.0) -> Optional[dict]:
     return None if "error" in r else r
 
 
+def learn_flow(service_url: str, camera: str, req: dict) -> dict:
+    return _call(service_url, "/cameras/%s/learn_flow" % urllib.parse.quote(camera, safe=""), req)
+
+
 def get_config(service_url: str) -> dict:
     return _call(service_url, "/config")
 

@@ -9,6 +9,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import zipfile
 from pathlib import Path
 from typing import Callable
@@ -128,17 +129,27 @@ def router(page_dir: Path, pack_dir: Path, motion_url: Callable[[], str], versio
         except Exception:
             return None
 
+    @r.get("/api/trainer/version")
+    def trainer_version():
+        return {"app": version}
+
+    def training_page(html: str):
+        watch = '<script src="/static/js/crash-watch.js"></script>'
+        html = html.replace("</body>", watch + "</body>")
+        html = re.sub(r'((?:src|href)="/static/[^"?]+\.(?:js|css))"', lambda m: m[1] + "?v=" + version + '"', html)
+        return HTMLResponse(html, headers=no_store)
+
     @r.get("/trainer")
     def menu_page():
-        return HTMLResponse((page_dir / "trainer.html").read_text(encoding="utf-8"), headers=no_store)
+        return training_page((page_dir / "trainer.html").read_text(encoding="utf-8"))
 
     @r.get("/trainer/multi")
     def lesson_page():
-        return HTMLResponse(inject((page_dir / "multi.html").read_text(encoding="utf-8"), version), headers=no_store)
+        return training_page(inject((page_dir / "multi.html").read_text(encoding="utf-8"), version))
 
     @r.get("/trainer/microscope")
     def micro_page():
-        return HTMLResponse(inject((page_dir / "microscope.html").read_text(encoding="utf-8"), version, oper=True), headers=no_store)
+        return training_page(inject((page_dir / "microscope.html").read_text(encoding="utf-8"), version, oper=True))
 
     @r.get("/api/trainer/cv/{rest:path}")
     def micro_cv(rest: str, request: Request):

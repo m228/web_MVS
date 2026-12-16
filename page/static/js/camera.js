@@ -57,6 +57,12 @@ function initCameraPage() {
 
   let isChange = false;
   let isConnected = false;
+  let resumeStream = false;
+  window.addEventListener('mvs-before-refresh', () => {
+    if (resumeStream && serialNumber) {
+      try { sessionStorage.setItem('mvsCameraResume', serialNumber); } catch (e) { /* хранилище отключено */ }
+    }
+  });
   let isLoading = false;
   let isSavePhoto = false;
   let isSaveVideo = false;
@@ -875,6 +881,7 @@ function initCameraPage() {
   }
 
   async function stopCamera() {
+    resumeStream = false;
     // если ещё идёт подключение (кадр не пришёл) — это отмена, а не мягкая остановка
     if (isLoading && !isConnected) {
       log.info('Отмена подключения по кнопке');
@@ -914,6 +921,7 @@ function initCameraPage() {
   }
 
   async function forceStopCamera() {
+    resumeStream = false;
     log.warn('Запрошена принудительная остановка потока');
 
     clearForceStopTimer();
@@ -1274,6 +1282,7 @@ function initCameraPage() {
 
     isLoading = false;
     isConnected = true;
+    resumeStream = true;
     isChange = false;
     waitingSoftStop = false;
     isStoppingStream = false;
@@ -1316,7 +1325,12 @@ function initCameraPage() {
     // авто-старт потока для встроенного видео-режима микроскопа (?cam=video&autostart=1):
     // левое окно микроскопа = только картинка, кнопка «Подключить» живёт в пульте
     const autostart = new URLSearchParams(location.search).get('autostart') === '1';
-    if (autostart && serialNumber) connectCamera();
+    let resume = false;
+    try {
+      resume = sessionStorage.getItem('mvsCameraResume') === serialNumber;
+      sessionStorage.removeItem('mvsCameraResume');
+    } catch (e) { /* хранилище отключено */ }
+    if ((autostart || resume) && serialNumber) connectCamera();
   });
 
   showNoVideo();

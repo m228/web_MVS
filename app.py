@@ -197,7 +197,7 @@ def _page(name: str) -> HTMLResponse:
     """HTML-страница со скриптами/стилями вида /static/js/x.js?v=<версия>: после обновления адрес новый, и браузер
     физически не может взять старый файл из кэша (смесь нового HTML и старого JS ломала кнопки)."""
     html = (PAGE_DIR / name).read_text(encoding="utf-8")
-    ver = read_version()
+    ver = BOOT_VERSION
     # на каждой странице: перезагрузиться после вылета и показать плашку с отчётом
     html = html.replace("</body>", '<script src="/static/js/crash-watch.js"></script>\n<script src="/static/js/auth.js"></script>\n</body>')
     # блоки с data-kip скрыты, пока не КИП; роль известна уже в HTML, поэтому без мигания при загрузке
@@ -467,6 +467,7 @@ def api_update_download(extract: int = 1, delta_only: int = 0):
 
 
 # ---------- вылеты: «жив ли» для сторожа и страниц, отчёты (crash_guard.py, crash_report.py) ----------
+BOOT_VERSION = read_version()  # версия запущенного процесса, не промежуточного файла при замене
 BOOT_ID = uuid.uuid4().hex                          # меняется с каждым запуском: по нему страница узнаёт о перезапуске
 
 
@@ -476,7 +477,7 @@ async def api_alive(page: int = 0):
     if page:
         crash_guard.page_seen()
     crash = crash_report.latest_unseen(DATA_DIR)
-    return {"boot": BOOT_ID, "after_crash": crash_guard.restarted(),
+    return {"app": BOOT_VERSION, "boot": BOOT_ID, "after_crash": crash_guard.restarted(),
             "crash": {k: crash[k] for k in ("id", "t", "text", "count")} if crash else None}
 
 
@@ -1060,7 +1061,7 @@ def micro_config_dump():
 @app.get("/api/version")
 def api_version():
     """Версия программы (для шапки страницы микроскопа)."""
-    return {"app": read_version()}
+    return {"app": BOOT_VERSION}
 
 
 @app.get("/api/stage_names")

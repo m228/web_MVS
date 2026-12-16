@@ -140,11 +140,18 @@ function mdCommit() {
 async function mdFlush() {
   const rev = MD.rev;
   const r = await mvJson('/api/motion/config', MV.cfg, 'PUT');
-  if (r && r.error) {
-    MD.saveLabel = 'не сохранено: ' + r.error;
+  if (rev !== MD.rev) return;
+  if (!r || r.error || !Array.isArray(r.cameras)) {
+    MD.saveLabel = 'не сохранено: ' + (r?.error || 'нет ответа сервиса');
     MD.saveCls = 'is-bad';
-    MV.dirty = false;            // следующий опрос вернёт конфиг сервиса
-  } else if (rev === MD.rev) {   // за время запроса новых правок не было
+    // Опрос не должен затереть правки, если сервис перезапускался во время сохранения.
+    if (!r || r.transportError || String(r.error).startsWith('сервис движения не отвечает')) {
+      clearTimeout(MD.saveTimer);
+      MD.saveTimer = setTimeout(() => {
+        if (MV.dirty && MD.rev === rev && !mvReadOnly()) mdFlush();
+      }, MD_SAVE_DELAY);
+    }
+  } else {
     MV.cfg = r;
     MV.dirty = false;
     if (MD.resetPending) { MD.resetPending = false; MD.key = ''; renderMotionDock(); }

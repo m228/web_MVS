@@ -338,6 +338,11 @@
   // ---- КАМЕРА (нативно): левое окно = чистый видеопоток <img>, кнопки — в тулбаре,
   //      параметры — во вкладке пульта, телеметрия — полосой снизу. Всё через CameraApi. ----
   let camConnected = false;
+  window.addEventListener('mvs-before-refresh', () => {
+    if (camConnected) {
+      try { localStorage.setItem('microCamReconnect', '1'); } catch (e) { /* хранилище отключено */ }
+    }
+  });
   let camPhotoOn = false, camVideoOn = false;
   let hwIdleOk = true;             // ежечасная промывка разрешена: варки не было целый час (state.hw_idle)
   let hwMinute = 3, hwSecOn = 0;   // минута/секунда старта ежечасной промывки (из конфига)

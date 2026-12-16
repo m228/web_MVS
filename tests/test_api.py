@@ -143,6 +143,7 @@ def test_alive_and_crash_report_endpoints(data_dir, monkeypatch):
     monkeypatch.setattr(web, "DATA_DIR", data_dir)
     status, body = get("/api/alive")
     first = json.loads(body)
+    assert first["app"] == web.BOOT_VERSION
     assert status == 200 and first["boot"] == web.BOOT_ID and first["crash"] is None
     item = crash_report.record(data_dir, "exit", 0xC0000005, 5, events_fn=lambda: "")
     assert json.loads(get("/api/alive", "page=1")[1])["crash"]["id"] == item["id"]
@@ -154,5 +155,5 @@ def test_alive_and_crash_report_endpoints(data_dir, monkeypatch):
 
 
 def test_every_page_gets_crash_watch(data_dir):
-    for p in ("/", "/camera", "/rtsp", "/multi", "/network", "/monitor"):
+    for p in ("/", "/camera", "/rtsp", "/multi", "/network", "/monitor", "/scan", "/trainer", "/trainer/multi", "/trainer/microscope"):
         assert b"/static/js/crash-watch.js?v=" in get(p)[1], p

@@ -385,3 +385,40 @@ def test_first_start_archives_legacy_config(plant,monkeypatch):
     assert any(p.read_bytes()==(plant/"plate_config.json").read_bytes()
                for p in vault.vault(plant).glob("plate_config*.json"))
     assert not (plant/MARKER).exists()
+
+def test_json_441_before_large_hash(plant,monkeypatch):
+    cfg = plant/"motion_service/data/motion_config.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_bytes(b'{\n'+b'\n'*439+b'never-export: 3}')
+    monkeypatch.setattr(dm,"digest",lambda *a: pytest.fail("late validation"))
+    answers=iter(["1","1",""])
+    monkeypatch.setattr("builtins.input",lambda _:next(answers))
+    assert dm.menu(plant)==1
+    text=next((plant/"reports").glob("*.txt")).read_text("utf-8-sig")
+    assert "motion_service/data/motion_config.json" in text
+    assert "строка 441, столбец 1" in text and "never-export" not in text
+    assert not (plant/PENDING).exists()
+
+
+def test_broken_shot_log_kept_exactly(plant,monkeypatch):
+    sub="shots/20261216/125530/log.json"
+    f=plant/"motion_service/data"/sub
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b'{"time":0,\n}')
+    for answers in (["1","1",""],["3","да"],["4","да"]):
+        it=iter(answers)
+        monkeypatch.setattr("builtins.input",lambda _:next(it))
+        assert dm.menu(plant)==0
+        assert (location(plant,"motion_service/data")/sub).read_bytes()==b'{"time":0,\n}'
+    for report in (plant/"reports").glob("*.txt"):
+        text=report.read_text("utf-8-sig")
+        assert "С ПРЕДУПРЕЖДЕНИЕМ" in text and sub in text
+
+
+def test_reject_unexpected_json_name_in_shots(plant):
+    f=plant/"motion_service/data/shots/20261216/125530/motion_config.json"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b'{"a":1,}')
+    with pytest.raises(dm.InvalidJSON,match="motion_config.json"):
+        switch(plant,target=True)
+    assert not (plant/PENDING).exists()

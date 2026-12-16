@@ -108,7 +108,7 @@ def backup(root, report):
     dest = ask(f"Папка (Enter — {ops.store(root)})")
     base = Path(dest).resolve() if dest else ops.store(root)
     report.stage = "Создание резервной копии"
-    p = ops.save(root, skip, dest=base/("MaxVision-"+ops.stamp()))
+    p = ops.save(root, skip, dest=base/("MaxVision-"+ops.stamp()), report=report)
     report.lines.append("Копия создана и проверена: "+p.name)
     print("Копия создана и проверена:", p)
 

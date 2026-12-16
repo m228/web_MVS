@@ -44,13 +44,13 @@ def excluded(keys, mode):
     return {key_for(k, mode) for k in keys}
 
 
-def save(root, skip=(), protected=False, dest=None):
+def save(root, skip=(), protected=False, dest=None, report=None):
     if (root / PENDING).exists():
         raise ValueError("Сначала завершите начатую операцию.")
     vault.archive(root)
     target = dest or store(root) / (("Safety-" if protected else "MaxVision-") + stamp())
     print("Копия:", target)
-    dm.snapshot(root, target, skip=skip, protected=protected)
+    dm.snapshot(root, target, skip=skip, protected=protected, report=report)
     return target
 
 
@@ -218,7 +218,7 @@ def perform(root, job, report, undo=False):
 
 
 def recover(root, report, undo=False):
-    job = json.loads(dm.checked(root, PENDING).read_text("utf-8"))
+    job = dm.parse_json(dm.checked(root, PENDING), PENDING)
     if job.get("schema") == 2:
         report.lines.append("Продолжение переноса или восстановления")
         return perform(root, job, report, undo)
@@ -302,7 +302,8 @@ def switch(root, report, *, target=None, backup=None, config=None, confirm=None)
     if backup is not None:
         meta, _ = dm.verify(backup)
         skip = meta.get("skip", [])
-    before = collect(root, current, extras, only, skip)
+    before = (collect(root, current, extras, only, skip) if extras else
+              dm.inventory(root, current, False, preflight=True, report=report))
     if target != current or extras:
         report.lines.append("До переноса")
     damaged = False
@@ -388,7 +389,7 @@ def switch(root, report, *, target=None, backup=None, config=None, confirm=None)
     elif damaged:
         safety = quarantine(root,current,before)
     else:
-        safety = save(root, skip, protected=True) if before else None
+        safety = save(root, skip, protected=True, report=report) if before else None
     if safety:
         report.lines.append("Страховочная копия: " + safety.name)
     space(root, required)

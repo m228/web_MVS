@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -130,7 +131,43 @@ def walk(p):
             yield from walk(child)
 
 
-def inventory(root, modern, extras=True, *, omit=()):
+class InvalidJSON(ValueError):
+    """Report location, never the contents of a settings file."""
+
+
+def parse_json(path, rel):
+    try:
+        return json.loads(path.read_text("utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        hint = " (ожидается имя поля в двойных кавычках)" if exc.msg.startswith("Expecting property name") else ""
+        raise InvalidJSON(f"Некорректный JSON: {rel}, строка {exc.lineno}, столбец {exc.colno}{hint}") from exc
+    except UnicodeDecodeError as exc:
+        raise InvalidJSON(f"Некорректный UTF-8: {rel}, байт {exc.start}") from exc
+
+
+def check_json(root, rel, report=None):
+    if not rel.lower().endswith(".json") or "backup" in rel.lower() or "corrupt" in rel.lower():
+        return False
+    try:
+        value = parse_json(root / rel, rel)
+    except InvalidJSON as exc:
+        # Only non-operational metadata of an individual Motion snapshot.
+        # Keep and hash the bytes, never repair or discard them automatically.
+        if not re.fullmatch(r"(?:motion_service/data|data/motion)/shots/[0-9]{8}/[0-9]{6}/log\.json", rel):
+            raise
+        warning = f"[ВНИМАНИЕ] {exc}. Журнал снимка сохранён без изменений."
+        print(warning, flush=True)
+        if report is not None and warning not in report.lines:
+            report.lines.append(warning)
+            report.warning = True
+        return False
+    if Path(rel).name in ("motion_config.json", "plate_config.json", "monitor.json", "save_settings.json") and not isinstance(value, dict):
+        raise InvalidJSON(f"Неверный формат настроек: {rel}")
+    return True
+
+
+
+def inventory(root, modern, extras=True, *, omit=(), preflight=False, report=None):
     files = {}
     scan = Progress("Анализ файлов и объёма данных...")
     for key in ("cam_events.db", "sysmon.db", "mvs.db"):
@@ -154,6 +191,11 @@ def inventory(root, modern, extras=True, *, omit=()):
                 if files[rel] is not None:
                     scan.update(files[rel], complete=True)
     scan.update(final=True)
+    if preflight:
+        print("Проверяю JSON до расчёта SHA-256...", flush=True)
+        for rel, size in files.items():
+            if size is not None:
+                check_json(root, rel, report)
     if scan.done:
         progress = Progress("Расчёт SHA-256...", scan.done, scan.bytes)
         for rel, size in files.items():
@@ -195,6 +237,7 @@ class TransferReport:
         self.stage = "Проверка остановки приложения и сервисов"
         self.lines = []
         self.missing = 0
+        self.warning = False
 
     def step(self, stage):
         self.lines.append("[OK] " + self.stage)
@@ -206,7 +249,7 @@ class TransferReport:
             pc = "".join(c if c.isalnum() or c in ".-_" else "_" for c in pc)[:63]
             end = datetime.now().astimezone()
             status = "НЕ ЗАВЕРШЕНО" if error else "ЗАВЕРШЕНО"
-            if self.missing and not error:
+            if (self.missing or self.warning) and not error:
                 status += " С ПРЕДУПРЕЖДЕНИЕМ"
             lines = [
                 "MaxVision  |  DataMaintenance",
@@ -219,7 +262,9 @@ class TransferReport:
             ]
             if error:
                 lines.append(f"[ОШИБКА] {self.stage} ({type(error).__name__})")
-                if isinstance(error, json.JSONDecodeError):
+                if isinstance(error, InvalidJSON):
+                    lines.append(str(error))
+                elif isinstance(error, json.JSONDecodeError):
                     lines.append(f"Некорректный JSON, строка {error.lineno}, столбец {error.colno}.")
                 elif isinstance(error, (ValueError, OSError, RuntimeError)):
                     # Keep known diagnostics, omit the path or setting after the colon.
@@ -281,13 +326,7 @@ def inspect(root, modern, files, report=None):
         if checksum is None:
             continue
         p = root / rel
-        if p.suffix.lower() == ".json" and not ("backup" in rel.lower() or "corrupt" in rel.lower()):
-            if report:
-                name = p.name if p.name in MOVED or p.name == "motion_config.json" else f"файл №{json_count + 1}"
-                report.stage = f"Проверка JSON, {name}"
-            parsed = json.loads(p.read_text("utf-8-sig"))
-            if p.name in ("motion_config.json", "plate_config.json", "monitor.json", "save_settings.json") and not isinstance(parsed, dict):
-                raise ValueError(f"Неверный формат настроек: {rel}")
+        if check_json(root, rel, report):
             json_count += 1
         if p.suffix.lower() != ".db":
             continue
@@ -339,14 +378,19 @@ def inspect(root, modern, files, report=None):
     return rows, found, missing
 
 
-def snapshot(root, dest, *, skip=(), protected=False):
+def snapshot(root, dest, *, skip=(), protected=False, report=None):
     from maintenance_ops import excluded, size, space
     modern = (root / MARKER).is_file()
     if (root / PENDING).exists():
         raise ValueError("Сначала завершите начатый перенос или восстановление.")
     cfg = root / (MOVED["plate_config.json"] if modern else "plate_config.json")
     if cfg.is_file():
-        archive = ((json.loads(cfg.read_text("utf-8-sig")).get("cv") or {}).get("boil_zip") or {}).get("dir")
+        rel = cfg.relative_to(root).as_posix()
+        settings = parse_json(cfg, rel)
+        try:
+            archive = ((settings.get("cv") or {}).get("boil_zip") or {}).get("dir")
+        except AttributeError as exc:
+            raise InvalidJSON(f"Неверный формат настроек: {rel}") from exc
         if archive and Path(archive).resolve() != (root / "boil_archive").resolve():
             print("Отдельно сохраните настроенную папку архивов варок:", archive)
     if not modern:
@@ -361,7 +405,7 @@ def snapshot(root, dest, *, skip=(), protected=False):
     temp.mkdir(parents=True)
     print("Создана временная папка:", temp, flush=True)
     print("[1/3] Подготовка резервной копии", flush=True)
-    files = inventory(root, modern, omit=excluded(skip, modern))
+    files = inventory(root, modern, omit=excluded(skip, modern), preflight=True, report=report)
     space(temp, size(root, files))
     if not any(x is not None for x in files.values()):
         raise ValueError("Нет данных для копирования")
@@ -376,7 +420,7 @@ def snapshot(root, dest, *, skip=(), protected=False):
 
 def verify(folder):
     safe(folder)
-    meta = json.loads(checked(folder, META).read_text("utf-8"))
+    meta = parse_json(checked(folder, META), META)
     if meta["format"] != (2 if meta.get("skip") else 1) or type(meta["modern"]) != bool:
         raise ValueError("Неизвестный формат копии")
     content = checked(folder, "files")
@@ -400,7 +444,7 @@ def renamed(rel):
 
 def resume(root, report=None):
     journal = root / PENDING
-    job = json.loads(journal.read_text("utf-8"))
+    job = parse_json(journal, PENDING)
     if report:
         if job["extras"]:
             report.operation = "Продолжение восстановления из копии"
@@ -689,4 +733,6 @@ if __name__ == "__main__":
             sys.exit("Обслуживание не завершено. Обновление отложено.")
         config_vault.archive(base)
         sys.exit(0)
+    import console_guard
+    console_guard.disable_quick_edit()
     sys.exit(menu(base))

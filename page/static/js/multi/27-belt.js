@@ -54,7 +54,7 @@ function blPaintCells(ctx, quad, cols, rows, cells, line) {
 
 const BL_GLASS_LABELS = ['Сок', 'Пена', 'Пусто'];
 const BL_GLASS_DEFAULT = ['#805311','#b3a493','#231a19'];
-const glassText = g => g.juice_only ? "Сок до верхней отметки или выше" : g.foam_only ? "Всё стекло в пене" : (g.juice == null ? "Сок —" : "Сок " + g.juice + "%") + (g.surface == null || g.surface === g.juice ? "" : (g.juice == null ? " · край пустоты " : " · верх пены ") + g.surface + "%");
+const glassText = g => g.juice_only ? "Сок до верхней отметки или выше" : g.foam_only ? "Всё стекло в пене" : (g.juice == null ? "Сок —" : "Сок " + g.juice.toLocaleString("ru-RU") + " %") + (g.surface == null || g.surface === g.juice ? "" : (g.juice == null ? " · край пустоты " : " · верх пены ") + g.surface + "%");
 const blText = (lz) => (!lz ? '' : lz.glass ? glassText(lz.glass) : BL_STATE[lz.state || 0][1] + ' · занято ' + Math.round(lz.fill_pct || 0) + ' %');
 
 // плитка камеры
@@ -104,7 +104,8 @@ function blCardHtml(cam, z, i) {
     const others = cam.zones.filter(zone => zone.glass_colors);
     return `<div class="md-zr grid-gauge${open ? ' is-open' : ''}" id="md-zr-${k}">
       <div class="grid-gauge-head">
-        <button type="button" class="grid-gauge-next" ${a} data-f="bl:nextzone" title="${others.length > 1 ? 'Следующая зона' : 'Настройки зоны'}"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span></button>
+        <button type="button" class="grid-gauge-next md-zr__nm" ${a} data-f="bl:nextzone" title="${others.length > 1 ? 'Следующая зона' : 'Настройки зоны'}"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span></button>
+        <div class="md-zone__chart"><canvas id="md-ch-${k}" data-mini="1" height="40"></canvas></div>
         <button type="button" class="grid-gauge-expand" ${a} data-f="bl:expandzone" aria-label="Настройки зоны" aria-expanded="${!!open}">⌄</button>
       </div>
       <div class="grid-gauge-fold"><div class="grid-gauge-clip"><div class="md-zr__det grid-gauge-settings">
@@ -310,6 +311,15 @@ document.addEventListener('click', (e) => {
 });
 
 // ---------- графики и значения ----------
+function blDrawGlassChart(cv, glass, zoneId, end) {
+  const values = glass?.zones?.[zoneId] || [];
+  const ok = values.map((v, i) => v == null ? 0 : glass.ok[i]);
+  mdDrawSeries(cv, glass?.t || [], values, ok, 0, 100, {
+    mini: true, h: 40, end, lines: [{ v: 50, color: '#394654' }],
+    tip: i => values[i] == null ? 'Нет замера' : 'Сок <b>' + values[i].toLocaleString('ru-RU', {maximumFractionDigits: 1}) + ' %</b>',
+  });
+}
+
 function blDrawChart(cam, z, d, t, ok, end) {
   const thr = blVal(z, 'fill_on_pct');
   const as = { metric: 'diff', on: thr, off: thr * 0.8 };

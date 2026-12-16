@@ -1096,7 +1096,7 @@ async function mdDrawTrends() {
     if (!h || h.error || !h.zones) return;
     // со звуком правый край общий — часы сервиса: без кадров движение и яркость не «прилипают» к правому краю рядом с живым звуком
     const end = h.sound ? Math.max(h.sound.now || 0, (h.t || [])[(h.t || []).length - 1] || 0) : 0;
-    cams[k].zones.forEach((z) => { mdDrawChart(cams[k], z, h.zones[z.id], h.t || [], h.ok || [], end); mdDrawFillChart(cams[k], z, h.fill, end); mdDrawColorChart(cams[k], z, h.color, end); });
+    cams[k].zones.forEach((z) => { mdDrawChart(cams[k], z, h.zones[z.id], h.t || [], h.ok || [], end, h.glass); mdDrawFillChart(cams[k], z, h.fill, end); mdDrawColorChart(cams[k], z, h.color, end); });
     mdDrawSound(cams[k], h, end);
     mdDrawMirrorCharts(cams[k], h);
     mdDrawLevelChart(cams[k], h);
@@ -1349,9 +1349,11 @@ function mdDrawMirrorCharts(cam, h) {
   });
 }
 
-function mdDrawChart(cam, z, d, t, ok, end) {
+function mdDrawChart(cam, z, d, t, ok, end, glass) {
   const cv = mdEl('md-ch-' + cam.id + '-' + z.id);
-  if (!cv || !d) return;
+  if (!cv) return;
+  if (z.type === 'belt' && z.glass_colors) { blDrawGlassChart(cv, glass, z.id, end); return; }
+  if (!d) return;
   if (ggIs(z)) { ggDrawChart(cv, d, t, ok, z); return; }
   if (z.type === 'belt') { blDrawChart(cam, z, d, t, ok, end); return; }
   if (z.type === 'cycle') { mdDrawSeries(cv, t, d.flow.map((v, i) => (d.bit[i] ? v : null)), ok, 0, 360, { wrap: true, lines: [{ v: 180, color: '#64748b' }] }); return; }

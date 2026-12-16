@@ -159,11 +159,16 @@ def _hot_update(worker, new_cam: dict) -> bool:
             kept[g["id"]].update({k: g[k] for k in OUT_KEYS if k in g})
     old["groups"] = [g if g["type"] == "kiln_sound" else kept[g["id"]] for g in new_cam["groups"]]
     old["status_out"] = new_cam["status_out"]
+    grid_changed = False
     for oz, nz in zip(old["zones"], new_cam["zones"]):
+        if oz.get("glass_colors") and oz.get("off_cells") != nz.get("off_cells"):
+            grid_changed = True
         for k in _hot_keys(oz):
             if k in nz:
                 oz[k] = nz[k]
         oz.update({k: nz[k] for k in OUT_KEYS if k in nz})
+    if grid_changed:
+        worker.sync_glass()
     return True
 
 

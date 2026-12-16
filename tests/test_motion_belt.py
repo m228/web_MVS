@@ -295,3 +295,37 @@ def test_glass_two_openings(layer, expected):
     assert result["juice"] == expected
     mask[:, 4:] = False
     assert mb.glass_reading(labels, mask, labels != 2)["surface"] is None
+
+def test_grid_history_per_camera_and_zone(tmp_path):
+    import copy
+    from motion_camera import CameraWorker
+    from motion_modbus import LinkRegistry
+
+    colors = ["#805311", "#b3a493", "#231a19"]
+    cfg = cam([belt(id=z, glass_colors=colors) for z in ("left", "right")])
+    def worker(cid, config=cfg):
+        return CameraWorker(dict(copy.deepcopy(config), id=cid), {"enable": False}, LinkRegistry(), tmp_path)
+    a, b = worker("c1"), worker("c2")
+    def add(w, ts, left, right, alive=True):
+        w._glass_add(ts, [{"id": z, "glass": {"juice": v}, "fill_pct": 99}
+                          for z, v in zip(("left", "right"), (left, right))], alive)
+    def series(w):
+        return w.history(window_s=60)["glass"]["zones"]
+    add(a, 100, 0, 40)
+    add(a, 100.2, None, 60)
+    add(a, 101, 10, None)
+    add(a, 102, None, None)
+    add(a, 103, 90, 90, False)
+    add(b, 100, 82, 77)
+    assert series(a) == {"left": [0, 10, None, None], "right": [50, None, None, None]}
+    assert series(b) == {"left": [82], "right": [77]}
+    assert "glass" not in a.history()
+    edited = copy.deepcopy(a.cfg)
+    edited["zones"][0]["off_cells"] = [0]
+    assert server._hot_update(a, edited)
+    assert series(a) == {"right": [50, None, None, None]}
+    assert series(b) == {"left": [82], "right": [77]}
+    assert series(worker("c1", edited)) == series(a)
+    assert "glass" not in worker("c1", dict(edited, url="another")).history(window_s=60)
+    for w in (a, b):
+        w.stop()

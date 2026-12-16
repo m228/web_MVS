@@ -56,9 +56,9 @@ class FillTrend:
                     self._sbucket[1] = {z: v for z, v in self._sbucket[1].items() if z not in gone}
             self._sig = dict(sigs)
 
-    def add(self, ts: float, zones: dict, ok: bool):
+    def add(self, ts: float, zones: dict, ok: bool, *, keep_empty: bool = False):
         """Кадр. zones = {зона: (tex, lum, rel, fill|None)}; ok — кадр в норме (в статистику идут только такие)."""
-        if not zones:
+        if not zones and not keep_empty:
             return
         with self._lock:
             s = self._sec

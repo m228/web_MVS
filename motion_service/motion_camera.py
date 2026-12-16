@@ -281,6 +281,7 @@ class CameraWorker(threading.Thread):
         # тренд цвета окон: тот же накопитель, на месте «зернистости» — доля цвета, на месте «жом есть» — бит «цвет тот»
         self._col = fill_trend_for((str(self.data_dir), self.id, "color"), {z["id"]: repr((z.get("points"), z["color"].get("samples"), z["color"].get("tol")))
                                                                             for z in cam_cfg["zones"] if z.get("color")})
+        self._glass = fill_trend_for((str(self.data_dir), self.id, "glass"), self._glass_signatures())
         # зоны-палки (flow — угол), прозрачность (flow — мутность) и уровнемеры (flow — %): значение не «максимум за секунду», а самое позднее хорошее
         self._angle_ids = frozenset(z["id"] for z in cam_cfg["zones"] if z["type"] in ("cycle", "clarity") + GAUGE_TYPES)
         self._mstats: deque = deque(maxlen=STATS_LEN)   # корзины статистики синхронности валов: [номер 10-секундки, {группа: [n, Σ delta, min, max, Σ поправка, min, max]}] (в памяти)
@@ -530,6 +531,10 @@ class CameraWorker(threading.Thread):
             fill = self._fill.history(window_s, points)       # признак «вид окна» — свой ряд времени: правый край тот же «сейчас»
             if fill:
                 out["fill"] = fill
+            glass = self._glass.history(window_s, points)
+            if glass and glass["zones"]:
+                out["glass"] = {"t": glass["t"], "ok": glass["ok"],
+                                "zones": {z: d["tex"] for z, d in glass["zones"].items()}}
             col = self._col.history(window_s, points)         # цвет окон: {t, ok, zones: {зона: {pct, bit}}}
             if col:
                 out["color"] = {"t": col["t"], "ok": col["ok"], "zones": {z: {"pct": d["tex"], "bit": d["fill"]} for z, d in col["zones"].items()}}
@@ -927,6 +932,26 @@ class CameraWorker(threading.Thread):
         """Зоны с цветом: {зона: (доля цвета, 0, 0, бит «цвет тот»)} — для накопителя тренда."""
         return {z["id"]: (z["color_pct"], 0.0, 0.0, z.get("color_bit")) for z in zones if z.get("color_pct") is not None and z.get("type") != "clarity"}
 
+    def _glass_signatures(self):
+        return {z["id"]: repr((self.cfg["url"], self.cfg.get("frame_size"), z["points"], z.get("outline"),
+                               z["cols"], z["rows"], z.get("off_cells"), z["glass_colors"]))
+                for z in self.cfg["zones"] if z.get("glass_colors")}
+
+    def sync_glass(self):
+        self._glass.sync(self._glass_signatures())
+
+    def _glass_add(self, ts, zones, alive):
+        # Как у цвета, первый канал накопителя хранит процент. Без границы сока оставляем пропуск.
+        if self._halt.is_set() or not any(z.get("glass_colors") for z in self.cfg["zones"]):
+            return
+        values = {}
+        if alive:
+            for z in zones:
+                juice = (z.get("glass") or {}).get("juice")
+                if juice is not None:
+                    values[z["id"]] = (juice, 0, 0, None)
+        self._glass.add(ts, values, alive, keep_empty=True)
+
     def _stats_add(self, ts: float, zones: dict):
         """Кадр в норме — в 10-секундную корзину статистики. Звать под self._lock."""
         key = int(ts // STATS_STEP_S)
@@ -996,6 +1021,7 @@ class CameraWorker(threading.Thread):
                 if state["alive"]:
                     self._tip_add(state["ts"], state["zones"])
                 self._fill.add(state["ts"], self._fill_zones(state["zones"]), bool(state["alive"]))
+                self._glass_add(state["ts"], state["zones"], bool(state["alive"]))
                 self._col.add(state["ts"], self._color_zones(state["zones"]), bool(state["alive"]))
                 if state["alive"]:
                     # мутность без значения (нет эталонов, цвет не на шкале) и уровнемер без значения в среднее / мин / макс не идут:
@@ -1038,6 +1064,7 @@ class CameraWorker(threading.Thread):
                 self._stamps.append(now)
                 self._push_history(now, {z["id"]: (z["flow"], z["diff"], z["bit"]) for z in st["zones"]}, 0)
                 self._fill.add(now, self._fill_zones(st["zones"]), False)
+                self._glass_add(now, (), False)
                 self._col.add(now, self._color_zones(st["zones"]), False)
                 self._rec_write(now, {z["id"]: z for z in st["zones"]}, "битый кадр (серая каша)")
 

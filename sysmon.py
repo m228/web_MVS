@@ -27,6 +27,7 @@ import re
 import socket
 import sqlite3
 import threading
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -51,7 +52,7 @@ SCHEMA = 1
 DEFAULTS = {"enabled": False, "url": "", "token": "", "plant": "", "interval_s": 300, "system_proxy": True, "no_probe_min": 30, "auto_off_min": 10, "allow_http": False,
             "cv_cpu_alarm": True,      # тревога «CV считает на CPU» (Усп с 26.11: карта пропала, цикл замедлился в 1,7 раза); для завода без видеокарты выключить
             "few_probes_n": 6,         # тревога «мало проб»: меньше стольких за последние 30 мин при идущей варке (норма 12–20; пауза 10 мин даёт 2–3)
-            "auto_enroll": True,       # нет токена — самому просить его у приёмника (enroll_client); нужен ключ в сборке
+            "auto_enroll": True,       # совместимость со старым локальным приёмником
             "motion_sync": True,       # раз в motion_sync_h часов слать остановки лент и сбои камер движения за 5 суток (motion_sync.py)
             "motion_sync_h": 3,
             # датчики микроскопа (правятся в monitor.json): допуски расхождения трёх датчиков, мкм — на отводе и на подводе; «ноль уполз» — |датчик − энкодер|
@@ -303,7 +304,15 @@ def load_config() -> dict:
     return _clean_cfg(cfg)
 
 
+_config_lock = threading.RLock()
+
+
 def save_config(patch: dict) -> dict:
+    with _config_lock:
+        return _save_config(patch)
+
+
+def _save_config(patch: dict) -> dict:
     """Слить правки в monitor.json. Пустой токен в правке = «не менять» (форма не показывает старый). Ошибка адреса — ValueError."""
     cur = load_config()
     new = dict(cur)
@@ -318,6 +327,9 @@ def save_config(patch: dict) -> dict:
                 raise ValueError(problem)
         new[k] = patch[k]
     new = _clean_cfg(new)
+    if (cur["token"] and new["token"] == cur["token"] and new["url"] != cur["url"]
+            and enroll_client.PUBLIC_URL in (cur["url"], new["url"])):
+        raise ValueError("Для другого сервера нужен отдельный токен. Обновите страницу.")
     new["url"] = validate_url(new["url"], new["allow_http"])        # и при смене только галочки: без неё прежний http-адрес уже не годится
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
@@ -601,7 +613,8 @@ class Agent:
         self._thread: Optional[threading.Thread] = None
         self._send_lock = threading.Lock()
         self._cfg = load_config()
-        self.enroller = enroll_client.Enroller()
+        self.enroller = enroll_client.PublicEnroller(CONFIG_PATH.with_name("enroll.json"))
+        self._installed = getattr(sys, "frozen", False)
         self._enroll_lock = threading.Lock()           # заявку шлют цикл агента и кнопка на странице — не одновременно
 
     # ---- жизненный цикл
@@ -713,31 +726,52 @@ class Agent:
         self.motion_last = {"t": now, "ok": True, "queued": queued, "episodes": len(res["episodes"]), "cams": len(res["cams"])}
         return self.motion_last
 
+    def _automatic(self, cfg):
+        # The old auto_enroll flag applied to local receiver discovery only.
+        if isinstance(self.enroller, enroll_client.PublicEnroller):
+            return self._installed
+        return cfg.get("auto_enroll", True)
+
     def _enroll(self, now: float) -> None:
-        """Токена нет — просим его у приёмника (раз в минуту, см. enroll_client). Получили — сохраняем и сразу шлём первый пульс."""
-        cfg = self._cfg
-        if cfg.get("token") or not cfg.get("auto_enroll", True):
+        # Source checkouts, tests and preview stands must not contact production.
+        if not self._automatic(self._cfg):
             return
         with self._enroll_lock:
-            patch = self.enroller.step(cfg, now)
-            if patch:
-                save_config(patch)
-                self._cfg = load_config()
-                self._kick.set()
+            if self.enroller.needed(self._cfg):
+                self._register(self._cfg, now)
+
+    def _register(self, cfg, now):
+        patch = self.enroller.step(cfg, now)
+        if not patch:
+            return
+        public = patch["url"] == enroll_client.PUBLIC_URL
+        if public:
+            problem = token_problem(patch["token"])
+            if problem:
+                self.enroller.status.update(error=problem)
+                return
+            body = {"schema": SCHEMA, "sent_t": now, "snapshot": self.snapshot(None, {**cfg, **patch}), "events": []}
+            ok, code, error = _post(patch["url"] + "/ingest", patch["token"], body, True)
+            if not ok:
+                if code == 401:
+                    self.enroller.reject()
+                self.enroller.status.update(error=error)
+                return
+        with self._send_lock, _config_lock:
+            if load_config() != cfg:
+                return
+            self._cfg = save_config(patch)
+            self._kick.set()
+            if public:
+                self.enroller.finish()
 
     def enroll_now(self) -> dict:
-        """Кнопка «Отправить заявку на сервер» на странице «Мониторинг»: заявка сразу, без пауз и даже при выключенной автозаявке.
-        Возвращает {ok, state, error}: ok — заявка принята приёмником (ждёт «Принять») или токен уже получен."""
         with self._enroll_lock:
             cfg = self._cfg = load_config()
-            if cfg.get("token"):
+            if not self.enroller.needed(cfg):
                 return {"ok": False, "state": "has_token", "error": "токен уже есть — регистрация не нужна"}
             self.enroller.hurry()
-            patch = self.enroller.step(cfg, self.clock())
-            if patch:
-                save_config(patch)
-                self._cfg = load_config()
-                self._kick.set()
+            self._register(cfg, self.clock())
             st = self.enroller.status
             return {"ok": st["state"] in ("pending", "done"), "state": st["state"], "error": st.get("error") or ""}
 
@@ -1139,7 +1173,7 @@ class Agent:
         snap = self.snapshot(d, cfg)
         return {"snapshot": snap, "alerts": snap["alerts"], "send": {**self.status, "pending": outbox_count(),
                 "configured": configured(cfg)}, "config": public_config(cfg), "recent": list(self.recent), "starts": starts(15),
-                "enroll": {**self.enroller.status, "auto": cfg["auto_enroll"] and not cfg["token"]}}
+                "enroll": {**self.enroller.status, "auto": self._automatic(cfg) and self.enroller.needed(cfg), "needed": self.enroller.needed(cfg)}}
 
     # ---- отправка
     def send(self, now: Optional[float] = None, force: bool = False, timeout: Optional[float] = None) -> dict:
@@ -1354,10 +1388,15 @@ def _post(url: str, token: str, body: dict, system_proxy: bool = True, timeout: 
     req = urllib.request.Request(url, data=data, method="POST", headers={
         "Content-Type": "application/json; charset=utf-8", "Authorization": "Bearer " + token,
         "User-Agent": "web_MVS-sysmon/" + read_version()})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler(None if system_proxy else {}))
+    proxy = urllib.request.ProxyHandler(None if system_proxy else {})
+    public = url == enroll_client.PUBLIC_URL + "/ingest"
+    opener = (urllib.request.build_opener(proxy, enroll_client.NoRedirect()) if public
+              else urllib.request.build_opener(proxy))
     try:
         with opener.open(req, timeout=timeout) as r:
-            r.read(65536)
+            raw = r.read(65536)
+            if public and (r.status != 200 or json.loads(raw).get("ok") is not True):
+                return False, r.status, "Пульс не подтверждён"
             return True, r.status, ""
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):

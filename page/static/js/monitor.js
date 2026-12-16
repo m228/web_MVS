@@ -31,12 +31,14 @@ function levelClass(level) {
 
 // сам просит токен у приёмника (enroll_client): что видно на странице, пока токена нет
 const ENROLL_TEXT = {
+  verifying: 'Проверяю первый пульс на новом сервере',
   searching: 'ищу сервер мониторинга…',
   pending: 'заявка отправлена — жду, пока примут в панели',
   rejected: 'заявку отклонили в панели',
 };
 // ответ кнопки «Отправить заявку на сервер»
 const ENROLL_RESULT = {
+  verifying: 'Сервер пока не подтвердил первый пульс',
   pending: 'Заявка отправлена — жду, пока её примут в панели сервера',
   done: 'Готово: токен получен, регистрация завершена',
   rejected: 'Заявку отклонили в панели сервера',
@@ -93,7 +95,7 @@ function fillForm(cfg) {
   const min = String(Math.round((cfg.interval_s || 300) / 60));
   if (![...$('monInterval').options].some((o) => o.value === min)) $('monInterval').add(new Option(min + ' мин', min));
   $('monInterval').value = min;
-  formFilled = true;
+  formFilled = cfg.url || true;
 }
 
 async function load() {
@@ -106,8 +108,8 @@ async function load() {
   renderAlerts(state.alerts || []);
   renderLink(state.send, state.config, state.enroll);
   renderLog(state);
-  $('monEnroll').classList.toggle('hidden', !!state.config.token_set);     // заявка нужна, только пока токена нет
-  if (!formFilled) fillForm(state.config);
+  $('monEnroll').classList.toggle('hidden', !state.enroll.needed);
+  if (!formFilled || (state.config.token_set && state.enroll.state === 'done' && formFilled !== state.config.url)) fillForm(state.config);
 }
 
 function setMsg(text, bad) {

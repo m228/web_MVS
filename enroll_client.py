@@ -1,15 +1,6 @@
-"""enroll_client — приложение само просит токен у приёмника мониторинга (monitor_server), без ручного копирования.
-
-Как это идёт:
-  1. В сборке лежит ключ регистрации (enroll_key.txt рядом с VERSION; build.bat берёт его из monitor_server\\data\\server.json).
-     Нет ключа (запуск из исходников, чужая сборка) — молчим, на приёмник не стучимся.
-  2. Токена нет — раз в минуту шлём заявку POST <адрес>/enroll {key, machine, name, version, secret}. Адреса пробуем по очереди:
-     рабочий с прошлого раза, адрес из настроек, зашитые (сеть ZeroTier «pc len», старая сеть, ретранслятор Буи).
-  3. Макс жмёт «Принять» в панели (или кнопку в Telegram) — приёмник кладёт токен; на очередную заявку отвечает им ОДИН раз.
-     secret — наш одноразовый пароль заявки: токен получит только тот, кто её подал.
-  4. Токен, адрес и «Отправлять» сохраняются в monitor.json (sysmon.save_config) — дальше всё как при ручной настройке.
-Канал закрытый (ZeroTier / локалка), поэтому по http и мимо системного прокси; шифровать отдельно не нужно (решение Макса 03.11).
-Адрес в интернете (https://…, туннель или свой сервер) тоже годится: он идёт через системный прокси, как пульс.
+"""Мониторинг MaxVision. В поставке PublicEnroller обращается только к HTTPS-приёмнику.
+Автозаявку подтверждает владелец, смена адреса выполняется после принятого пульса.
+Enroller оставлен для совместимости со старым локальным приёмником.
 """
 from __future__ import annotations
 
@@ -68,7 +59,9 @@ def post_json(url: str, body: dict, timeout: float = HTTP_TIMEOUT_S) -> tuple[Op
     как и пульс. (HTTP-код или None, ответ-словарь или None, текст ошибки по-русски)."""
     req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json; charset=utf-8", "User-Agent": "web_MVS-enroll/" + read_version()})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({} if url.lower().startswith("http://") else None))
+    proxy = urllib.request.ProxyHandler({} if url.lower().startswith("http://") else None)
+    opener = (urllib.request.build_opener(proxy, NoRedirect()) if url == PUBLIC_URL + "/enroll"
+              else urllib.request.build_opener(proxy))
     try:
         with opener.open(req, timeout=timeout) as r:
             return r.status, json.loads(r.read(65536).decode("utf-8")), ""
@@ -85,6 +78,10 @@ def post_json(url: str, body: dict, timeout: float = HTTP_TIMEOUT_S) -> tuple[Op
 
 
 class Enroller:
+    @staticmethod
+    def needed(cfg):
+        return not cfg.get("token")
+
     """Один шаг заявки за раз (step). Ничего не пишет сам: когда токен получен, отдаёт патч настроек для sysmon.save_config."""
 
     def __init__(self, key_fn: Callable[[], str] = read_key, machine_fn: Callable[[], str] = machine_id, post: Callable = post_json,
@@ -175,3 +172,97 @@ class Enroller:
             self.status.update(state="rejected")
             self._next = now + REJECTED_WAIT_S
         return None
+
+# Public enrollment is separate from the legacy invitation flow. Never send
+# the old token, machine GUID, invitation or private receiver URL to the VPS.
+PUBLIC_URL = "https://monitor.makshef.space/monitor"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class PublicEnroller:
+    def __init__(self, state_path=STATE_FILE, post=post_json):
+        self.path = state_path
+        self.post = post
+        self.status = dict(state="idle", error="", url=PUBLIC_URL, t=None)
+        self._next = 0
+        self._fails = 0
+        self._manual = False
+
+    @staticmethod
+    def needed(cfg):
+        return not (cfg.get("token") and cfg.get("url", "").rstrip("/") == PUBLIC_URL)
+
+    def hurry(self):
+        self._manual = True
+        self._next = 0
+
+    def _save(self, data):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def _state(self):
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            data = {}
+        if not isinstance(data, dict) or data.get("mode") != "automatic-v1":
+            data = {}
+        if not data.get("rejected") and not data.get("secret"):
+            data = {}
+        if not data or (self._manual and data.get("rejected")):
+            data = dict(mode="automatic-v1", secret=secrets.token_urlsafe(32))
+            self._save(data)
+        return data
+
+    def step(self, cfg, now):
+        if now < self._next:
+            return None
+        self._next = now + PERIOD_S
+        data = self._state()
+        self._manual = False
+        if data.get("rejected"):
+            self.status.update(state="rejected", t=now, error="")
+            self._next = float("inf")
+            return None
+        if not data.get("token"):
+            body = dict(mode=data["mode"], secret=data["secret"],
+                        name=(cfg.get("plant") or socket.gethostname())[:40], version=read_version())
+            code, result, error = self.post(PUBLIC_URL + "/enroll", body)
+            if code != 200 or not isinstance(result, dict) or result.get("ok") is not True:
+                self._fails += 1
+                self._next = now + min(BACKOFF_MAX_S, PERIOD_S * self._fails)
+                self.status.update(state="searching", error=error or "Нет подтверждения от сервера", t=now)
+                return None
+            self._fails = 0
+            state = result.get("status")
+            if state == "pending":
+                self.status.update(state="pending", error="", t=now)
+                return None
+            if state == "rejected" or (state == "approved" and not result.get("token")):
+                self.reject()
+                return None
+            if state != "approved" or not isinstance(result.get("token"), str):
+                self.status.update(state="searching", error="Неверный ответ сервера", t=now)
+                return None
+            # Persist before probing. Even a lost ingest reply must not cause
+            # a second application or overwrite the old working configuration.
+            data.update(token=result["token"], name=result.get("name") or body["name"])
+            self._save(data)
+        self.status.update(state="verifying", error="", t=now)
+        return dict(token=data["token"], plant=data["name"], url=PUBLIC_URL,
+                    allow_http=False, enabled=True, system_proxy=True, auto_enroll=True)
+
+    def reject(self):
+        self._save(dict(mode="automatic-v1", rejected=True))
+        self.status.update(state="rejected", error="")
+        self._next = float("inf")
+
+    def finish(self):
+        self.status.update(state="done", error="")
+        self.path.unlink(missing_ok=True)

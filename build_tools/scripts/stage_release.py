@@ -15,6 +15,9 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
+from publisher_access import gitea_endpoint, writer_token
+
+
 CHUNK = 1024 * 1024
 PRIVATE_FILES = {"enroll_key.txt", "server.json", "writer.token", "writer.password", ".git-credentials"}
 
@@ -477,7 +480,6 @@ def main():
     if args.stage or args.publish_tag or args.recover_tag or args.dry:
         gh_token = os.environ.get("GH_TOKEN") or subprocess.check_output(
             ["gh", "auth", "token", "--hostname", "github.com"], text=True).strip()
-        from publisher_access import gitea_endpoint, writer_token
         with gitea_endpoint(args.gitea_api, args.ssh_tunnel) as (api_url, tunnel):
             primary = Forge(api_url, args.gitea_repo, writer_token(), ssh_tunnel=tunnel)
             reserve = Forge("https://api.github.com", args.github_repo, gh_token, github=True)

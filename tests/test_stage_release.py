@@ -337,6 +337,13 @@ class PublisherTest(unittest.TestCase):
             stage(self.forges, build, revision, publish_tag="v1.0", repo_root=self.root)
         self.assertFalse(any(self.server.releases.values()))
 
+    def test_publisher_imports_from_another_directory(self):
+        script = Path(__file__).resolve().parents[1] / "build_tools/scripts/stage_release.py"
+        result = subprocess.run([sys.executable, "-E", "-B", str(script), "--help"],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--dry", result.stdout)
+
     def test_explicit_tag_and_loopback(self):
         with self.assertRaisesRegex(ValueError, "Explicit publication"):
             self.stage("v2")

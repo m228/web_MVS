@@ -1,6 +1,6 @@
 # PyInstaller spec для MaxVision (one-folder бандл).
 #
-# Сборка:  pyinstaller --noconfirm web_MVS.spec   (или просто build.bat)
+# Сборка:  pyinstaller --noconfirm build_tools\web_MVS.spec   (или просто build.bat)
 # Результат: dist\web_MVS\  — самодостаточная папка с MaxVision.exe и его копией web_MVS.exe: обновлялки версий до
 # переименования принимают только архив с web_MVS.exe и запускают именно его (имя папки и архива поэтому тоже прежние).
 #
@@ -28,7 +28,9 @@ import os
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
-datas = [('page', 'page'), ('Driver', 'Driver'), ('VERSION', '.')]
+root = os.path.dirname(SPECPATH)
+
+datas = [(os.path.join(root, 'page'), 'page'), (os.path.join(root, 'Driver'), 'Driver'), (os.path.join(root, 'VERSION'), '.')]
 binaries = []
 hiddenimports = ['app', 'camera_core', 'rtsp_store', 'net_tools', 'paths', 'logger', 'updater', 'diag', 'net_diag',
                  # сканер камер; scan_grab запускается отдельным процессом того же exe (MaxVision.exe --scan-grab)
@@ -57,11 +59,11 @@ for pkg in ('genicam', 'harvesters', 'asyncua'):
 # pymodbus — копируем всю папку пакета в _internal\pymodbus (см. шапку файла)
 import pymodbus as _pymodbus
 datas += [(os.path.dirname(_pymodbus.__file__), 'pymodbus')]
-datas += [('scripts/opcua_sim.py', 'scripts')]       # эмулятор OPC UA для SelfCheck.exe
-datas += [('scripts/migrate_to_sqlite.py', 'scripts')]   # перенос журналов в SQLite — его проверяет SelfCheck.exe
+datas += [(os.path.join(root, 'scripts/opcua_sim.py'), 'scripts')]       # эмулятор OPC UA для SelfCheck.exe
+datas += [(os.path.join(root, 'scripts/migrate_to_sqlite.py'), 'scripts')]   # перенос журналов в SQLite — его проверяет SelfCheck.exe
 
 a = Analysis(
-    ['run.py'],
+    [os.path.join(root, 'run.py')],
     pathex=[],
     binaries=binaries,
     datas=datas,
@@ -76,7 +78,7 @@ a = Analysis(
 )
 
 sc = Analysis(
-    ['selfcheck.py'],
+    [os.path.join(root, 'selfcheck.py')],
     pathex=[],
     binaries=binaries,
     datas=datas,
@@ -90,7 +92,7 @@ sc = Analysis(
     noarchive=False,
 )
 
-maintenance = Analysis(['data_maintenance.py'], pathex=[], binaries=[], datas=[], hiddenimports=[])
+maintenance = Analysis([os.path.join(root, 'data_maintenance.py')], pathex=[], binaries=[], datas=[], hiddenimports=[])
 
 # Общие зависимости поставляются один раз в _internal.
 MERGE((a, 'run', 'MaxVision'), (sc, 'selfcheck', 'SelfCheck'),
@@ -105,7 +107,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='MaxVision',
-    icon='maxvision.ico',
+    icon=os.path.join(root, 'maxvision.ico'),
     console=True,
     strip=False,
     upx=False,

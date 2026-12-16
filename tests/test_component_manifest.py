@@ -1,4 +1,4 @@
-"""Версии компонентов: манифест релиза (updater.parse_manifest / addons_due / check_latest) и сборка (scripts/make_manifest.py)."""
+"""Версии компонентов: манифест релиза (updater.parse_manifest / addons_due / check_latest) и сборка (build_tools/scripts/make_manifest.py)."""
 import json
 import sys
 import zipfile
@@ -7,8 +7,18 @@ from pathlib import Path
 import updater
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "build_tools" / "scripts"))
 import make_manifest as mm  # noqa: E402
+
+
+def test_build_plan_reads_checkout_versions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert mm.main(["--plan", "plan.cmd"]) == 0
+    plan = Path("plan.cmd").read_text("ascii")
+    versions = json.loads((ROOT / "component_versions.json").read_text("utf-8-sig"))
+    versions["main"] = (ROOT / "VERSION").read_text("utf-8-sig").strip()
+    for key, version in versions.items():
+        assert f'set "VER_{key}={version}"' in plan
 
 
 def test_parse_manifest():
@@ -147,7 +157,7 @@ def test_main_asset_fallbacks(monkeypatch):
     assert updater._main_asset(man, None) is None and found == [("v3.0.4", "web_MVS_v3.0.4.zip")], "не нашёлся — None, а не падение"
 
 
-# ───────────────────────────── scripts/make_manifest.py ─────────────────────────────
+# ───────────────────────────── build_tools/scripts/make_manifest.py ─────────────────────────────
 def _repo(tmp_path, release="3.0.1", main="3.0.0", **svc):
     (tmp_path / "RELEASE").write_text(release, encoding="utf-8")
     (tmp_path / "VERSION").write_text(main, encoding="utf-8")

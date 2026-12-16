@@ -18,7 +18,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 if Path(__file__).parent.name == "tests":
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build_tools" / "scripts"))
 from stage_release import Forge, read_build, record_build, stage, verified_build
 
 
@@ -352,8 +352,9 @@ class PublisherTest(unittest.TestCase):
             source = source.parent
         shutil.copyfile(source / "release.bat", self.root / "release.bat")
         # Exercise the Windows argument forwarding without network or production credentials.
-        (self.root / "scripts").mkdir()
-        (self.root / "scripts/stage_release.py").write_text("import sys; assert '--dry' in sys.argv and '--publish-tag' not in sys.argv")
+        (self.root / "build_tools/scripts").mkdir(parents=True)
+        shutil.copyfile(source / "build_tools/release.bat", self.root / "build_tools/release.bat")
+        (self.root / "build_tools/scripts/stage_release.py").write_text("import sys; assert '--dry' in sys.argv and '--publish-tag' not in sys.argv")
         result = subprocess.run(["cmd.exe", "/d", "/c", "release.bat", "dry"], cwd=self.root,
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)

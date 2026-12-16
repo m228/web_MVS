@@ -355,11 +355,25 @@ def test_update_ps1_installs_level_service_heavy_first_install_needs_yes(tmp_pat
     assert (root / "level_service" / "model" / "best.pt").read_bytes() == b"x" * 10 and (root / "level_service" / ".venv" / "Scripts" / "python.exe").is_file()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows batch entry point")
+def test_build_wrapper_forwards_nopush_and_exit_code(tmp_path):
+    checkout = tmp_path / "build checkout"
+    tools = checkout / "build_tools"
+    tools.mkdir(parents=True)
+    (checkout / "build.bat").write_bytes((ROOT / "build.bat").read_bytes())
+    (tools / "build.bat").write_text('@if /i "%~1"=="nopush" exit /b 17\n@exit /b 1\n', encoding="ascii")
+    result = subprocess.run(["cmd.exe", "/d", "/c", "call", str(checkout / "build.bat"), "nopush"],
+                            cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 17, result.stderr + result.stdout
+
+
 def test_build_and_release_scripts_ship_level_service():
     """build.bat собирает архив level_service (по его версии) и кладёт UpdaterLevel в бандл; release.bat выкладывает ровно то, что build.bat записал
     в dist\\release_files.txt (частичный релиз: только изменившиеся компоненты + components.json)."""
-    build = (ROOT / "build.bat").read_text(encoding="utf-8", errors="replace")
-    rel = (ROOT / "release.bat").read_text(encoding="utf-8", errors="replace")
+    build = (ROOT / "build_tools" / "build.bat").read_text(encoding="utf-8", errors="replace")
+    rel = (ROOT / "build_tools" / "release.bat").read_text(encoding="utf-8", errors="replace")
+    assert r'set "PATH=%CD%\.venv\Scripts;%PATH%"' in build
+    assert r'".venv\Scripts\python.exe" build_tools\scripts\make_manifest.py --plan' in build
     assert "dist\\level_service_v%VER_level%.zip" in build and "UpdaterLevel.bat" in build and "UpdaterLevel.ps1" in build
     for z, ver in (("web_MVS", "main"), ("cv_service", "cv"), ("video_service", "video"), ("motion_service", "motion"), ("level_service", "level"), ("voice_service", "voice")):
         assert "dist\\%s_v%%VER_%s%%.zip" % (z, ver) in build, "архив назван по версии компонента: " + z

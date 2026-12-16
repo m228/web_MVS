@@ -9,10 +9,10 @@
 компонента (motion_service_v3.0.5.zip, web_MVS_v3.0.10.zip). Манифест полный: у каждого компонента есть tag и asset —
 в каком релизе лежит его актуальный архив (у не менявшихся — запись из прошлого манифеста).
 
-  python scripts/make_manifest.py --write-versions                — записать VERSION в папки сервисов (до упаковки архивов)
-  python scripts/make_manifest.py --plan plan.cmd [--prev p.json] — что собирать: plan.cmd (set BUILD_main=0/1, VER_<ключ>=версия)
-  python scripts/make_manifest.py --verify [--dist dist]          — по GitHub (gh): архивы не менявшихся компонентов лежат в релизах из манифеста
-  python scripts/make_manifest.py [--prev prev.json]              — собрать dist/components.json, список dist/release_files.txt
+  python build_tools/scripts/make_manifest.py --write-versions                — записать VERSION в папки сервисов (до упаковки архивов)
+  python build_tools/scripts/make_manifest.py --plan plan.cmd [--prev p.json] — что собирать: plan.cmd (set BUILD_main=0/1, VER_<ключ>=версия)
+  python build_tools/scripts/make_manifest.py --verify [--dist dist]          — по GitHub (gh): архивы не менявшихся компонентов лежат в релизах из манифеста
+  python build_tools/scripts/make_manifest.py [--prev prev.json]              — собрать dist/components.json, список dist/release_files.txt
       (что выкладывать) и dist/release_notes.txt; лишние архивы из dist убрать. Проверки:
       * номер релиза больше прошлого;
       * хоть один компонент изменился;
@@ -32,7 +32,7 @@ import zipfile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SERVICES = {"cv": "cv_service", "video": "video_service", "motion": "motion_service", "level": "level_service", "voice": "voice_service"}
 VER_RE = re.compile(r"^\d+(\.\d+){1,3}$")
 

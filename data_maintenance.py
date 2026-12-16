@@ -24,8 +24,8 @@ META = "snapshot.json"
 
 
 def atom(path, value):
-    tmp = path.with_suffix(".writing")
-    with tmp.open("w", encoding="utf-8") as f:
+    tmp = path.with_name(path.name + "." + uuid.uuid4().hex + ".writing")
+    with tmp.open("x", encoding="utf-8") as f:
         json.dump(value, f, ensure_ascii=False)
         f.flush()
         os.fsync(f.fileno())
@@ -130,7 +130,7 @@ def walk(p):
             yield from walk(child)
 
 
-def inventory(root, modern, extras=True):
+def inventory(root, modern, extras=True, *, omit=()):
     files = {}
     scan = Progress("Анализ файлов и объёма данных...")
     for key in ("cam_events.db", "sysmon.db", "mvs.db"):
@@ -138,6 +138,8 @@ def inventory(root, modern, extras=True):
         if any(db.parent.glob(db.name + "*.download")):
             raise ValueError(f"Неполная загрузка SQLite: {db.name}")
     for name in paths(modern, extras, root):
+        if name in omit:
+            continue
         p = checked(root, name)
         if p.exists():
             for item in walk(p):
@@ -178,6 +180,8 @@ def copy_files(source, dest, files):
             for block in iter(lambda: reader.read(1024 * 1024), b""):
                 writer.write(block)
                 progress.update(len(block))
+            writer.flush()
+            os.fsync(writer.fileno())
         shutil.copystat(src, target)
         progress.update(complete=True)
     progress.update(final=True)
@@ -234,6 +238,8 @@ class TransferReport:
                         lines.append("Задан внешний каталог MOTION_DATA.")
                     elif reason.startswith("Сначала обновите "):
                         lines.append("Требуется обновить Motion или Voice.")
+                if isinstance(error, OSError) and getattr(error, "winerror", None):
+                    lines.append(f"Код Windows {error.winerror}")
                 lines.append("Остальные проверки не завершены.")
                 if (root / PENDING).exists():
                     lines.append("Перенос прерван. Повторите пункт 3 до запуска MaxVision.")
@@ -333,7 +339,8 @@ def inspect(root, modern, files, report=None):
     return rows, found, missing
 
 
-def snapshot(root, dest):
+def snapshot(root, dest, *, skip=(), protected=False):
+    from maintenance_ops import excluded, size, space
     modern = (root / MARKER).is_file()
     if (root / PENDING).exists():
         raise ValueError("Сначала завершите начатый перенос или восстановление.")
@@ -354,12 +361,13 @@ def snapshot(root, dest):
     temp.mkdir(parents=True)
     print("Создана временная папка:", temp, flush=True)
     print("[1/3] Подготовка резервной копии", flush=True)
-    files = inventory(root, modern)
+    files = inventory(root, modern, omit=excluded(skip, modern))
+    space(temp, size(root, files))
     if not any(x is not None for x in files.values()):
         raise ValueError("Нет данных для копирования")
     print("[2/3] Запись резервной копии", flush=True)
     copy_files(root, temp / "files", files)
-    atom(temp / META, {"format": 1, "modern": modern, "files": files})
+    atom(temp / META, {"format": 2 if skip else 1, "modern": modern, "files": files, "skip": sorted(skip), "protected": protected})
     print("[3/3] Проверка резервной копии", flush=True)
     verify(temp)
     temp.rename(dest)
@@ -369,10 +377,15 @@ def snapshot(root, dest):
 def verify(folder):
     safe(folder)
     meta = json.loads(checked(folder, META).read_text("utf-8"))
-    if meta["format"] != 1 or type(meta["modern"]) != bool:
+    if meta["format"] != (2 if meta.get("skip") else 1) or type(meta["modern"]) != bool:
         raise ValueError("Неизвестный формат копии")
     content = checked(folder, "files")
+    safe(content)
+    from maintenance_ops import excluded
+    omitted = excluded(meta.get("skip", []), meta["modern"])
     files = inventory(content, meta["modern"])
+    if any(n in files for n in omitted):
+        raise ValueError("Ошибка состава выборочной копии")
     if not files or files != meta["files"]:
         raise ValueError("Комплект файлов или контрольные суммы копии не совпадают")
     return meta, inspect(content, meta["modern"], files)
@@ -490,6 +503,8 @@ def migrate(root, report=None):
 def restore(root, folder):
     print("Проверка выбранной резервной копии...", flush=True)
     meta, result = verify(folder)
+    if meta.get("skip"):
+        raise ValueError("Используйте выборочное восстановление в меню DataMaintenance")
     if meta["modern"]:
         check_components(root)
     else:
@@ -618,48 +633,57 @@ def stopped(root):
 
 
 def menu(root):
+    import maintenance_menu as ui
     try:
+        health = ui.service_status(root) if not (root/PENDING).exists() else []
         if not prepare(root):
             return 1
+        pending = ui.header(root)
+        choice = ui.ask("Выберите действие")
+        if choice in ("0", ""):
+            return 0
+        if choice == "8":
+            ui.logs(root)
+            return 0
+        if choice not in (("3","4") if pending else tuple("1234567")):
+            return 1
+        if pending and choice == "4" and not ui.yes("Вернуться к состоянию до прерванной операции?"):
+            return 1
         with installation_lock(root, True):
-            print("Доступ к данным получен. Продолжаю обслуживание.", flush=True)
-            if (root / PENDING).exists():
-                print("Перенос или восстановление прерваны. Для продолжения выберите 3.")
-            else:
-                print("Пути данных:", "новые" if (root / MARKER).is_file() else "прежние")
-            print("1. Создать резервную копию\n2. Восстановить из копии\n3. Перенести данные или завершить прерванную операцию")
-            choice = input("Выберите действие: ").strip()
-            if choice == "1":
-                target = input("Папка для резервных копий (Enter — backups/snapshots): ").strip().strip('"')
-                dest = (Path(target) if target else root / "backups/snapshots") / datetime.now().strftime("MaxVision-%Y%m%d-%H%M%S")
+            if (root / PENDING).exists() != pending:
+                raise RuntimeError("Состояние изменилось. Повторите запуск.")
+            report = TransferReport()
+            report.health = health
+            try:
                 stopped(root)
-                print("Копия создана и проверена:", snapshot(root, dest))
-                return 0
-            if choice == "2":
-                folder = Path(input("Папка копии с snapshot.json: ").strip().strip('"')).resolve()
-                if input("Заменить текущие данные данными копии? Введите ДА: ").strip().upper() != "ДА":
-                    return 1
-                stopped(root)
-                result = restore(root, folder)
-            elif choice == "3":
-                report = TransferReport()
-                try:
-                    stopped(root)
-                    result = migrate(root, report)
-                except (Exception, KeyboardInterrupt) as exc:
-                    report.save(root, exc)
-                    raise
-                report.save(root)
-            else:
-                return 1
-            print(f"Проверено баз: {len(result[0])}. Доступных ссылок на фото: {result[1]}. Ранее отсутствовали: {result[2]}.")
-            print("Готово. Можно запускать MaxVision. Пути данных:",
-                  "новые" if (root / MARKER).is_file() else "прежние")
+                result = ui.dispatch(root, choice, report)
+                if result is None and choice in ("2","3","4"):
+                    report.operation += " (без переключения)"
+            except (Exception, KeyboardInterrupt) as exc:
+                report.save(root, exc)
+                raise
+            report.save(root)
+            if result is not None:
+                print(f"Проверено баз: {len(result[0])}. Доступных ссылок на фото: {result[1]}. Ранее отсутствовали: {result[2]}.")
+                print("Готово. Можно запускать MaxVision. Пути данных:",
+                      "новые" if (root / MARKER).is_file() else "прежние")
             return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error, KeyError, subprocess.SubprocessError) as e:
         print("Операция не завершена:", e, file=sys.stderr)
         return 1
 
+
+
 if __name__ == "__main__":
+    sys.modules["data_maintenance"] = sys.modules[__name__]
+    for stream in (sys.stdout,sys.stderr):
+        if hasattr(stream,"reconfigure"):
+            stream.reconfigure(errors="replace")
     base = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+    if sys.argv[1:] == ["--archive-configs"]:
+        import config_vault
+        if (base/PENDING).exists():
+            sys.exit("Обслуживание не завершено. Обновление отложено.")
+        config_vault.archive(base)
+        sys.exit(0)
     sys.exit(menu(base))

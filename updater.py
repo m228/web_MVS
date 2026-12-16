@@ -857,6 +857,14 @@ def apply_update():
         return {"ok": False, "error": "Сначала скачайте обновление"}
 
     app_dir = _app_dir()
+    import config_vault
+    from data_layout import PENDING
+    if (app_dir / PENDING).exists():
+        return {"ok": False, "error": "Сначала завершите обслуживание данных"}
+    try:
+        config_vault.archive(app_dir)
+    except (ValueError, OSError) as exc:
+        return {"ok": False, "error": "Ошибка сохранения конфигураций: " + str(exc)}
     pid = os.getpid()
     guard = crash_guard.guard_pid() or pid          # сторож держит те же файлы в _internal, пока не вышел
     log_file = app_dir / "update.log"

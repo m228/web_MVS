@@ -489,6 +489,15 @@ function Invoke-Update {
         throw "Версия в архиве $packed не совпадает с ожидаемой $latest"
     }
 
+    # Preserve settings before replacing the application. Older utilities only have a menu.
+    $maintenance = Join-Path $Root 'DataMaintenance.exe'
+    $launcher = Join-Path $Root 'DataMaintenance.bat'
+    if ((Test-Path -LiteralPath $launcher) -and (Select-String -LiteralPath $launcher -SimpleMatch '--archive-configs' -Quiet)) {
+        if (-not (Test-Path -LiteralPath $maintenance)) { throw 'DataMaintenance.exe отсутствует' }
+        & $maintenance --archive-configs
+        if ($LASTEXITCODE -ne 0) { throw 'Не удалось сохранить конфигурации. Обновление остановлено.' }
+    }
+
     # --- остановить, заменить с откатом ---
     Stop-App
     if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }

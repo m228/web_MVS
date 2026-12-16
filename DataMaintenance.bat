@@ -1,4 +1,5 @@
 @echo off
+rem DataMaintenance.exe supports --archive-configs
 setlocal
 cd /d "%~dp0"
 set "MV_MAINT_BAT=%~f0"

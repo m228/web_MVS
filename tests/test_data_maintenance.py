@@ -183,7 +183,7 @@ def transfer_menu(tmp_path, monkeypatch):
     plant(tmp_path)
     monkeypatch.setattr(maintenance, "active_processes", lambda root: [])
     monkeypatch.setenv("COMPUTERNAME", "ЗАВОД-01")
-    monkeypatch.setattr("builtins.input", lambda _: "3")
+    monkeypatch.setattr("builtins.input", lambda prompt: "3" if "Выберите действие" in prompt else "да")
     monkeypatch.setattr(maintenance, "stopped", lambda root: None)
 
     def run_menu(expected=0):
@@ -238,16 +238,17 @@ def test_report_bad_json(tmp_path, transfer_menu):
 def test_report_checksum_mismatch(tmp_path, transfer_menu, monkeypatch):
     original = maintenance.inventory
 
-    def tamper(root, modern, extras):
-        if modern:
+    def tamper(root, modern, extras=True, **kwargs):
+        if modern and root == tmp_path:
             (root / "data/core/monitor.json").write_text('{"token":"never-export"}')
-        return original(root, modern, extras)
+        return original(root, modern, extras, **kwargs)
 
     monkeypatch.setattr(maintenance, "inventory", tamper)
     text = transfer_menu(1)
     assert "не совпали состав или контрольные суммы" in text
     assert "never-export" not in text and "После переноса\nФайлов сверено" not in text
-    assert (tmp_path / PENDING).exists()
+    assert not (tmp_path / PENDING).exists()
+    assert "Исходное состояние восстановлено" in text
 
 
 def test_report_omits_custom_db_name(tmp_path, transfer_menu):
@@ -260,15 +261,18 @@ def test_report_omits_custom_db_name(tmp_path, transfer_menu):
 
 
 def test_report_on_move_conflict(tmp_path, transfer_menu, monkeypatch):
-    original = maintenance.resume
+    import maintenance_ops as ops
+    original = ops.perform
 
-    def conflict(root, report):
+    def conflict(root, job, report, undo=False):
+        if undo:
+            return original(root,job,report,undo)
         target = root / "data/core/cam_events.db"
         target.parent.mkdir(parents=True)
         target.touch()
-        return original(root, report)
+        return original(root, job, report)
 
-    monkeypatch.setattr(maintenance, "resume", conflict)
+    monkeypatch.setattr(ops, "perform", conflict)
     text = transfer_menu(1)
     assert "Конфликт" in text and "FileExistsError" in text and str(tmp_path) not in text
 
@@ -367,7 +371,7 @@ def test_confirm_then_backup(tmp_path, monkeypatch):
     closed = []
     monkeypatch.setattr(maintenance, "active_processes", lambda root: [] if closed else [process])
     monkeypatch.setattr(maintenance, "close_processes", closed.extend)
-    answers = iter(["да", "1", ""])
+    answers = iter(["да", "1", "1", ""])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     assert maintenance.menu(tmp_path) == 0
     assert closed == [process] and list(tmp_path.glob("backups/snapshots/*/snapshot.json"))

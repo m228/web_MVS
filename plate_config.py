@@ -552,6 +552,22 @@ def _atomic_write(path, text):
     """Запись без «пустого файла» после резкого закрытия/отключения питания: во временный файл,
     принудительно на диск (fsync), потом переименование. Без fsync Windows после сбоя мог оставить
     новый файл нулевой длины — и все параметры «слетали»."""
+    if path == CONFIG_PATH:
+        import config_vault
+        import sys
+        root = SNAP_DIR.parent.parent if SNAP_DIR.name == "core" else CONFIG_PATH.parent
+        if getattr(sys, "frozen", False) or (root / config_vault.SETTINGS).is_file():
+            try:
+                folder = config_vault.vault(root)
+                previous = path.read_bytes() if path.exists() else None
+                if previous:
+                    config_vault.preserve(folder, previous)
+                new = text.encode("utf-8")
+                config_vault.preserve(folder, new)
+                if previous and len(new) < len(previous) // 2:
+                    log_event("plate_config", "Размер настроек уменьшился более чем вдвое. Предыдущая версия сохранена.", "warn", {})
+            except (OSError, ValueError, RuntimeError) as exc:
+                log_event("plate_config", "Недоступен отдельный архив настроек", "warn", {"error": type(exc).__name__})
     tmp = path.parent / (path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(text)

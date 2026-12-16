@@ -50,6 +50,8 @@ def installation_lock(root, exclusive):
             raise OSError("Файл .maxvision-data.lock занят. Проверьте, не открыто ли другое окно DataMaintenance. Не удаляйте файл блокировки.")
         raise ctypes.WinError(code)
     try:
+        if not exclusive and (root / PENDING).exists():
+            raise SystemExit("Обслуживание не завершено. Запустите DataMaintenance.")
         yield
     finally:
         api.CloseHandle.argtypes = [wintypes.HANDLE]

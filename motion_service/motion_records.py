@@ -14,7 +14,7 @@ import statistics
 import time
 import zipfile
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, Iterator, Optional
 
 from motion_store import store_for
 
@@ -80,7 +80,7 @@ def _clock(ts: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
 
 
-def summary_text(store, runs: list, names: Optional[dict] = None, since: float = 0.0) -> str:
+def summary_text(store, runs: list, names: Optional[dict] = None, since: float = 0.0, progress=None) -> str:
     """Человекочитаемая сводка по запускам записи: вердикт сверху, дальше по запуску — сколько в норме, список сбоев и значения зон.
     names — {id камеры: {"name": ..., "zones": {id зоны: название}}} из конфига: подписи вместо id (необязательно)."""
     names = names or {}
@@ -88,6 +88,8 @@ def summary_text(store, runs: list, names: Optional[dict] = None, since: float =
     trouble: list = []
     spans: dict = {}                                   # камера → [(начало, конец)] запусков: между ними — перерывы (перезапуск сервиса, обновление)
     for run in runs:
+        if progress:
+            progress(run)
         cam = run["cam"]
         title = "%s — запись с %s" % (cam, _clock(run["t0"]))
         a = analyze(store.run_rows(run, since))
@@ -136,27 +138,78 @@ def summary_text(store, runs: list, names: Optional[dict] = None, since: float =
     return "\n".join(head) + "\n" + "\n\n".join(blocks) + "\n"
 
 
-def build_zip(base: Path, days: float = 7.0, now: Optional[float] = None, names: Optional[dict] = None) -> Optional[bytes]:
-    """Архив: summary.txt + CSV каждого запуска записи за последние days суток (собираются из базы). Записей нет — None."""
+class _ZipBuffer(io.RawIOBase):
+    """Без seek: zipfile дописывает размеры за данными, уже отправленные байты не меняет."""
+    def __init__(self):
+        self.data = bytearray()
+
+    def write(self, data):
+        self.data.extend(data)
+        return len(data)
+
+    def take(self):
+        block = bytes(self.data)
+        self.data.clear()
+        return block
+
+
+def stream_zip(base: Path, days: float = 7.0, now: Optional[float] = None, names: Optional[dict] = None,
+               progress=None) -> Optional[Iterator[bytes]]:
+    """До отправки HTTP-заголовков отличаем пустую базу от готовой к выгрузке."""
     now = time.time() if now is None else now
-    base = Path(base)
     since = now - days * 86400
-    store = store_for(base)
+    store = store_for(Path(base))
     runs = store.runs(since)
     if not runs:
         return None
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("summary.txt", summary_text(store, runs, names, since).encode("utf-8-sig"))
+    # У идущей записи CSV и сводка должны заканчиваться на одном кадре.
+    for run in runs:
+        if run["t1"] is None:
+            run["t1"] = now
+    return _zip_chunks(store, runs, names, since, progress)
+
+
+def _zip_chunks(store, runs, names, since, progress):
+    # На недельной базе CSV заняли 270 с из 316. Последний процент оставляем браузеру.
+    counts = store.run_counts(runs, since) if progress else {}
+    total = max(1, sum(counts.values()))
+    done = 0
+    summarized = 0
+
+    def csv_progress(rows):
+        progress(min(85, 85 * (done + rows) // total))
+
+    def summary_progress(run):
+        nonlocal summarized
+        progress(85 + 14 * summarized // total)
+        summarized += counts[run["id"]]
+
+    buf = _ZipBuffer()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
         used: set = set()
         for run in runs:
             name = "%s_%s.csv" % (run["cam"], time.strftime("%Y%m%d_%H%M%S", time.localtime(run["t0"])))
             while name in used:
                 name = name[:-4] + "_b.csv"
             used.add(name)
-            with z.open(name, "w", force_zip64=True) as raw:           # CSV идёт в архив потоком: запуск за недели в памяти не собирается
-                out = io.TextIOWrapper(raw, encoding="utf-8-sig", newline="")
-                store.write_run_csv(run, out, since)
-                out.flush()
-                out.detach()
-    return buf.getvalue()
+            with z.open(name, "w", force_zip64=True) as raw:
+                yield buf.take()
+                for block in store.iter_run_csv(run, since, csv_progress if progress else None):
+                    raw.write(block)
+                    if buf.data:
+                        yield buf.take()
+            if progress:
+                done += counts[run["id"]]
+                csv_progress(0)
+            yield buf.take()
+        summary = summary_text(store, runs, names, since, summary_progress if progress else None)
+        z.writestr("summary.txt", summary.encode("utf-8-sig"))
+    if progress:
+        progress(99)
+    yield buf.take()
+
+
+def build_zip(base: Path, days: float = 7.0, now: Optional[float] = None, names: Optional[dict] = None) -> Optional[bytes]:
+    """Получить архив целиком для малых выгрузок."""
+    chunks = stream_zip(base, days, now, names)
+    return b"".join(chunks) if chunks is not None else None

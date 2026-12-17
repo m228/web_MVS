@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -167,18 +168,29 @@ def record_all(service_url: str, on: bool) -> dict:
     return _call(service_url, "/record", {"on": bool(on)})
 
 
-def records_zip(service_url: str, days: float = 7.0, timeout: float = 120.0):
-    """(байты zip, None) или (None, текст ошибки): архив записей метрик (CSV + summary.txt)."""
+def records_progress(service_url: str, job: str):
+    return _call(service_url, "/records/progress?" + urllib.parse.urlencode({"job": job}), timeout=2.0)
+
+
+def open_records_zip(service_url: str, days: float = 7.0, timeout: float = 600.0):
+    """Открытый ответ закрывает вызывающий. Таймаут — на паузу в передаче, включая расчёт сводки."""
     try:
-        with _opener.open(_base(service_url) + "/records.zip?days=%s" % float(days), timeout=timeout) as r:
-            return r.read(), None
+        url = _base(service_url) + "/records.zip?days=%s" % float(days)
+        return _opener.open(url, timeout=timeout), None, 200
     except urllib.error.HTTPError as e:
         try:
-            return None, json.loads(e.read().decode("utf-8")).get("detail") or "HTTP %d" % e.code
+            with e:
+                msg = json.loads(e.read().decode("utf-8")).get("detail")
         except Exception:
-            return None, "HTTP %d" % e.code
-    except Exception:
-        return None, "сервис движения не отвечает (%s)" % _base(service_url)
+            msg = None
+        return None, msg or "HTTP %d" % e.code, e.code
+    except (OSError, http.client.HTTPException) as exc:
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, TimeoutError):
+            return None, "за %g с сервис движения не начал передачу архива" % timeout, 504
+        if isinstance(reason, (ConnectionResetError, ConnectionAbortedError, http.client.HTTPException)):
+            return None, "соединение с сервисом движения прервалось до начала передачи архива", 502
+        return None, "нет связи с сервисом движения", 503
 
 
 def video_rec(service_url: str) -> dict:

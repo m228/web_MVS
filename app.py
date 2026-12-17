@@ -1764,14 +1764,45 @@ def motion_record_all(req: dict = Body(...)):
     return motion_client.record_all(_motion_url(), bool(req.get("on")))
 
 
+@app.get("/api/motion/records/progress")
+def motion_records_progress(job: str):
+    return motion_client.records_progress(_motion_url(), job)
+
+
 @app.get("/api/motion/records.zip")
 def motion_records_zip(days: float = 7.0):
     """Все CSV записи за последние дни + summary.txt (когда и на сколько камеры пропадали) — одним архивом для скачивания."""
-    data, err = motion_client.records_zip(_motion_url(), days)
-    if data is None:
-        return Response(content=err or "нет данных", status_code=404, media_type="text/plain; charset=utf-8")
-    return Response(content=data, media_type="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="motion_records_%s.zip"' % time.strftime("%Y%m%d_%H%M")})
+    started = time.monotonic()
+    log_event("motion", "Запрошен архив записей", "info", {"days": days})
+    r, err, status = motion_client.open_records_zip(_motion_url(), days)
+    if r is None:
+        log_event("motion", "Не удалось получить архив записей", "warn",
+                  {"status": status, "seconds": round(time.monotonic() - started, 2), "error": str(err)})
+        return Response(content=str(err), status_code=status, media_type="text/plain")
+    headers = {"Content-Disposition": 'attachment; filename="motion_records_%s.zip"' % time.strftime("%Y%m%d_%H%M")}
+    if r.headers.get("Content-Length"):
+        headers["Content-Length"] = r.headers["Content-Length"]
+    if r.headers.get("X-Archive-Job"):
+        headers["X-Archive-Job"] = r.headers["X-Archive-Job"]
+    headers["Cache-Control"] = "no-store"
+
+    def chunks():
+        sent = 0
+        try:
+            with r:
+                while block := r.read1(128 * 1024):
+                    sent += len(block)
+                    yield block
+                if not sent or ("Content-Length" in headers and sent != int(headers["Content-Length"])):
+                    raise EOFError("Неполный архив записей")
+        except (Exception, GeneratorExit) as exc:
+            log_event("motion", "Передача архива записей прервалась", "warn",
+                      {"bytes": sent, "seconds": round(time.monotonic() - started, 2), "error": type(exc).__name__})
+            raise
+        log_event("motion", "Архив записей передан", "info",
+                  {"bytes": sent, "seconds": round(time.monotonic() - started, 2)})
+
+    return StreamingResponse(chunks(), media_type="application/zip", headers=headers)
 
 
 @app.get("/api/motion/video_rec")

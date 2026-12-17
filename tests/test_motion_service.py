@@ -605,6 +605,147 @@ def test_records_summary_finds_frozen_gap_and_events_and_zip(tmp_path):
     assert mr.build_zip(tmp_path / "нет_такой") is None
 
 
+def test_records_zip_streams_before_summary_and_keeps_one_cutoff(tmp_path, monkeypatch):
+    import motion_records as mr
+    import motion_store as ms
+    t0 = int(time.time()) - 100
+    store = ms.store_for(tmp_path)
+    try:
+        assert mr.stream_zip(tmp_path) is None
+        store.rec_start("cam", ["z1"], set(), t0)
+        for i in range(12000):
+            store.rec_add("cam", t0 + i / 1000, 1, "ok", _z(i / 100, i % 31, 1))
+        expected = store.export_run_csv(store.runs()[0])
+        called = []
+        summary = mr.summary_text
+
+        def summarize(*args):
+            called.append(True)
+            return summary(*args)
+
+        monkeypatch.setattr(mr, "summary_text", summarize)
+        progress = []
+        chunks = mr.stream_zip(tmp_path, now=t0 + 12, progress=progress.append)
+        first = next(chunks)
+        next_block = next(chunks)
+        assert first.startswith(b"PK") and len(next_block) > 1000 and not called
+        store.rec_add("cam", t0 + 15, 1, "ok", _z(1, 1, 0))
+        store.flush()
+        archive = first + next_block + b"".join(chunks)
+        assert called
+        assert progress == sorted(progress)
+        assert any(0 < p < 85 for p in progress) and 85 in progress and progress[-1] == 99
+        with zipfile.ZipFile(io.BytesIO(archive)) as z:
+            csv = z.read(next(n for n in z.namelist() if n.endswith(".csv")))
+            assert csv == expected and csv.count(b"\xef\xbb\xbf") == 1
+            assert csv.count(b"\r\n") == 12001
+            assert "строк 12000" in z.read("summary.txt").decode("utf-8-sig")
+    finally:
+        ms.close_for(tmp_path)
+
+
+def test_records_zip_progress_is_per_download_and_removed_on_close(tmp_path):
+    import motion_store
+    app = _load_server().create_app(tmp_path)
+    endpoints = {r.path: r.endpoint for r in app.routes}
+    status = endpoints["/records/progress"]
+    store = motion_store.store_for(tmp_path)
+    try:
+        start = time.time() - 10
+        store.rec_start("cam", ["z1"], set(), start)
+        store.rec_add("cam", start + 1, 1, "ok", _z(1, 2, 0))
+        store.rec_start("cam", ["z1"], set(), start + 2)
+        store.rec_add("cam", start + 3, 1, "ok", _z(1, 2, 0))
+        first, second = [endpoints["/records.zip"]() for _ in range(2)]
+        a, b = [r.headers["X-Archive-Job"] for r in (first, second)]
+        assert a != b
+        import asyncio
+
+        async def consume():
+            assert (await anext(first.body_iterator)).startswith(b"PK")
+            assert (await anext(second.body_iterator)).startswith(b"PK")
+            await anext(first.body_iterator)
+            assert 0 < status(a)["percent"] < 85 and status(b)["percent"] == 0
+            async for _ in first.body_iterator:
+                pass
+            assert status(a)["percent"] is None and status(b)["percent"] == 0
+            await second.body_iterator.aclose()
+            assert status(b)["percent"] is None
+
+        asyncio.run(consume())
+    finally:
+        motion_store.close_for(tmp_path)
+
+
+def test_records_zip_client_reports_empty_timeout_and_offline(monkeypatch):
+    import motion_client
+
+    def fail(url, timeout):
+        raise error
+
+    monkeypatch.setattr(motion_client._opener, "open", fail)
+    error = urllib.error.HTTPError("http://localhost", 404, "", {}, io.BytesIO(b'{"detail":"empty"}'))
+    assert motion_client.open_records_zip("")[1:] == ("empty", 404)
+    for error in (TimeoutError(), urllib.error.URLError(TimeoutError())):
+        _, message, status = motion_client.open_records_zip("", timeout=7)
+        assert status == 504 and "7 с" in message
+    error = urllib.error.URLError(ConnectionRefusedError())
+    _, message, status = motion_client.open_records_zip("")
+    assert status == 503 and "нет связи" in message
+    error = ConnectionResetError()
+    _, message, status = motion_client.open_records_zip("")
+    assert status == 502 and "прервалось" in message
+
+
+def test_records_zip_proxy_forwards_first_block_and_propagates_disconnect(monkeypatch, data_dir):
+    import asyncio
+    import app as appmod
+    import motion_client
+
+    class Interrupted(io.BytesIO):
+        headers = {"X-Archive-Job": "test-job"}
+
+        def read1(self, size):
+            if self.tell():
+                raise ConnectionResetError()
+            return super().read1(size)
+
+    source = Interrupted(b"PK")
+    events = []
+    monkeypatch.setattr(appmod, "log_event", lambda *args: events.append(args))
+    monkeypatch.setattr(motion_client, "open_records_zip", lambda url, days: (source, None, 200))
+    response = appmod.motion_records_zip()
+    assert response.headers["X-Archive-Job"] == "test-job"
+    assert response.media_type == "application/zip" and source.tell() == 0
+
+    async def consume():
+        assert await anext(response.body_iterator) == b"PK"
+        with pytest.raises(ConnectionResetError):
+            await anext(response.body_iterator)
+
+    asyncio.run(consume())
+    assert source.closed
+    assert events[-1][3]["bytes"] == 2 and events[-1][3]["error"] == "ConnectionResetError"
+
+
+@pytest.mark.parametrize("data,expected", [(b"", "0"), (b"PK", "100")])
+def test_records_zip_proxy_rejects_empty_or_short_body(monkeypatch, data_dir, data, expected):
+    import asyncio
+    import app as appmod
+    import motion_client
+
+    source = io.BytesIO(data)
+    source.headers = {"Content-Length": expected}
+    monkeypatch.setattr(motion_client, "open_records_zip", lambda url, days: (source, None, 200))
+
+    async def consume():
+        return [chunk async for chunk in appmod.motion_records_zip().body_iterator]
+
+    with pytest.raises(EOFError):
+        asyncio.run(consume())
+    assert source.closed
+
+
 def test_worker_frozen_camera_gives_zeros_and_status_zero(tmp_path):
     w, clients = _worker(tmp_path, make_frames(40), frozen=True)
     try:

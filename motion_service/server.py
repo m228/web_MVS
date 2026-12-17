@@ -46,12 +46,14 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable, Optional
 
 from fastapi import Body, FastAPI, HTTPException, Response
+from fastapi.responses import StreamingResponse
 
 MV_DATA_LAYOUT_VERSION = 2
 HERE = Path(__file__).resolve().parent
@@ -967,6 +969,12 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
             raise HTTPException(404, "нет включённых камер")
         return {"folder": str(folder)}
 
+    archive_progress = {}
+
+    @app.get("/records/progress")
+    def records_progress(job: str):
+        return {"percent": archive_progress.get(job)}
+
     @app.get("/records.zip")
     def records_zip(days: float = 7.0):
         """Записи за последние days суток (CSV собирается из базы) + summary.txt (когда и на сколько камеры пропадали) — одним архивом."""
@@ -974,11 +982,24 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
             w.flush_record()
         label = lambda z: z.get("name") if z.get("motion", True) else "%s [по яркости: «крутится» = есть]" % z.get("name")
         names = {c["id"]: {"name": c.get("name"), "zones": {z["id"]: label(z) for z in c.get("zones", [])}} for c in mgr.cfg.get("cameras", [])}
-        data = motion_records.build_zip(mgr.dir, max(0.01, min(float(days), 31.0)), names=names)
+        job = uuid.uuid4().hex
+
+        def report(percent):
+            archive_progress[job] = max(archive_progress.get(job, 0), percent)
+
+        data = motion_records.stream_zip(mgr.dir, max(0.01, min(float(days), 31.0)), names=names, progress=report)
         if data is None:
             raise HTTPException(404, "записей ещё нет — включите запись («● все» в общем виде панели КЗ)")
-        return Response(content=data, media_type="application/zip",
-                        headers={"Content-Disposition": 'attachment; filename="motion_records_%s.zip"' % time.strftime("%Y%m%d_%H%M")})
+        def chunks():
+            try:
+                report(0)
+                yield from data
+            finally:
+                archive_progress.pop(job, None)
+
+        return StreamingResponse(chunks(), media_type="application/zip",
+                                 headers={"X-Archive-Job": job, "Cache-Control": "no-store",
+                                          "Content-Disposition": 'attachment; filename="motion_records_%s.zip"' % time.strftime("%Y%m%d_%H%M")})
 
     @app.post("/modbus/ping")
     def modbus_ping(req: dict = Body(...)):

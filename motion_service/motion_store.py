@@ -456,15 +456,28 @@ class MotionStore:
         order = {z: i for i, z in enumerate(run["zones"])}
         return dict(sorted(out.items(), key=lambda kv: order.get(kv[0], 99)))
 
-    def write_run_csv(self, run: dict, out, since: float = 0.0) -> int:
-        """CSV запуска: time;<зона>_flow;_diff;_bit[;_tex;_lum;_rel;_fill][;_rough|_empty][;_color;_color_bit];alive;status — «;». Пишет строками в out
-        (текстовый поток) — запись за недели в память целиком не собирается. -> сколько строк."""
+    def run_counts(self, runs: list, since: float) -> dict:
+        """Считаем строки по ключу (камера, время) без удержания замка записи камер."""
+        with self._lock:
+            spans = [(run["id"], self._span(run, since)) for run in runs]
+        db = sqlite3.connect(str(self.path), timeout=30)
+        try:
+            return {rid: db.execute("SELECT COUNT(*) FROM rec WHERE cam=? AND ts>=? AND ts<?", span).fetchone()[0]
+                    for rid, span in spans}
+        finally:
+            db.close()
+
+    def iter_run_csv(self, run: dict, since: float = 0.0, progress=None) -> Iterator[bytes]:
+        """CSV запуска: time;<зона>_flow;_diff;_bit[;_tex;_lum;_rel;_fill][;_rough|_empty][;_color;_color_bit];alive;status.
+        Отдаёт блоки UTF-8 с единственным BOM в начале файла."""
         with self._lock:
             self.flush()
             c, lo, hi = self._span(run, since)
             ids = run["zones"]
             zid = {z: self._id(z) for z in ids}
             self._c.commit()
+        out = io.StringIO(newline="")
+        out.write("\ufeff")
         w = csv.writer(out, delimiter=";", lineterminator="\r\n")
         head = ["time"]
         for z in ids:
@@ -474,8 +487,9 @@ class MotionStore:
             for col in run.get("extra", {}).get(z, ()):
                 head += ["%s_color" % z, "%s_color_bit" % z] if col == "color" else ["%s_%s" % (z, col)]
         w.writerow(head + ["alive", "status"])
-        n = 0
-        db = sqlite3.connect(str(self.path), timeout=30)
+        rows = 0
+        # StreamingResponse вызывает next() последовательно, но потоки пула могут меняться.
+        db = sqlite3.connect(str(self.path), timeout=30, check_same_thread=False)
         try:
             zrows = db.execute("SELECT z.ts, z.zone, z.flow, z.diff, z.bit, z.tex, z.lum, z.rel, z.fill, x.alt, x.col, x.cbit FROM rec_zone z "
                                "LEFT JOIN rec_x x ON x.cam=z.cam AND x.ts=z.ts AND x.zone=z.zone WHERE z.cam=? AND z.ts>=? AND z.ts<? ORDER BY z.ts",
@@ -498,16 +512,21 @@ class MotionStore:
                         vals = (None, None) if p is None and col == "color" else (None,) if p is None else (p[10], p[11]) if col == "color" else (p[9],)
                         row += ["" if v is None else v for v in vals]
                 w.writerow(row + ["" if alive is None else alive, st])
-                n += 1
+                rows += 1
+                if out.tell() >= 128 * 1024:
+                    if progress:
+                        progress(rows)
+                    yield out.getvalue().encode("utf-8")
+                    out.seek(0)
+                    out.truncate()
         finally:
             db.close()
-        return n
+        if out.tell():
+            yield out.getvalue().encode("utf-8")
 
     def export_run_csv(self, run: dict, since: float = 0.0) -> bytes:
-        """То же одним куском байт (UTF-8 с BOM, Excel открывает) — для малых запусков и тестов; архив пишет write_run_csv потоком."""
-        buf = io.StringIO(newline="")
-        self.write_run_csv(run, buf, since)
-        return buf.getvalue().encode("utf-8-sig")
+        """То же одним куском байт для малых запусков и тестов."""
+        return b"".join(self.iter_run_csv(run, since))
 
     # ───────────── снимки ─────────────
     def add_shot(self, ts: float, cam: str, zone: str, connected: bool, alive: bool, status: str, fps, flow, diff, bit, photo: bool) -> None:

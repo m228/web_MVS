@@ -2362,18 +2362,61 @@ async function mdOnRecAll() {
 
 // все записи одним архивом (CSV по камерам + summary.txt); через fetch, чтобы ошибку («записей нет») показать, а не скачать пустышку
 async function mdOnRecZip() {
+  const btn = mdEl('mdRecZip');
+  if (btn.disabled) return;
+  const label = btn.textContent;
+  const eta = mdEl('mdZipEta');
+  const start = performance.now();
+  let active = true;
+  let timer;
+  btn.disabled = true;
+  btn.innerHTML = '<svg viewBox="0 0 76 32" aria-hidden="true"><path d="M38 1.5H60a14.5 14.5 0 0 1 0 29H16a14.5 14.5 0 0 1 0-29Z" pathLength="100" stroke-dashoffset="100"/></svg><b>0%</b>';
+  eta.hidden = false;
+  eta.textContent = 'Подготовка…';
+  function paint(p) {
+    btn.querySelector('path').style.strokeDashoffset = 100 - p;
+    btn.querySelector('b').textContent = p + '%';
+    if (p === 100) eta.textContent = 'Готово';
+    else if (p >= 2) {
+      const secs = Math.max(1, Math.ceil((performance.now() - start) / 1000 * (100 - p) / p));
+      eta.textContent = 'Осталось ≈ ' + mdFmtWin(secs);
+    }
+  }
+  async function poll(job) {
+    const state = await mvApi('/api/motion/records/progress?job=' + encodeURIComponent(job), { cache: 'no-store' });
+    if (!active) return;
+    if (Number.isFinite(state?.percent)) paint(Math.max(0, Math.min(99, state.percent)));
+    timer = setTimeout(() => poll(job), 500);
+  }
   try {
-    const r = await fetch('/api/motion/records.zip');
+    const r = await fetch('/api/motion/records.zip', { cache: 'no-store' });
     if (!r.ok) { alert('Архив записей: ' + (await r.text())); return; }
+    const job = r.headers.get('X-Archive-Job');
+    if (job) poll(job);
+    else eta.textContent = 'Сборка…';  // прежний Motion без показаний прогресса
     const m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(await r.blob());
+    active = false;
+    clearTimeout(timer);
     a.download = m ? m[1] : 'motion_records.zip';
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  } catch (e) { alert('Архив записей: ' + e); }
+    paint(100);
+    btn.classList.add('is-done');
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+  } catch (e) {
+    alert('Архив записей: загрузка прервалась. Повторите скачивание.');
+  } finally {
+    active = false;
+    clearTimeout(timer);
+    eta.hidden = true;
+    btn.classList.remove('is-done');
+    btn.textContent = label;
+    btn.disabled = false;
+  }
 }
 
 // ---------- инициализация ----------

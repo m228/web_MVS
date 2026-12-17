@@ -4871,6 +4871,28 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
 .sh-chip--not { border-color: rgba(239, 68, 68, .45); }
 .sh-tipnote { grid-column: span 4; font-size: 12px; }                                      /* строка «Светоотражатели»: подпись на все четыре колонки порогов */
 .md-markcol { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.md-markcol:has(#mdFlowLearn:not([hidden])) {
+  display: grid;
+  grid-template-columns: repeat(2, 138px);
+  gap: 4px 8px;
+}
+.md-markcol .md-lead { grid-column: 1 / -1; }
+.motion-dock__tools:has(#mdFlowLearn:not([hidden])) :is(#mdClear, #mdMark, #mdFlowLearn) {
+  box-sizing: border-box;
+  flex: none;
+  width: 138px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 6px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 16px;
+}
+#mdFlowLearn:not([hidden]) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; }
+.md-flow-caption { font-size: 12px; line-height: 13px; font-weight: 600; }
+@media (max-width: 370px) {
+  .md-markcol:has(#mdFlowLearn:not([hidden])) { grid-template-columns: 138px; }
+}
 .md-lead { margin-top: 0; align-self: stretch; }
 .md-lead button { flex: 1; font-size: 11px; padding: 2px 8px; }
 .md-lead.is-off { opacity: .45; }

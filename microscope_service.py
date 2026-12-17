@@ -9,6 +9,7 @@ import time
 from copy import deepcopy
 
 import microscope_fsm
+import m1_recorder
 import plate_config
 import stage_map
 import substages
@@ -28,6 +29,7 @@ class MicroscopeService:
     def __init__(self):
         self.cfg = None
         self.plate = None
+        self._recorder = None
         self.fsm = None
         self.sv_source = None
         self.guard = None                # защита от чёрного кадра (board_guard), живёт, пока запущен микроскоп
@@ -66,6 +68,7 @@ class MicroscopeService:
             self.cfg = plate_config.load()
             self._migrate_cv_thresholds()
             self.plate = PlateClient(self.cfg)
+            self._recorder = m1_recorder.attach(self.plate, self._recorder)
             self.fsm = MicroscopeFSM(self.plate, self.cfg)
             self.fsm.on_photo = self._auto_photo   # кадры пробы в выдержке (см. _auto_photo)
             self.fsm.on_video = self._auto_video   # запись видео пробы на выдержку (см. _auto_video)
@@ -109,8 +112,12 @@ class MicroscopeService:
         w = manager.workers.get(serial) if serial else None       # воркер не создаём ради проверки
         bw = getattr(w, "black", None)
         cur = getattr(w, "current_config", None)
-        return {"serial": serial, "streaming": bool(w is not None and w.running), "current": dict(cur) if cur else None,
-                "black_s": bw.seconds() if bw is not None else 0.0, "live": bool(bw is not None and bw.live())}
+        camera = {"serial": serial, "streaming": bool(w is not None and w.running), "current": dict(cur) if cur else None,
+                  "black_s": bw.seconds() if bw is not None else 0.0, "live": bool(bw is not None and bw.live())}
+        m1_recorder.record(self.plate, "camera", streaming=camera["streaming"], black_s=camera["black_s"],
+                           median=getattr(bw, "med", None), p99=getattr(bw, "p99", None),
+                           exposure=(camera["current"] or {}).get("exposure_time"))
+        return camera
 
     def guard_status(self):
         """Последний перезапуск платы защитой от чёрного кадра ({} — не было) — для мониторинга."""
@@ -1568,6 +1575,7 @@ class MicroscopeService:
             return {"error": "bad_op"}
         if op in ("goto", "steps", "shift") and value is None:
             return {"error": "no_value"}
+        m1_recorder.record(p, "manual", motor=m, op=op, value=value)
         # перед любым движением разрешаем мотор (best-effort: если оператор забыл «разрешён»)
         if op in ("goto", "steps", "shift", "home_start", "home_end", "find_zero"):
             p.motor_enable(m, True)

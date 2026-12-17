@@ -16,6 +16,7 @@ import time
 from pymodbus.client import ModbusTcpClient
 
 from logger import log_event
+from m1_recorder import record
 
 # бэкофф переподключения (сек), как у RTSP-воркера — не долбим плату на обрыве
 _RECONNECT_BACKOFF = [1, 2, 5, 10, 30]
@@ -56,6 +57,8 @@ class PlateClient:
 
         # очередь одиночных записей вне OUT-блока (разрешение мотора #1219 и т.п.)
         self._pending = []
+        self._command_no = 0
+        self.recorder = None
         self._pending_lock = threading.Lock()
         self._m1_recovery = None
         self._m1_recovery_result = None
@@ -92,7 +95,12 @@ class PlateClient:
                 on_event = sysmon.record_m1_event
             except Exception:
                 on_event = None
-            self._blackbox = M1BlackBox(DATA_DIR / "m1_blackbox.log", on_event=on_event)
+            def on_alarm(reason):
+                record(self, "blackbox", reason=reason)
+                if on_event is not None:
+                    on_event(reason)
+
+            self._blackbox = M1BlackBox(DATA_DIR / "m1_blackbox.log", on_event=on_alarm)
         except Exception:
             self._blackbox = None
 
@@ -124,6 +132,7 @@ class PlateClient:
         if thread is not None:
             thread.join(timeout=2.0)
         self._close_client()
+        record(self, "stop", pending=len(self._pending))
         log_event("microscope_plc", "Клиент платы остановлен", "info")
 
     # ---------- выходы (вызывают внешние потоки / автомат) ----------
@@ -132,16 +141,22 @@ class PlateClient:
         """Записать целое слово в OUT[index] (0..block_len-1)."""
         with self._out_lock:
             if 0 <= index < self._block_len:
-                self._out[index] = int(value) & 0xFFFF
+                word = int(value) & 0xFFFF
+                if self._out[index] != word:
+                    record(self, "out", reg=self._write_base + index, value=word)
+                self._out[index] = word
 
     def set_out_bit(self, index, bit, on):
         """Установить/снять бит в слове OUT[index]."""
         with self._out_lock:
             if 0 <= index < self._block_len:
+                prev = self._out[index]
                 if on:
                     self._out[index] |= (1 << bit)
                 else:
                     self._out[index] &= ~(1 << bit) & 0xFFFF
+                if prev != self._out[index]:
+                    record(self, "out", reg=self._write_base + index, value=self._out[index])
 
     def get_out(self):
         with self._out_lock:
@@ -158,6 +173,7 @@ class PlateClient:
 
     def queue_m1_recovery(self, goal, glass_limit):
         """Запросить один goto на текущем соединении, после сверки уставки."""
+        record(self, "recovery_request", goal=goal, connected=self._connected)
         client = self._client
         if client is None or not self._connected:
             return False
@@ -179,10 +195,14 @@ class PlateClient:
 
     def cancel_m1_recovery(self):
         with self._pending_lock:
+            if self._m1_recovery:
+                record(self, "recovery_cancel")
             self._m1_recovery = None
 
     def _invalidate_m1_recovery(self):
         with self._pending_lock:
+            if self._m1_recovery:
+                record(self, "recovery_invalid")
             self._m1_recovery = None
             self._m1_recovery_result = False
             self._m1_recovery_socket = None
@@ -195,6 +215,7 @@ class PlateClient:
         goal, glass_limit, socket, deadline = request
         client = self._client
         sent = False
+        attempted = False
         try:
             if (not self._connected or self._last_error or client is None
                     or socket is None or client.socket is not socket or time.monotonic() >= deadline):
@@ -216,15 +237,23 @@ class PlateClient:
             if still_pending and client.socket is socket and time.monotonic() < deadline:
                 reg = int(self._motor["cmd_reg"]["1"])
                 code = self.motor_code(1, "goto")
+                attempted = True
+                record(self, "send", channel="recovery", reg=reg, value=code)
                 reply = client.write_register(reg, code, slave=self._unit)
                 if reply.isError():
                     raise IOError("плата не приняла goto")
                 sent = True
+                record(self, "result", channel="recovery", reg=reg, value=code, ok=True)
                 if self._blackbox is not None:
                     self._blackbox.note_write(reg, code)
         except Exception as e:
+            record(self, "recovery_error", error=type(e).__name__)
             self._warn_write("Ошибка отвода М1 после ухода в ноль", {"error": str(e)})
         finally:
+            if attempted and not sent:
+                record(self, "result", channel="recovery", reg=reg, value=code, ok=False)
+            if not attempted:
+                record(self, "recovery_skipped", goal=goal)
             with self._pending_lock:
                 if self._m1_recovery is request:
                     self._m1_recovery = None
@@ -468,7 +497,11 @@ class PlateClient:
         """Одиночная запись регистра ВНЕ OUT-блока (напр. разрешение мотора #1219).
         Ставится в очередь и выполняется в потоке опроса."""
         with self._pending_lock:
-            self._pending.append((int(addr), int(value) & 0xFFFF))
+            command = (int(addr), int(value) & 0xFFFF)
+            self._pending.append(command)
+            self._command_no += 1
+            record(self, "queue", ticket=self._command_no, reg=command[0], value=command[1],
+                   pending=len(self._pending))
 
     def reboot(self):
         """Перезапустить плату: команда 0xAAAA в регистр команд 1570 (так же шлёт кнопка «Перезагрузить» её страницы,
@@ -543,6 +576,7 @@ class PlateClient:
             self._invalidate_m1_recovery()
             if self._uptime_prev < 60000:      # не переход через 65536 — настоящий перезапуск: автомат узнает по счётчику
                 self.restart_count += 1
+                record(self, "restart", reason="Перезапуск платы", uptime=up, previous=self._uptime_prev)
             log_event("microscope_plc", "Плата перезапустилась — возвращаю яркость, частоту и выходы", "info",
                       {"uptime_s": up, "was": self._uptime_prev})
             self._restore_after_restart()
@@ -555,6 +589,7 @@ class PlateClient:
         # забываем, что записано, — наши слова OUT перепишутся целиком в этом же проходе.
         sock = getattr(self._client, "socket", None)
         if sock is not None and sock is not self._out_sock:
+            record(self, "new_socket", poll=self._poll_count)
             self._out_sock = sock
             self._restore_after_restart()
         with self._out_lock:
@@ -564,13 +599,16 @@ class PlateClient:
                 continue
             addr = self._write_base + i
             try:
+                record(self, "send", channel="out", reg=addr, value=v)
                 wr = self._client.write_register(addr, int(v) & 0xFFFF, slave=self._unit)
                 if wr.isError():
                     raise IOError("isError")
+                record(self, "result", channel="out", reg=addr, value=v, ok=True)
                 self._out_last[i] = v
                 if i == self._m1_sp_idx and self._blackbox is not None:
                     self._blackbox.note_write(addr, v)        # смена цели М1 (1253) — в кольцо чёрного ящика
             except Exception as e:
+                record(self, "result", channel="out", reg=addr, value=v, ok=False, error=type(e).__name__)
                 if i == self._m1_sp_idx and self._blackbox is not None:
                     self._blackbox.note_write(addr, v, ok=False)
                 # помечаем как записанное, чтобы не долбить каждый такт (иначе флуд/стоп цикла);
@@ -583,7 +621,9 @@ class PlateClient:
         with self._pending_lock:
             pending = self._pending
             self._pending = []
-        for addr, value in pending:
+            first = self._command_no - len(pending) + 1
+        for ticket, (addr, value) in enumerate(pending, first):
+            attempted = False
             try:
                 # если сокет переоткроется на самой команде, goto уйдёт в свежую плату раньше цели
                 # в 1253 — поэтому подключаемся заранее и на новый сокет сперва пишем блок OUT
@@ -591,22 +631,40 @@ class PlateClient:
                     raise IOError("нет соединения с платой")
                 if self._client.socket is not self._out_sock:
                     self._write_changed_out()
+                attempted = True
+                record(self, "send", channel="queue", ticket=ticket, reg=addr, value=value)
                 wr = self._client.write_register(int(addr), value, slave=self._unit)
                 if wr.isError():
                     raise IOError("isError")
+                record(self, "result", channel="queue", ticket=ticket, reg=addr, value=value, ok=True)
                 if self._blackbox is not None:
                     self._blackbox.note_write(addr, value)    # команда ПК — в кольцо чёрного ящика
             except Exception as e:
+                record(self, "result", channel="queue", ticket=ticket, reg=addr, value=value,
+                       attempted=attempted, ok=False, error=type(e).__name__)
                 if self._blackbox is not None:
                     self._blackbox.note_write(addr, value, ok=False)   # потерянная команда — тоже улика
                 self._warn_write("Ошибка одиночной записи регистра (не критично)",
                                  {"reg": addr, "value": value, "error": str(e)})
+
+    def _record_sample(self, telem):
+        try:
+            target = self.get_out()[self._m1_sp_idx]
+            scale = float(self.cfg.get("sensor_display_scale") or 0.1)
+            analog = telem.get("pos1_ai")
+            record(self, "sample", poll=self._poll_count, sample_time=telem["_sample_time"],
+                   raw=telem["_raw"], calc_um=telem.get("pos1"), enc_um=telem.get("pos1_enc"),
+                   sensor_um=None if analog is None else analog * scale, target_um=target * 10,
+                   board1253=self._ext.get("m1_sp_board_raw"), pending=len(self._pending))
+        except Exception:
+            pass
 
     def _loop(self):
         backoff_i = 0
         read_fails = 0
         while self._running:
             if not self._ensure_connected():
+                record(self, "connect_failed", pending=len(self._pending))
                 # не смогли ПОДКЛЮЧИТЬСЯ (TCP) — бэкофф, нарезанный по 0.2 с для быстрого стопа
                 self._reconnecting = True
                 delay = _RECONNECT_BACKOFF[min(backoff_i, len(_RECONNECT_BACKOFF) - 1)]
@@ -651,6 +709,9 @@ class PlateClient:
                     with self._ext_lock:
                         self._ext = ext
                     self._check_restart(ext)
+                    record(self, "ext", poll=self._poll_count, values=ext)
+                if self.recorder is not None:
+                    self._record_sample(telem)
                 if self._blackbox is not None:
                     with self._ext_lock:
                         ext_now = self._ext
@@ -660,6 +721,7 @@ class PlateClient:
             except Exception as e:
                 self._invalidate_m1_recovery()
                 read_fails += 1
+                record(self, "read_error", count=read_fails, error=type(e).__name__, pending=len(self._pending))
                 self._last_error = str(e)
                 self._warn_read("Ошибка чтения платы (команды всё равно шлём; проверь unit/второй мастер)",
                                 {"error": str(e), "fails_in_row": read_fails, "unit": self._unit})

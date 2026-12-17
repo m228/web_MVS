@@ -28,6 +28,7 @@ from collections import deque
 from datetime import datetime
 
 from logger import log_event
+from m1_recorder import record
 
 CMD_SET_SP1 = 0x1006   # команда мотору М1 «установить SP»
 CMD_SET_SP2 = 0x2006   # команда мотору М2 «установить SP»
@@ -676,6 +677,8 @@ class MicroscopeFSM:
         if self._redrive >= REDRIVE_TICKS:
             self._redrive = 0
             self._emit_cmd1 = True
+            record(self.plate, "goto_intent", cause="redrive", mode=self.mode,
+                   target_um=self.m1_sp, in_range=self._in_range)
 
     def _overtravel_guard(self, pos1, pos_enc, pos1_ai):
         """Любой из трёх датчиков М1 (расчётная, энкодер, аналоговый) выше m1_overtravel_um -> «Стоп М1» повтором, пока выше,
@@ -701,6 +704,8 @@ class MicroscopeFSM:
         first = not self._ot_active
         if first:
             self._ot_active = True
+            record(self.plate, "overtravel", reason="Сработала защита предела хода М1",
+                   calc_um=pos1, enc_um=pos_enc, sensor_um=pos1_ai, target_um=self.m1_sp, limit=lim)
             self._ot_stops = 0
             self._ot_alert_t = now
         if first or (self._ot_ticks % OT_STOP_EVERY_TICKS == 0 and self._ot_stops < OT_STOP_MAX):
@@ -752,6 +757,7 @@ class MicroscopeFSM:
         elif (self._zero_lost and isinstance(pos1, (int, float)) and isinstance(pos_enc, (int, float))
               and abs(pos_enc - pos1) <= ZL_TOL_UM):
             self._zero_lost = False
+            record(self.plate, "zero_restored", calc_um=pos1, enc_um=pos_enc)
             log_event("microscope_fsm", "Ноль М1 восстановлен: энкодер и расчётная сошлись", "info",
                       {"enc": pos_enc, "calc": pos1})
 
@@ -786,6 +792,8 @@ class MicroscopeFSM:
         self._zero_react(pos1, pos_enc, target, mode, drop)
 
     def _zero_react(self, pos1, pos_enc, target, mode, drop):
+        record(self.plate, "zero_guard", reason="Сработала защита от ухода М1 в ноль",
+               calc_um=pos1, enc_um=pos_enc, target_um=target, mode=mode, drop_um=drop)
         self._zg_armed = False
         self._zg_hold = 0
         self._zg_hist.clear()
@@ -915,6 +923,7 @@ class MicroscopeFSM:
         """Авария (вызывается ПОД локом): стоп цикла + авто-цикла + аварийный стоп моторов.
         Сбрасывается оператором или после подтверждённого отвода М1. Видно в UI (label)."""
         self._fault = True
+        record(self.plate, "fault", reason="Авария автомата", message=msg)
         self._fault_msg = msg
         self.mode = 0
         self.sw0 = False
@@ -1545,6 +1554,11 @@ class MicroscopeFSM:
         self._zero_lost_check(pos1, pos_enc)
         self._overtravel_guard(pos1, pos_enc, pos1_ai)
         self._zero_guard(pos1, pos_enc)
+        record(self.plate, "fsm", sample_time=telem.get("_sample_time"), connected=connected,
+               mode=self.mode, stage=self.stage, sv=self.sv, target_um=self.m1_sp, manual=self.manual,
+               cyclic=self.sw0, inhibit=self.sw3, fault=self._fault, zero_lost=self._zero_lost,
+               autocal=self._cal_phase, redrive=self._redrive, in_range=self._in_range,
+               calc_um=pos1, enc_um=pos_enc, sensor_um=pos1_ai)
 
         with self._lock:
             self._zero_recovery_tick((pos1, telem.get("pos1_enc"), pos1_ai), telem.get("_sample_time"), connected)
@@ -1823,6 +1837,8 @@ class MicroscopeFSM:
                 if self.t1 > 2:                        # ждём 200мс, потом команда
                     self.cmd1 = CMD_SET_SP1
                     self._emit_cmd1 = True             # послать команду на плату один раз
+                    record(self.plate, "goto_intent", cause="target_change", mode=self.mode,
+                           target_um=self.m1_sp, previous_um=self.m1_sp_old)
                     self.t1 = 0
                     self.m1_sp_old = self.m1_sp
             if self.cmd1 > 0:

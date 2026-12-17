@@ -300,6 +300,7 @@ function renderMotionDock() {
   const learn = mdEl('mdFlowLearn');
   if (learn) {
     learn.hidden = all || ro || !!window.TRAINER || !bgTargets(cam).length;
+    paintFlowStatus(learn.hidden ? null : cam);
     learn.disabled = !cam?.enabled || MV.dirty || !MV.canLearnFlow;
     learn.title = !MV.online ? 'Нет связи с сервисом движения' : !MV.canLearnFlow ? 'Обновите сервис движения для обучения по фону'
       : MV.dirty ? 'Дождитесь сохранения настроек' : 'Автообучение Flow по неподвижному фону';

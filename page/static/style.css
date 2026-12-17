@@ -4889,6 +4889,21 @@ body.micro-rep-doc .micro-cmp-strips { grid-template-columns: repeat(6, 1fr); ga
   line-height: 16px;
 }
 #mdFlowLearn:not([hidden]) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; }
+#mdFlowLearn { position: relative; overflow: visible; }
+#mdFlowStatus {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0;
+  color: var(--accent); text-align: center; white-space: nowrap;
+  font: 600 13px/18px Arial, sans-serif;
+}
+html:is([data-theme="navy"],[data-theme="dark"]) #mdFlowStatus { color: #65caff; }
+#mdFlowLearn #mdFlowStatus.done { color: var(--success); }
+#mdFlowLearn #mdFlowStatus.bad { color: var(--danger); }
+.motion-dock__head:has(#mdFlowLearn:not([hidden]) #mdFlowStatus:not(:empty)) { padding-bottom: 22px; }
+.md-markcol:has(#mdFlowStatus:not(:empty)) .md-lead { margin-top: 22px; }
+@media (prefers-reduced-motion: no-preference) {
+  .motion-dock__head { transition: padding-bottom .16s ease; }
+  #mdFlowStatus { transition: color .15s ease; }
+}
 .md-flow-caption { font-size: 12px; line-height: 13px; font-weight: 600; }
 @media (max-width: 370px) {
   .md-markcol:has(#mdFlowLearn:not([hidden])) { grid-template-columns: 138px; }

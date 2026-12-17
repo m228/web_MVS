@@ -238,3 +238,94 @@ def test_auto_refresh_tabs(server, browser):
         assert not errors
     finally:
         ctx.close()
+
+
+def test_flow_background(browser, server):
+    """Закрытие окна не отменяет Motion, а смена камеры не переносит результат."""
+    page = browser.new_page(reduced_motion="reduce")
+    page.set_default_timeout(7000)
+    try:
+        # Используем настоящую панель без автостарта камер и опроса заводских сервисов.
+        page.route("**/auth.js*", lambda r: r.fulfill(body="", content_type="application/javascript"))
+        page.route("**/09-init.js*", lambda r: r.fulfill(body="", content_type="application/javascript"))
+        page.route("**/motion/snapshot?*", lambda r: r.fulfill(
+            content_type="image/svg+xml", headers={"X-Frame-W": "800", "X-Frame-H": "400"},
+            body='<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400"/>'))
+        page.goto(server + "/multi")
+        page.evaluate("""() => {
+          document.documentElement.dataset.role = 'kip';
+          const zones = [{id:'z', type:'motion', metric:'flow', on:4, off:2,
+            points:[[0,0],[90,0],[90,90],[0,90]]}];
+          MV.cfg = {cameras:['A','B'].map(id=>({id, enabled:true, zones:structuredClone(zones)}))};
+          MV.online = MV.canLearnFlow = MV.dockOpen = true;
+          window.selectCam = id => {
+            focusedSource = () => ({kind:'rtsp',serial:id,label:id});
+            renderMotionDock();
+          };
+          initMotionDock();
+          selectCam('A');
+          window.calls = [];
+          mdEdit = mutate => mutate();
+          mvJson = async (path, req) => {
+            calls.push([path, req.action]);
+            if (req.action === 'cancel') return {};
+            if (req.action === 'start') return {left:30,count:0};
+            if (!window.retried) {
+              window.retried = true;
+              return {error:'сервис движения не отвечает (timeout)'};
+            }
+            return {left:0,samples:[{id:'z',bg:Array(12).fill(.1),move:Array(12).fill(5)}]};
+          };
+        }""")
+
+        def start():
+            page.click("#mdFlowLearn")
+            page.wait_for_function("document.querySelector('.flow-stage svg').viewBox.baseVal.width === 800")
+            for x in (160, 230):
+                page.locator(".flow-stage svg").click(position={"x": x, "y": x // 2})
+            page.click("[data-start]")
+
+        start()
+        page.click("#flowDialog [data-close]")
+        page.wait_for_selector("#flowDialog", state="detached")
+        assert "30 с" == page.inner_text("#mdFlowStatus")
+        page.evaluate("selectCam('B')")
+        assert not page.inner_text("#mdFlowStatus")
+        page.wait_for_function("flowSessions.get('A')?.kind === 'done'")
+        assert not page.inner_text("#mdFlowStatus")
+        assert page.evaluate("calls.every(([p])=>p.endsWith('camera=A'))")
+        assert page.evaluate("calls.map(c=>c[1])") == ["start", "status", "status", "cancel"]
+        page.evaluate("selectCam('A')")
+        assert "Готово" in page.inner_text("#mdFlowStatus")
+        page.click("#mdFlowLearn")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#flowDialog", state="detached")
+        assert page.evaluate("mvCam('A').zones[0].on") == 4
+        page.click("#mdFlowLearn")
+        page.click("#flowDialog [data-apply]")
+        assert page.evaluate("mvCam('A').zones[0].on") != 4
+        assert page.evaluate("mvCam('B').zones[0].on") == 4
+        assert not page.inner_text("#mdFlowStatus")
+
+        page.wait_for_selector("#flowDialog", state="detached")
+        start()
+        page.click("#flowDialog [data-start]")
+        assert page.evaluate("calls.at(-1)[1]") == "cancel"
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#flowDialog", state="detached")
+        assert not page.inner_text("#mdFlowStatus")
+
+        page.evaluate("mvJson = async () => ({left:0, samples:[]})")
+        start()
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#flowDialog", state="detached")
+        assert "Повторить" in page.inner_text("#mdFlowStatus")
+        page.click("#mdFlowLearn")
+        assert page.is_hidden("#flowDialog [data-apply]")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#flowDialog", state="detached")
+        page.evaluate("mvCam('A').url = 'changed'; renderMotionDock()")
+        assert not page.inner_text("#mdFlowStatus")
+        assert page.evaluate("flowSessions.size") == 0
+    finally:
+        page.close()

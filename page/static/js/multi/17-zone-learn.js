@@ -163,11 +163,30 @@ function mdLearnTick(cam, res) {
 const bgTargets = cam => (cam?.zones || []).filter(z => z.enabled !== false && z.type === 'motion'
   && z.motion !== false && z.metric === 'flow' && !z.invert);
 
+// Запись ведёт Motion. Вкладка хранит диалог и результат отдельно для каждой камеры.
+const flowSessions = new Map();
+function paintFlowStatus(cam) {
+  const hint = mdEl('mdFlowStatus');
+  if (!hint) return;
+  const job = flowSessions.get(cam?.id);
+  if (job && !job.dialog.open && !job.valid()) { job.dispose(); return; }
+  const label = job?.label || '';
+  if (hint.textContent !== label) hint.textContent = label;
+  hint.className = job?.kind || '';
+}
+
 async function openFlowLearning() {
   const { cam } = mdCamera();
   const zones = bgTargets(cam);
   if (!MV.canLearnFlow || !cam?.enabled || !zones.length || mvReadOnly() || MV.dirty || mdEl('flowDialog')) return;
   const signature = c => JSON.stringify([c?.id, c?.url, c?.enabled, c?.frame_size, c?.frame_gap, c?.proc_fps, bgTargets(c)]);
+  const previous = flowSessions.get(cam.id);
+  if (previous?.valid()) {
+    document.body.appendChild(previous.dialog);
+    previous.dialog.showModal();
+    return;
+  }
+  previous?.dispose();
   const initial = signature(cam);
   const dlg = document.createElement('dialog');
   dlg.id = 'flowDialog';
@@ -203,25 +222,43 @@ async function openFlowLearning() {
   const shape = get('[data-shape]'), apply = get('[data-apply]'), results = get('[data-results]');
   const chosen = () => [...dlg.querySelectorAll('input:checked')].map(e => zones[+e.value]);
   const points = [], size = [];
-  let token = '', timer, proposal, url;
+  let token = '', timer, proposal, url, retryUntil;
   const request = (action, data={}) => mvJson('/api/motion/learn_flow?camera=' + encodeURIComponent(cam.id), {action, token, ...data});
   function stop() {
     clearTimeout(timer);
     if (token) request('cancel');
     token = '';
   }
-  const roleChanged = () => { if (mvReadOnly()) dlg.close(); };
+  const valid = () => !mvReadOnly() && signature(mvCam(cam.id)) === initial;
+  const job = {dialog: dlg, valid, dispose, label: '', kind: ''};
+  function status(label, kind = '') {
+    job.label = label;
+    job.kind = kind;
+    if (label) flowSessions.set(cam.id, job);
+    else if (flowSessions.get(cam.id) === job) flowSessions.delete(cam.id);
+    if (mdCamera().cam?.id === cam.id) paintFlowStatus(cam);
+  }
+  const roleChanged = () => { if (mvReadOnly()) dispose(); };
   window.addEventListener('mvs-role', roleChanged);
-  dlg.onclose = () => {
+  function dispose() {
     stop();
+    status('');
+    dlg.onclose = null;
+    if (dlg.open) dlg.close();
     window.removeEventListener('mvs-role', roleChanged);
     if (url) URL.revokeObjectURL(url);
     dlg.remove();
+  }
+  dlg.onclose = () => {
+    if (!job.label || !valid()) { dispose(); return; }
+    // Снять окно с экрана, сохранив кадр, выбор зон и текущий опрос.
+    dlg.remove();
+    dlg.inert = false;
+    delete dlg.dataset.closing;
   };
   function close() {
     if (!dlg.open || dlg.dataset.closing) return;
     dlg.dataset.closing = '1';
-    stop();
     dlg.inert = true;
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) dlg.close();
     else dlg.animate([{opacity:1},{opacity:0}],{duration:130}).finished.then(() => dlg.close());
@@ -235,6 +272,7 @@ async function openFlowLearning() {
     start.disabled = !token && (!mkContour(shape.value,points) || !chosen().length);
   }
   function draw() {
+    status('');
     controls();
     apply.hidden = true;
     results.replaceChildren();
@@ -283,11 +321,27 @@ async function openFlowLearning() {
     info.textContent = safe ? 'Проверьте пороги. Фон только оценивает шум. Подтвердите остановку при первой возможности.' :
       'Пороги не применены. Измените фон или выбор зон и повторите запись.';
     apply.hidden = !safe;
+    status(safe ? '✓ Готово' : '⚠ Повторить', safe ? 'done' : 'bad');
   }
   async function poll(id, action, data) {
     const r = await request(action,data);
-    if (token !== id || !dlg.open) return;
-    if (!r || r.error || r.detail || !current() || !Number.isFinite(r.left)) {
+    if (token !== id) return;
+    if (!valid()) {
+      if (!dlg.open) { dispose(); return; }
+      stop();
+      status('');
+      controls();
+      info.textContent = 'Настройки камеры изменились. Откройте обучение заново.';
+      return;
+    }
+    if ((r?.transportError || String(r?.error).startsWith('сервис движения не отвечает')) && Date.now() < retryUntil) {
+      status('Нет связи', 'bad');
+      info.textContent = 'Нет связи. Проверяю запись…';
+      timer = setTimeout(() => poll(id,'status'), 1500);
+      return;
+    }
+    if (!r || r.error || r.detail || !Number.isFinite(r.left)) {
+      status('⚠ Повторить', 'bad');
       stop();
       controls();
       info.textContent = r?.error || r?.detail || 'Камера или настройки изменились. Откройте обучение заново.';
@@ -296,7 +350,8 @@ async function openFlowLearning() {
       controls();
       show(r.samples);
     } else {
-      info.textContent = `Осталось ${Math.ceil(r.left)} с · замеров ${r.count}`;
+      status(`${Math.ceil(r.left)} с`);
+      info.textContent = `Осталось ${job.label} · замеров ${r.count}. Можно закрыть окно.`;
       timer = setTimeout(() => poll(id,'status'), 800);
     }
   }
@@ -306,10 +361,13 @@ async function openFlowLearning() {
     draw();
     token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
     controls();
+    retryUntil = Date.now() + (+get('[data-duration]').value + 30) * 1000;
+    status('Запуск…');
     poll(token,'start',{size, points:mkContour(shape.value,points), duration:+get('[data-duration]').value, zones:chosen().map(z=>z.id)});
   };
   apply.onclick = () => {
-    if (!current()) { apply.hidden = true; info.textContent = 'Настройки изменились. Повторите обучение.'; return; }
+    if (!current()) { status(''); apply.hidden = true; info.textContent = 'Настройки изменились. Повторите обучение.'; return; }
+    status('');
     const now = mdCamera().cam;
     mdEdit(() => {
       for (const {id,on,off} of proposal) Object.assign(now.zones.find(z=>z.id===id),{on,off});

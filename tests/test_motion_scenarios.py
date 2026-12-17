@@ -294,7 +294,9 @@ const ctx = {
   ggIs: () => false, lvGroup: () => null, mdSndGroup: () => null, saveView() {}, setCapLine() {}, drawAllMotionTiles() {}, shPairsOfCamera: () => [],
 };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
+for (const name of ['11-motion-dock.js', '17-zone-learn.js']) {
+  vm.runInContext(fs.readFileSync(require('path').join(process.argv[2], name), 'utf8'), ctx);
+}
 vm.runInContext('paintMotionDockLive = () => {}; mdBindPlc = () => {}; mdPaintLead = () => {}; mdPill = () => ["", ""];', ctx);
 const run = (code) => vm.runInContext(code, ctx);
 const out = {};
@@ -334,7 +336,7 @@ def panel(tmp_path_factory):
         pytest.skip("node не найден")
     script = tmp_path_factory.mktemp("panel") / "harness.js"
     script.write_text(HARNESS, encoding="utf-8")
-    r = subprocess.run([node, str(script), str(ROOT / "page" / "static" / "js" / "multi" / "11-motion-dock.js")],
+    r = subprocess.run([node, str(script), str(ROOT / "page" / "static" / "js" / "multi")],
                        capture_output=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)

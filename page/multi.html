@@ -175,7 +175,7 @@
             <button type="button" class="md-tab is-active" role="tab" data-md-tab="zones">Зоны · тренды</button>
             <button data-kip type="button" class="md-tab" role="tab" data-md-tab="plc">ПЛК · сценарии · группы</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="level" title="Уровень жидкости по YOLO-модели">Уровень</button>
-            <button type="button" class="md-tab" role="tab" data-md-tab="juice" title="Мутность по цвету в размеченных зонах, от 0 до 100">Цветомер</button>
+            <button type="button" class="md-tab" role="tab" data-md-tab="juice" title="Стаканы и цвет сахара по сетке">Цветомер</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="shafts" title="Скорости и разности четырёх валов: НЛВ, НПВ, ВЛВ, ВПВ">Валы</button>
             <button type="button" class="md-tab" role="tab" data-md-tab="cams">Камеры</button>
             <button data-kip type="button" class="md-tab" role="tab" data-md-tab="config" title="Настройки мультипросмотра: посмотреть, сохранить в файл, загрузить">Конфиг</button>
@@ -514,12 +514,21 @@
         <div class="mk-side">
           <div class="mk-seg" id="mmTabs" role="tablist" aria-label="Что размечаем">
             <button type="button" class="is-active" data-mm-kind="zone" title="Окно на кадре: наличие, цвет, движение — в любом сочетании">Зона</button>
-            <button type="button" data-mm-kind="juice" title="Мутность от 0 до 100 по цвету внутри каждой круглой зоны">Цветомер</button>
+            <button type="button" data-mm-kind="juice" title="Стаканы по кругам или сахар по сетке">Цветомер</button>
             <button type="button" data-mm-kind="rods" title="Два вала с цветовыми метками: углы красного конца и рассинхрон">Валы</button>
             <button type="button" data-mm-kind="gauge" title="Уровень: столбик, стрелка у линейки или два мерных стекла">Уровень</button>
           </div>
 
+          <div class="mk-seg" id="mmJuiceMode" hidden>
+            <button type="button" data-jmode="cups">Стаканы</button>
+            <button type="button" data-jmode="sugar">Сахар</button>
+          </div>
           <div id="mmZone">
+            <div id="mmSugar" hidden>
+              <div class="mk-row"><span>Сетка</span><input id="mmSugarCols" type="number" min="2" max="40" value="5"> × <input id="mmSugarRows" type="number" min="2" max="40" value="3"></div>
+              <div class="mk-row"><span>Жёлтый от b*</span><input id="mmYellow" type="number" min="1" max="50" step="0.5" value="5"></div>
+              <p class="net-hint">Обведите лоток без бортов. Когда он пуст, нажмите «Сейчас пусто». После сдвига камеры снимите образец заново.</p>
+            </div>
             <div class="mk-presets" id="mmPresets"></div>
             <div class="mk-h">Что считать <em>можно несколько</em></div>
             <div class="mk-tiles">

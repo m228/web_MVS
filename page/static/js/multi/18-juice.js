@@ -185,14 +185,39 @@ function jcCamHtml(cam, all) {
     </div>` + zs.map((z) => jcRowHtml(cam, z)).join('');
 }
 
+function jcSugarHtml(cam, z) {
+  const key = escapeHtml(cam.id + '-' + z.id);
+  return `<section class="jc-sugar"><b>${escapeHtml(cam.name)} · ${escapeHtml(z.name)}</b>
+    <div id="sugar-${key}">Ожидаю кадр</div>
+    <small>Зелёный — сахар · оранжевый — жёлтые участки от b* ${z.sugar.yellow}. Шкала 0–100 условная.</small></section>`;
+}
+
+function jcSugarLive(cam, res) {
+  for (const z of cam.zones || []) {
+    if (!z.sugar) continue;
+    const box = mdEl('sugar-' + cam.id + '-' + z.id);
+    if (!box) continue;
+    const zone = res?.zones?.find(q => q.id === z.id);
+    const v = zone?.sugar;
+    if (!v) { box.textContent = z.enabled ? 'Нет замера' : 'Зона выключена'; continue; }
+    const grid = Array.from(v.cells, k => `<i class="sg-${k}"></i>`).join('');
+    const score = v.score == null ? 'Нет общего замера' : `Цветность ${v.score} / 100 · b* ${v.b}`;
+    const html = `<div class="sg-grid" style="grid-template-columns:repeat(${v.cols},1fr)">${grid}</div>
+      <strong>${score}</strong><br>Заполнение ${v.fill} %<br>Жёлтые участки ${v.yellow == null ? '—' : v.yellow + ' %'} · ячеек ${v.spots}
+      ${zone.empty_warn ? '<br>' + escapeHtml(zone.empty_warn) : ''}`;
+    if (box._last !== html || !box.children.length) { box.innerHTML = html; box._last = html; }
+  }
+}
+
 function jcTabHtml(mode, cam) {
   if (mode !== 'all' && !(cam && cam.enabled)) return '<p class="net-hint">Включите КЗ переключателем справа сверху — для этой камеры появятся зоны.</p>';
+  const sugar = mdShownCams().map(c => (c.zones || []).filter(z => z.sugar).map(z => jcSugarHtml(c,z)).join('')).join('');
   const cams = mdShownCams().filter((c) => jcZones(c).length);
-  if (!cams.length) {
-    return '<p class="net-hint">Участков нет. Выберите камеру, откройте разметку и выберите «Цветомер». Отметьте центр каждого участка. ' +
+  if (!cams.length && !sugar) {
+    return '<p class="net-hint">Для сахара выберите «Разметить → Цветомер → Сахар». Для стаканов выберите камеру, откройте разметку и выберите «Цветомер». Отметьте центр каждого участка. ' +
       'Дальше: поместите чистый образец в зону и нажмите каплю («чистый») у участка или «все» в шапке, потом на мутном — полукаплю («грязный»).</p>';
   }
-  return `<div class="md-zones jc-zones">${cams.map((c) => jcCamHtml(c, mode === 'all')).join('')}</div>`;
+  return `<div class="md-zones jc-zones">${sugar}${cams.map((c) => jcCamHtml(c, mode === 'all')).join('')}</div>`;
 }
 
 // ---- калибровка: цвет за последние секунды с сервиса → эталон в конфиге ----
@@ -468,6 +493,7 @@ function jcPaintLive() {
   mdShownCams().forEach((c) => {
     const res = (MV.states[c.id] || {}).result;
     const alive = !!(res && res.alive && !res.corrupt);
+    jcSugarLive(c, alive ? res : null);
     const sr = JC.stats[c.id];
     jcZones(c).forEach((zc) => {
       const k = c.id + '-' + zc.id;

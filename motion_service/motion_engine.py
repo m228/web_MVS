@@ -393,6 +393,13 @@ def _norm_zone(z: dict, cam_id: str) -> dict:
     if not motion and fill["fill_metric"] == "off" and not color:
         raise ValueError("%s: движение выключено — выберите признак яркости (fill_metric) или цвет" % where)
     empty = _empty_cfg(z.get("empty"), where)
+    sugar = z.get("sugar")
+    if sugar is not None:
+        if not isinstance(sugar, dict) or fill["fill_metric"] != "empty" or not empty:
+            raise ValueError(where + ": для сахара нужен образец пустого лотка")
+        sugar = {"cols": _num(sugar.get("cols", 5), where + ".sugar.cols", 2, 40, True),
+                 "rows": _num(sugar.get("rows", 3), where + ".sugar.rows", 2, 40, True),
+                 "yellow": _num(sugar.get("yellow", 5), where + ".sugar.yellow", 1, 50)}
     return {
         "id": zid,
         "name": str(z.get("name") or zid),
@@ -414,6 +421,7 @@ def _norm_zone(z: dict, cam_id: str) -> dict:
         **fill,
         **color,
         **({"empty": empty} if empty else {}),
+        **({"sugar": sugar} if sugar else {}),
         **_shape_cfg(z),
     }
 
@@ -1308,6 +1316,7 @@ class ZoneRT:
         self.ring = self._build_ring(pts, W, H) if self.fill_metric in ("rel", "empty") else None
         self.rough = self.empty = 0.0
         self.ring_now: Optional[float] = None   # яркость области вокруг окна на последнем кадре
+        self.sugar = None
         self.watch = motion_color.EmptyWatch() if self.fill_metric == "empty" and zcfg.get("empty") else None
         self._ir: Optional[bool] = None
         self._ir_t = -1e9
@@ -1341,11 +1350,14 @@ class ZoneRT:
         self.tex = self.lum = self.rel = 0.0
         self.rough = self.empty = 0.0
         self.fill = None
+        self.sugar = None
         if self.color:
             self.color.reset()
 
     def step_color(self, frame: Optional[np.ndarray], bit: int) -> int:
         """Цвет окна по цветному кадру → бит зоны: у окна «только цвет» это бит цвета, у остальных бит не меняется. Звать после step()."""
+        if self.cfg.get("sugar"):
+            self.sugar = motion_color.sugar_grid(frame, self.bbox, self.mask, self.cfg)
         if not self.color:
             return bit
         cbit = self.color.step(frame, self.fill if self.fill_metric != "off" else None)
@@ -3273,6 +3285,7 @@ class CameraEngine:
                 "rel": round(z.rel, 3) if z else 0.0,
                 **({alt: round(getattr(z, alt), 3) if z else 0.0} if alt else {}),
                 **({"empty_warn": z.watch.warn} if alive and z and z.watch and z.watch.warn else {}),
+                **({"sugar": z.sugar} if alive and z and z.sugar else {}),
                 "fill": fill, "state": state}
 
     def compute_writes(self, state: dict) -> list:

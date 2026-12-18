@@ -275,7 +275,7 @@ function renderMotionDock() {
   const has = {
     export: !all && !!source,
     level: mine.some((c) => !!lvGroup(c) || c.zones.some((z) => z.type === 'level')),
-    juice: mine.some((c) => c.zones.some((z) => z.type === 'clarity')),
+    juice: mine.some((c) => c.zones.some((z) => z.type === 'clarity' || z.sugar)),
     shafts: mine.some((c) => c.zones.some((z) => z.type === 'cycle') || (c.groups || []).some((g) => g.type === 'mirror')),
   };
   dock.querySelectorAll('[data-md-tab]').forEach((b) => { if (b.dataset.mdTab in has) b.hidden = !has[b.dataset.mdTab]; });
@@ -526,7 +526,7 @@ function mdZoneCardHtml(cam, z, i) {
         ${mdLearnHtml(cam, z, a)}
         <div class="md-zstat" id="md-st-${k}" title="Значения диффа и потока по зоне: сейчас, среднее, минимум и максимум за выбранный период (только кадры в норме). Жирным — метрика, по которой решает зона."></div>` : '';
   const fillBody = fm ? `
-        <div class="md-zone__row"><span class="md-lbl">признак</span><select ${a} data-f="fmetric">${mdSel(MD_FILL_METRICS, z.fill_metric)}</select></div>
+        <div class="md-zone__row"><span class="md-lbl">признак</span><select ${a} data-f="fmetric" ${z.sugar ? 'disabled' : ''}>${mdSel(MD_FILL_METRICS, z.fill_metric)}</select></div>
         <div class="md-zone__row"><span class="md-lbl">порог</span>${fillArrows(mdNum(a + ' data-f="fllon"', z.fill_on || 0, 'step="0.01" min="0" title="Верхний порог яркости. 0 — пороги не заданы, только измерение"'), mdNum(a + ' data-f="flloff"', z.fill_off || 0, 'step="0.01" min="0" title="Нижний порог яркости"'))}
           <label class="md-lbl" title="Перевернуть решение: есть, когда значение НИЖЕ нижнего порога (нет — когда выше верхнего). Включайте, если материал в этом окне темнее, чем пустое место. «Обучить» ставит галочку само."><input type="checkbox" ${a} data-f="finvert"${z.fill_invert ? ' checked' : ''} /> инверсия</label></div>
         ${mdBrightHtml(cam, z, a)}
@@ -552,7 +552,7 @@ function mdZoneCardHtml(cam, z, i) {
         <label class="md-zone__row"><span class="md-lbl">Зона</span><input type="text" ${a} data-f="name" value="${escapeHtml(z.name)}" title="${escapeHtml(z.id)}" /></label>
         <div class="md-zr__sw">
           ${sw('motion', 'Движение', mot, mot && !fm && !z.color, 'Считать движение в зоне')}
-          ${sw('fillon', 'Наличие', fm, fm && !mot && !z.color, 'Есть ли в окне материал')}
+          ${sw('fillon', 'Наличие', fm, !!z.sugar || (fm && !mot && !z.color), 'Есть ли в окне материал')}
           ${mdSndSwitch(cam, `data-md="snd" data-cam="${escapeHtml(cam.id)}"`)}
         </div>
         <div class="md-zr__del"><button type="button" class="btn-secondary md-x" ${a} data-f="del" title="Удалить зону">удалить окно</button></div>
@@ -1003,6 +1003,7 @@ function mdOnZone(t, cam) {
       : 'Сервис движения старый: зона без движения требует motion 3.0.46 или новее. Обновите программу и попробуйте ещё раз.');
     return;
   }
+  if (z.sugar && (f === 'fillon' || f === 'fmetric')) return;
   if (f === 'fillon' && !t.checked && z.fill_on > 0 && !confirm('Выключить «Наличие» у зоны «' + z.name + '»? Заданные пороги сотрутся.')) { t.checked = true; return; }
   mdEdit(() => {
     if (f === 'radius') z.radius = Math.max(20, parseFloat(t.value) || 20);

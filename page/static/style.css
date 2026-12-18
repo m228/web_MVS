@@ -5771,3 +5771,15 @@ html:is([data-theme="navy"],[data-theme="dark"]) #mdFlowStatus { color: #65caff;
 #flowDialog .flow-choice { min-height:24px; padding:0; margin:0; }
 #flowDialog .flow-choice input { height:16px; width:16px; min-height:0; margin:0; }
 #flowDialog [data-info] { line-height:1.45; }
+
+#mmZone.is-sugar > :is(#mmPresets,.mk-h,.mk-tiles:not(.mk-tiles--4),.mk-seg),
+#mmZone.is-sugar :is(#mmSignRow,#mmSignHelp,#mmSetPresence > b) { display:none !important; }
+#mmJuiceMode button { transition:background-color .15s,color .15s; }
+.jc-sugar { padding:12px; border:1px solid var(--border); border-radius:12px; }
+.jc-sugar > div { margin:10px 0; display:flow-root; line-height:1.55; }
+.jc-sugar small { color:var(--muted); }
+.sg-grid { display:grid; gap:1px; width:30%; max-width:135px; float:left; margin-right:12px; }
+.sg-grid i { background:#687888; aspect-ratio:1; border-radius:2px; }
+.sg-grid .sg-1 { background:#31c893; }
+.sg-grid .sg-2 { background:#ffac35; }
+@media (prefers-reduced-motion:reduce) { #mmJuiceMode button { transition:none; } }

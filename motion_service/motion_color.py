@@ -200,3 +200,50 @@ def empty_diff(cur: np.ndarray, mask: np.ndarray, empty: Optional[dict], ring: O
     if ring and empty.get("ring"):
         gain = min(2.5, max(0.4, float(empty["ring"]) / max(1.0, ring)))
     return float(np.abs(small_patch(cur) * gain - ref)[small_mask(mask)].mean())
+
+
+def sugar_grid(frame, bbox, mask, cfg):
+    """Fixed camera. Compare with the 32×32 empty tray before measuring surface b*."""
+    if frame is None or frame.ndim != 3 or not cfg.get("empty"):
+        return None
+    x, y, w, h = bbox
+    grid = cfg["sugar"]
+    cols, rows = grid["cols"], grid["rows"]
+    if w < cols * 3 or h < rows * 3:
+        return None
+    size = (cols * 8, rows * 8)
+    crop = cv2.resize(frame[y:y+h, x:x+w], size, interpolation=cv2.INTER_AREA)
+    area = cv2.resize(mask.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
+    ref = np.asarray(cfg["empty"]["g"], np.float32).reshape(EMPTY_N, EMPTY_N)
+    delta = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) - cv2.resize(ref, size)
+    lab = cv2.cvtColor(crop.astype(np.float32) / 255, cv2.COLOR_BGR2Lab)
+    light, b = lab[:, :, 0], lab[:, :, 2]
+    # Yellow clumps can be darker than the metal. Keep them separately.
+    yellow = b >= grid["yellow"]
+    usable = area & (light > 42) & (light < 98)
+    white = usable & (delta > 23) & (light > 61) & (b > -1.8)
+    # Remove isolated reflections without smoothing away small yellow patches.
+    white = cv2.medianBlur(white.astype(np.uint8), 3) > 0
+    product = usable & (white | ((b >= 5) & (np.abs(delta) > 10)))
+
+    def cells(a):
+        return a.reshape(rows, 8, cols, 8).transpose(0, 2, 1, 3).reshape(-1, 64)
+
+    count = cells(product).sum(axis=1)
+    hot = cells(product & yellow).sum(axis=1)
+    total = cells(area).sum(axis=1)
+    accepted = (total >= 16) & (count >= total * .45)
+    spots = (hot >= 6) & (hot >= count * .25)
+    values = np.sort(cells(np.where(product, b, np.inf)), axis=1)
+    idx = np.arange(len(count))
+    med = (values[idx, count // 2] + values[idx, np.maximum(count - 1, 0) // 2]) / 2
+    valid = accepted.sum() >= max(1, np.ceil((total >= 16).sum() * .5))
+    avg = float(np.median(med[accepted])) if valid else None
+    # Provisional camera scale: white b*=1, yellow clumps b*=9. Not ICUMSA.
+    return dict(cols=cols, rows=rows,
+                cells="".join(np.where(spots, "2", np.where(accepted, "1", "0"))),
+                b=round(avg, 1) if valid else None,
+                score=round(min(100., max(0., (avg - 1) * 12.5)), 1) if valid else None,
+                fill=round(100 * int(count.sum()) / max(1, int(total.sum())), 1),
+                yellow=round(100 * int(hot.sum()) / int(count.sum()), 1) if count.sum() >= 16 else None,
+                spots=int(spots.sum()))

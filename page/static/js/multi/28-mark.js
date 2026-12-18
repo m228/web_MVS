@@ -112,7 +112,7 @@ function openMarkModal(kind, opts) {                      // opts: { camera, rep
 function mdMarkSetKind(kind) {
   const m = MD.mark;
   const rods = kind === 'rods', glass = kind === 'glass', juice = kind === 'juice', gauge = kind === 'gauge', zone = kind === 'zone';
-  Object.assign(m, { kind, offCells: new Set(), pts: [], cursor: null, closed: false, rods, glass, juice, gauge, ruler: null, polys: [], edit: null, drag: null, pip: false,   // тот же объект: загрузка кадра держит на него ссылку
+  Object.assign(m, { kind, sugar: false, offCells: new Set(), pts: [], cursor: null, closed: false, rods, glass, juice, gauge, ruler: null, polys: [], edit: null, drag: null, pip: false,   // тот же объект: загрузка кадра держит на него ссылку
     mm: new Set(['motion']), shape: 'poly', area: 'whole', sign: 'empty', empty: null, samples: [], tol: 12, radiusTouched: false, preset: null, note: '',
     live: null, liveAgain: false, moved: false, outs: {}, plcSig: null });
   if (gauge) ggMarkReset(m, m.opts);
@@ -147,6 +147,7 @@ function mkHint(m) {
   if (m.pip) return 'Пипетка: кликните по нужному цвету на кадре.';
   if (m.gauge) return ggMarkHint(m);
   if (m.edit) return MK_EDIT_HINT;
+  if (m.sugar && m.closed) return 'Проверьте сетку. Для нового контура запомните пустой лоток.';
   if (m.juice) return 'Кликайте по центру каждого участка по порядку. ПКМ — убрать последнюю точку. Радиус кружка — ползунком слева (кружок должен лежать целиком внутри измеряемой области). Enter — готово.';
   if (m.rods) return 'Кликните по оси левого вала (красная точка в центре палки), затем по оси правого. ПКМ — убрать точку. Радиус окружности — ползунком слева (она должна доставать до концов палки). Enter — готово.';
   if (m.glass) return m.polys.length ? 'Нижнее готово. Теперь обведите ВЕРХНЕЕ стекло (жёлтое) или нажмите «Готово», если стекло одно.'
@@ -159,6 +160,9 @@ function mkHint(m) {
 function mkMissing(m) {
   if (!m.mm.size) return 'выберите, что считать';
   if (!mkContour(m.shape, m.pts) || !m.closed) return 'обведите окно на кадре';
+  if (m.sugar && ['mmSugarCols', 'mmSugarRows', 'mmYellow'].some(id => !mdEl(id).value || !mdEl(id).validity.valid))
+    return 'задайте сетку 2–40 и порог 1–50';
+  if (m.sugar && !mkCurEmpty(m, mvCam(m.cam))) return 'запомните пустой лоток';
   if (m.mm.has('color') && !m.samples.length) return 'возьмите цвет пипеткой';
   return '';
 }
@@ -175,14 +179,21 @@ function mkResultText(m) {
 
 function mkListHtml(cam, m) {
   const icon = { cycle: 'вал', clarity: 'участок', gate: 'уровень', tube: 'уровень', level: 'стекло', belt: 'клетки' };
-  return ((cam && cam.zones) || []).map((z) => `<button type="button" class="mk-zone${m.edit === z.id ? ' is-on' : ''}" data-mm-edit="${escapeHtml(z.id)}" title="Править на кадре">${escapeHtml(z.name)}<i>${icon[z.type] || 'зона'}</i></button>`).join('') || '<span class="net-hint">пока ничего</span>';
+  return ((cam && cam.zones) || []).map((z) => `<button type="button" class="mk-zone${m.edit === z.id ? ' is-on' : ''}" data-mm-edit="${escapeHtml(z.id)}" title="Править на кадре">${escapeHtml(z.name)}<i>${z.sugar ? 'сетка' : icon[z.type] || 'зона'}</i></button>`).join('') || '<span class="net-hint">пока ничего</span>';
 }
 
 function mdMarkUi() {
   const m = MD.mark;
   if (!m) return;
   const cam = mvCam(m.cam), zone = m.kind === 'zone', level = m.gauge || m.glass;
-  const tab = level ? 'gauge' : m.kind;
+  mdEl('mmJuiceMode').hidden = !(m.juice || m.sugar);
+  document.querySelectorAll('[data-jmode]').forEach(b => {
+    b.classList.toggle('on', (b.dataset.jmode === 'sugar') === m.sugar);
+    b.disabled = !!m.edit;
+  });
+  mdEl('mmSugar').hidden = !m.sugar;
+  mdEl('mmZone').classList.toggle('is-sugar', m.sugar);
+  const tab = m.sugar ? 'juice' : level ? 'gauge' : m.kind;
   document.querySelectorAll('#mmTabs [data-mm-kind]').forEach((b) => { b.classList.toggle('is-active', b.dataset.mmKind === tab); b.disabled = !!m.edit && b.dataset.mmKind !== tab; });
   mdEl('mmTitle').textContent = m.edit ? 'Правка' : 'Разметка';
   mdEl('mmZone').hidden = !zone;
@@ -196,7 +207,7 @@ function mdMarkUi() {
     mdEl('mmBelt').hidden = m.area !== 'cells';
     const whole = m.area === 'whole';
     mdEl('mmSetPresence').hidden = !m.mm.has('presence');
-    mdEl('mmSignRow').hidden = !whole;
+    mdEl('mmSignRow').hidden = !whole || m.sugar;
     mdEl('mmSign').value = m.sign;
     mdEl('mmEmptyRow').hidden = !whole || m.sign !== 'empty';
     const old = mkOld(m, cam), snap = mkCurEmpty(m, cam);
@@ -211,9 +222,10 @@ function mdMarkUi() {
     mdEl('mmPip').disabled = m.samples.length >= 6;
     mdEl('mmTol').value = m.tol; mdEl('mmTolV').textContent = m.tol;
     mdEl('mmSetMotion').hidden = !m.mm.has('motion') || !whole;
-    mdEl('mmResult').innerHTML = mkResultText(m);
+    mdEl('mmResult').innerHTML = m.sugar ? 'Цветность · жёлтые участки · заполнение' : mkResultText(m);
   } else {
     mdEl('mmGauge').hidden = !level;
+    mdEl('mmGShape').hidden = mdEl('mmDirBox').hidden = !level;
     if (level) {
       const gk = m.glass ? 'glass' : m.gk;
       mdEl('mmGauge').querySelectorAll('[data-ggk]').forEach((b) => { b.classList.toggle('on', b.dataset.ggk === gk); b.disabled = (!!m.replace || !!m.edit) && b.dataset.ggk !== gk; });
@@ -227,11 +239,13 @@ function mdMarkUi() {
       .map((t) => `<span class="mk-chip">${t}</span>`).join('');
   }
   mdEl('mmList').innerHTML = mkListHtml(cam, m);
+  mdEl('mmResult').previousElementSibling.textContent = m.sugar ? 'В цветомере' : 'В ПЛК и тренды:';
   mkPlcUi(m, cam);
+  if (m.sugar) mdEl('mmPlcBox').hidden = true;
   mdEl('mmDel').hidden = !m.edit;
   // подвал
   const ok = mdEl('mmOk'), close = mdEl('mmClose'), undo = mdEl('mmUndo');
-  mdEl('mmCopy').hidden = !m.edit || m.glass;
+  mdEl('mmCopy').hidden = !m.edit || m.glass || m.sugar;
   close.textContent = 'Замкнуть (Enter)';
   if (m.edit) {
     close.hidden = true; ok.hidden = false; ok.textContent = 'Сохранить'; undo.disabled = !(zone && m.shape === 'poly' && !m.closed && m.pts.length);
@@ -471,6 +485,23 @@ function mdPaintMark(g, u) {
   const full = mkContour(m.shape, work);
   if (full) {
     const pts = full.map(scr);
+    if (m.sugar) {
+      const {cols, rows} = mkSugarSettings();
+      const [a, b] = mkBox(pts);
+      g.save(); mkPath(g, pts, true); g.clip();
+      const res = cam && MV.states[cam.id]?.result;
+      const live = m.edit && !m.moved && !m.empty && res?.alive && !res.corrupt &&
+        res.zones?.find(z => z.id === m.edit)?.sugar;
+      g.lineWidth = u;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const w = (b[0]-a[0])/cols, h = (b[1]-a[1])/rows;
+        const cell = live && live.cols === cols && live.rows === rows && live.cells[r*cols+c];
+        g.strokeStyle = cell === '2' ? '#ff9900' : cell === '0' ? '#788896' : '#00e5b0';
+        if (cell === '2') { g.fillStyle = '#ff990055'; g.fillRect(a[0]+c*w, a[1]+r*h, w, h); }
+        g.strokeRect(a[0]+c*w, a[1]+r*h, w, h);
+      }
+      g.restore();
+    }
     if (m.area === 'cells') {
       const [a, b] = mkBox(pts);
       const quad = m.shape === 'quad' || m.shape === 'rect' ? pts : mkRectPts(a, b);
@@ -701,13 +732,14 @@ async function mkPick(p) {
 
 async function mkTakeEmpty() {
   const m = MD.mark, poly = mkContour(m.shape, m.pts);
+  const current = () => MD.mark === m && m.closed && JSON.stringify(poly) === JSON.stringify(mkContour(m.shape, m.pts));
   if (!poly) return;
   m.force = true;
   await mdLoadMarkFrame();                       // показать то, что сейчас будем запоминать
-  if (MD.mark !== m || !confirm('Сейчас в окне ПУСТО? Программа запомнит этот вид и всё заметно отличающееся будет считать наличием.')) return;
+  if (!current() || !confirm('Сейчас в окне ПУСТО? Программа запомнит этот вид и всё заметно отличающееся будет считать наличием.')) return;
   m.note = '';
   const r = await mkSample(poly, 'empty');
-  if (r && r.empty) { m.empty = r; mdMarkUi(); }
+  if (current() && r && r.empty) { m.empty = r; mdMarkUi(); }
 }
 
 // ---------- правка готовой зоны ----------
@@ -738,6 +770,7 @@ function mkEdit(id) {
     if (z.color) mm.add('color');
     Object.assign(m, { shape, area: belt ? 'cells' : 'whole', mm, pts: mkHandles(shape, poly), closed: true, moved: false,
       sign: z.fill_metric && z.fill_metric !== 'off' ? z.fill_metric : 'empty', samples: z.color ? mkClone(z.color.samples || []) : [], tol: z.color ? z.color.tol : 12 });
+    if (z.sugar) mkSetSugar(m, z.sugar);
     m.orig = JSON.stringify(m.pts);
     mdEl('mmName').value = z.name;
     mdEl('mmType').value = z.type === 'presence' ? 'presence' : 'motion';
@@ -752,7 +785,7 @@ const mkFreeId = (cam, pre) => { let n = 1; while (cam.zones.some((z) => z.id ==
 // копия зоны: те же настройки, чуть в стороне, без адресов ПЛК — и сразу на правку
 function mkCopy() {
   const m = MD.mark, cam = mvCam(m.cam), z = cam && cam.zones.find((q) => q.id === m.edit);
-  if (!z) return;
+  if (!z || z.sugar) return;
   const c = mkClone(z);
   c.id = mkFreeId(cam, { cycle: 'rod', clarity: 'j', belt: 'belt', gate: 'gate', tube: 'tube' }[z.type] || 'z');
   c.name = (z.name + ' (копия)').slice(0, 80);
@@ -787,6 +820,7 @@ function mkBuild(m, cam) {
     on: MD_THR[metric][0], off: MD_THR[metric][1], invert: type === 'presence', smooth: 5, frames_to_on: 3, frames_to_off: 4, blur: 5, flicker_comp: true, out: null }, color);
   z.fill_metric = P ? m.sign : 'off';
   if (P) Object.assign(z, mkFillDefaults(m));
+  if (m.sugar) z.sugar = mkSugarSettings();
   return z;
 }
 
@@ -797,10 +831,23 @@ function mkFillDefaults(m) {
     empty && m.empty ? { empty: m.empty.empty } : {});
 }
 
+function mkSetSugar(m, cfg) {
+  m.sugar = true;
+  mdEl('mmSugarCols').value = cfg.cols;
+  mdEl('mmSugarRows').value = cfg.rows;
+  mdEl('mmYellow').value = cfg.yellow;
+}
+
+function mkSugarSettings() {
+  return {cols: mkInt('mmSugarCols', 5), rows: mkInt('mmSugarRows', 3),
+    yellow: Math.max(1, Math.min(50, Number(mdEl('mmYellow').value) || 5))};
+}
+
 function mkSaveZone(m, cam) {
   if (mkMissing(m)) return;
   const name = mdEl('mmName').value.trim();
   const next = mkBuild(m, cam);
+  if (m.sugar) { MD.tab = 'juice'; MD.key = ''; }
   if (!cam.frame_size) cam.frame_size = mkFrame(m);
   const old = m.edit && cam.zones.find((z) => z.id === m.edit);
   mkApplyOuts(m, next, [next.color ? 'color_out' : '', next.type === 'belt' ? 'out' : ''].filter(Boolean));
@@ -835,6 +882,7 @@ function mkSaveZone(m, cam) {
       return;
     }
     old.name = keep.name;
+    if (next.sugar) old.sugar = next.sugar;
     old.shape = m.shape;
     if (moved) { old.points = next.points; if (isBelt) { if (next.outline) old.outline = next.outline; else delete old.outline; old.off_cells = []; old.base = {}; } }
     if (isBelt) {
@@ -939,7 +987,21 @@ function mkInit() {
     const m = MD.mark, b = e.target.closest('button');
     if (!m || !b || b.disabled) return;
     const d = b.dataset;
-    if (d.mmKind) { if (m.edit || (d.mmKind === 'gauge' ? !(m.gauge || m.glass) : m.kind !== d.mmKind)) { m.edit = null; mdMarkSetKind(d.mmKind); } }
+    if (d.jmode) {
+      if (m.edit || (d.jmode === 'sugar') === m.sugar) return;
+      if (d.jmode === 'cups') { mdMarkSetKind('juice'); return; }
+      mdMarkSetKind('zone');
+      mkSetSugar(m, {cols: 5, rows: 3, yellow: 5});
+      m.mm = new Set(['presence']); m.shape = 'rect';
+      mdEl('mmName').value = 'Сахар';
+      mdMarkUi();
+      return;
+    }
+    if (d.mmKind) {
+      if (m.sugar && d.mmKind === 'juice') return;
+      if (m.sugar && d.mmKind === 'zone') { mdMarkSetKind('zone'); return; }
+      if (m.edit || (d.mmKind === 'gauge' ? !(m.gauge || m.glass) : m.kind !== d.mmKind)) { m.edit = null; mdMarkSetKind(d.mmKind); }
+    }
     else if (d.mmPreset) mkPreset(d.mmPreset);
     else if (d.mmM) { if (m.mm.has(d.mmM)) m.mm.delete(d.mmM); else m.mm.add(d.mmM); m.pip = false; mdMarkUi(); }
     else if (d.mmShape) { if (m.shape !== d.mmShape) { Object.assign(m, { shape: d.mmShape, pts: [], closed: false, empty: null, moved: true }); mdMarkUi(); } }
@@ -967,6 +1029,9 @@ function mkInit() {
     mdDrawMark();
   });
   mdEl('mmDir').addEventListener('change', (e) => { const m = MD.mark; if (!m) return; m.dir = e.target.value; m.dirTouched = true; e.target.blur(); mdMarkUi(); });
+  ['mmSugarCols', 'mmSugarRows', 'mmYellow'].forEach(id => mdEl(id).addEventListener('input', () => {
+    if (MD.mark?.sugar) mdMarkUi();
+  }));
   ['mmBeltCols', 'mmBeltRows'].forEach((id) => mdEl(id).addEventListener('input', () => { if (MD.mark) MD.mark.offCells.clear(); mdDrawMark(); }));
   mdEl('mmUndo').addEventListener('click', mdMarkUndo);
   mdEl('mmCancel').addEventListener('click', closeMarkModal);

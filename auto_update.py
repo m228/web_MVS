@@ -7,14 +7,13 @@ HOLD_S секунд подряд: за warn_s секунд до запуска u
 Решает сервер, а не страница, поэтому работает и без открытых вкладок.
 
 Версии компонентов (v3.0): у релиза есть манифест components.json — у приложения и каждого сервиса своя версия, обновляется только то,
-что новее установленного. Изменился лишь сервис — приложение (камеры) не перезапускается; сервис ждёт своё окно (motion — днём
-service_from…service_to, по умолчанию 08–10; cv/video/level при микроскопе — окно «варки нет»). Выдержка: релиз ставится, когда ему
+что новее установленного. Изменился лишь сервис — приложение (камеры) не перезапускается; все компоненты обновляются с 08:00 до 22:00.
+При активном микроскопе приложение и CV/Video/Level дополнительно ждут окончания варки. Выдержка: релиз ставится, когда ему
 не меньше soak_h часов (по умолчанию 2; вышел новый — отсчёт заново), метка [urgent] в тексте релиза выдержку пропускает.
 
 Защиты: только собранный exe; «Отмена» гасит перезапуск до следующего захода в окно; на версию не больше MAX_ATTEMPTS автозапусков
 (откат обновления не должен гонять завод по кругу); сбой связи — пауза растёт до 60 минут, в журнал не чаще раза в час.
-Клиенты без микроскопа (камеры, мульти): окно — по часам, window_from…window_to по местному времени (по умолчанию 08:00–20:00: днём кто-то рядом, ночью не нужно), пока
-не идёт проверка модели; плашка «10 с · Отмена» и защиты те же. Микроскопные клиенты без связи с ПЛК окна не имеют (только кнопка).
+Ручной запуск доступен в любое время. Микроскопные клиенты без связи с ПЛК окна не имеют (только кнопка).
 """
 import calendar
 import json
@@ -46,9 +45,9 @@ PENDING_MAX_S = 3600       # метка «обновляюсь» старше ч
 SERVICE_BUSY_S = 900       # после запуска обновления одних сервисов (приложение не перезапускается) новый запуск — не раньше чем через столько
 
 # soak_h — выдержка: релиз ставится, когда ему не меньше стольких часов (вышел новый — отсчёт заново); метка [urgent] в релизе её пропускает, 0 — выключена.
-# service_from…service_to — окно обновления сервисов (motion и др.): днём, когда кто-то рядом и можно посмотреть, если что-то пойдёт не так.
-DEFAULT_CFG = {"enabled": True, "interval_min": 30, "auto_restart": True, "warn_s": 10, "window_from": 8, "window_to": 20,
-               "soak_h": 2.0, "service_from": 8, "service_to": 10}
+# Единое местное время автоматической установки для приложения и сервисов.
+DEFAULT_CFG = {"enabled": True, "interval_min": 30, "auto_restart": True, "warn_s": 10, "window_from": 8, "window_to": 22,
+               "soak_h": 2.0}
 
 
 def load_config() -> dict:
@@ -58,26 +57,22 @@ def load_config() -> dict:
     except Exception:
         raw = {}
     cfg = dict(DEFAULT_CFG)
-    cfg.update({k: raw[k] for k in DEFAULT_CFG if k in raw})
+    # Старые локальные часы приложения и сервисов больше не меняют общее расписание.
+    cfg.update({k: raw[k] for k in ("enabled", "interval_min", "auto_restart", "warn_s", "soak_h") if k in raw})
     try:
         cfg["interval_min"] = min(1440.0, max(1.0, float(cfg["interval_min"])))
         cfg["warn_s"] = min(120, max(3, int(cfg["warn_s"])))
-        cfg["window_from"] = min(23, max(0, int(cfg["window_from"])))
-        cfg["window_to"] = min(24, max(0, int(cfg["window_to"])))
         cfg["soak_h"] = min(72.0, max(0.0, float(cfg["soak_h"])))
-        cfg["service_from"] = min(23, max(0, int(cfg["service_from"])))
-        cfg["service_to"] = min(24, max(0, int(cfg["service_to"])))
     except (TypeError, ValueError):
-        cfg.update({k: DEFAULT_CFG[k] for k in ("interval_min", "warn_s", "window_from", "window_to", "soak_h", "service_from", "service_to")})
+        cfg.update({k: DEFAULT_CFG[k] for k in ("interval_min", "warn_s", "soak_h")})
     cfg["enabled"], cfg["auto_restart"] = bool(cfg["enabled"]), bool(cfg["auto_restart"])
     return cfg
 
 
-def hours_window(cfg: dict, now: Optional[float] = None, keys: tuple = ("window_from", "window_to")) -> tuple:
-    """Окно перезапуска для клиентов без микроскопа: (True, "") или (False, причина). Открыто по местному времени с window_from до window_to
-    часов (через полночь тоже: 20→8); равные часы — открыто всегда. Идёт проверка модели — не перезапускаем.
-    keys — другая пара ключей настройки (окно сервисов: service_from/service_to)."""
-    h0, h1 = cfg.get(keys[0], DEFAULT_CFG[keys[0]]), cfg.get(keys[1], DEFAULT_CFG[keys[1]])
+def hours_window(cfg: dict, now: Optional[float] = None) -> tuple:
+    """Местное время, правая граница исключена. Равные часы открывают окно на сутки."""
+    h0 = cfg.get("window_from", DEFAULT_CFG["window_from"])
+    h1 = cfg.get("window_to", DEFAULT_CFG["window_to"])
     lt = time.localtime(now)
     h = lt.tm_hour + lt.tm_min / 60.0
     inside = True if h0 == h1 else (h0 <= h < h1 if h0 < h1 else (h >= h0 or h < h1))
@@ -128,11 +123,10 @@ class AutoUpdater:
                  clock: Callable[[], float] = time.monotonic, frozen_fn: Callable[[], bool] = updater.is_frozen,
                  state_file=STATE_FILE, report_fn: Callable = sysmon.report, wall: Callable[[], float] = time.time,
                  health_src=None, start_reason_fn: Callable = sysmon.start_reason, micro_fn: Optional[Callable[[], bool]] = None,
-                 hours_fn: Callable[[dict], tuple] = hours_window, service_fn: Optional[Callable[[dict], tuple]] = None):
+                 hours_fn: Callable[[dict], tuple] = hours_window):
         self._window_fn = window_fn or (lambda: (False, "микроскоп не подключён"))
-        self._micro_fn = micro_fn                # None — все клиенты решают окном микроскопа; иначе без микроскопа окно по часам (hours_window)
+        self._micro_fn = micro_fn
         self._hours_fn = hours_fn
-        self._service_fn = service_fn or (lambda cfg: hours_window(cfg, keys=("service_from", "service_to")))   # окно обновления сервисов
         self._soak_wait = ""                     # выдержка не прошла: текст «ещё N мин» (пусто — можно ставить)
         self._busy_until = 0.0                   # после запуска обновления одних сервисов (приложение живо) — пауза
         self._cfg_fn = cfg_fn
@@ -156,6 +150,7 @@ class AutoUpdater:
         self._info = {"latest": None, "staged": None, "downloading": False, "last_check": None, "error": "", "addons": []}
         # окно перезапуска
         self._window_since = None
+        self._window_targets = frozenset()
         self._restart_at = None
         self._cancelled = False        # «Отмена» на этом заходе в окно; сбрасывается, когда окно закрылось
         self._waiting = ""
@@ -249,10 +244,14 @@ class AutoUpdater:
         ver = r.get("version") or res.get("latest")
         with self._lock:
             self._info["staged"] = ver
-        log_event("auto_update", "Обновление v%s скачано заранее — перезапуск по кнопке или после варки" % ver,
-                  "success", {"auto_restart": cfg["auto_restart"]})
-        if not r.get("already"):                        # «уже скачано» — об этом сказали раньше (например, кнопка на странице)
-            self._notify("staged", "info", "Скачана v%s, %s" % (ver, "перезапущусь после варки" if cfg["auto_restart"] else "жду перезапуска по кнопке"),
+        action = "жду перезапуска по кнопке"
+        if cfg["auto_restart"]:
+            action = "автоперезапуск в окне %02d:00–%02d:00 или вручную" % (
+                cfg.get("window_from", DEFAULT_CFG["window_from"]), cfg.get("window_to", DEFAULT_CFG["window_to"]))
+        message = "Скачана v%s, %s" % (ver, action)
+        log_event("auto_update", message, "success", {"auto_restart": cfg["auto_restart"]})
+        if not r.get("already"):
+            self._notify("staged", "info", message,
                          {"from": read_version(), "to": ver, "source": r.get("active_source")})
 
     def _soak_hold(self, cfg: dict, res: dict) -> str:
@@ -269,17 +268,8 @@ class AutoUpdater:
         left = soak * 3600 - (self._wall() - published)
         return "выдержка релиза: ещё %d мин" % math.ceil(left / 60) if left > 0 else ""
 
-    def _addon_window(self, key: str, cfg: dict) -> tuple:
-        """Окно обновления сервиса. motion и voice (оба слушают камеры; и все сервисы на клиентах без микроскопа) — по часам service_from…service_to (днём: если что-то
-        пойдёт не так, можно посмотреть); cv/video/level при работающем микроскопе — окно микроскопа (варки нет)."""
-        if key in ("motion", "voice") or (self._micro_fn is not None and not self._micro_fn()):
-            return self._service_fn(cfg)
-        return self._window_fn()
-
-    # ---- перезапуск, когда варки нет
     def _restart_step(self, now: float, cfg: dict) -> None:
-        """Каждый компонент ждёт своё окно: основное приложение — как раньше (варки нет / часы), сервисы — своё (см. _addon_window).
-        Сервис обновился — приложение не перезапускается; перезапуск приложения — только если новее само приложение."""
+        """Проверяем расписание на каждом шаге, включая последний тик отсчёта."""
         with self._lock:
             staged = self._info.get("staged")
             due = {d["key"]: d.get("latest") for d in (self._info.get("addons") or [])}
@@ -292,23 +282,27 @@ class AutoUpdater:
                 self._step("manual", staged, "Ожидает перезапуска по кнопке")
             self._close_window("автоперезапуск выключен в настройках")
             return
-        attempts = _read_attempts(self._state_file)
-        ready, reasons = [], []
-        if main_due:
-            ok, reason = self._hours_fn(cfg) if self._micro_fn is not None and not self._micro_fn() else self._window_fn()
-            if not ok:
-                self._step("waiting", staged, "Ожидает окна перезапуска")
-            (ready if ok else reasons).append("main" if ok else reason)
-        for key in due:
-            ok, reason = self._addon_window(key, cfg)
-            (ready if ok else reasons).append(key if ok else reason)
-        if not ready:
-            self._close_window(reasons[0] if reasons else "")
+        allowed, reason = self._hours_fn(cfg)
+        if not allowed:
+            if main_due:
+                self._step("waiting", staged, reason)
+            self._close_window(reason)
             return
-        if self._window_since is None:
-            self._window_since = now
+
+        ready = (["main"] if main_due else []) + list(due)
+        independent = ("motion", "voice")
+        if any(k not in independent for k in ready) and (self._micro_fn is None or self._micro_fn()):
+            allowed, reason = self._window_fn()
+            if not allowed:
+                if main_due:
+                    self._step("waiting", staged, "Ожидает окна перезапуска")
+                ready = [k for k in ready if k in independent]
+                if not ready:
+                    self._close_window(reason)
+                    return
+        attempts = _read_attempts(self._state_file)
         if self._cancelled:
-            self._waiting = "отменено — до следующей пропарки"
+            self._waiting = "отменено до следующего окна обновления"
             return
         fresh = [k for k in ready if attempts.get(self._attempt_key(k, staged, due), 0) < MAX_ATTEMPTS]
         if not fresh:
@@ -316,10 +310,16 @@ class AutoUpdater:
                 self._step("blocked", staged, "Исчерпаны попытки перезапуска")
             self._waiting = "автоперезапуск отключён: прошлые попытки не удались, нажмите «Перезапустить»"
             return
+        # Приложение не должно присоединиться к отсчёту Motion в момент окончания варки.
+        targets = frozenset(self._attempt_key(k, staged, due) for k in fresh)
+        if targets != self._window_targets:
+            self._window_targets = targets
+            self._window_since = now
+            self._restart_at = None
         if self._restart_at is None:
             held = now - self._window_since
             if held < HOLD_S:
-                self._waiting = "варки нет, жду %d с" % math.ceil(HOLD_S - held)
+                self._waiting = "окно открыто, жду %d с" % math.ceil(HOLD_S - held)
                 return
             if "main" in fresh:
                 self._step("countdown", staged, "Отсчёт до перезапуска")
@@ -340,6 +340,7 @@ class AutoUpdater:
         if self._restart_at is not None:
             log_event("auto_update", "Перезапуск отложен: " + (waiting or "обновление не требуется"), "info")
         self._window_since = None
+        self._window_targets = frozenset()
         self._restart_at = None
         self._cancelled = False
         self._waiting = waiting
@@ -455,7 +456,7 @@ class AutoUpdater:
         if self._restart_at is not None:
             self._restart_at = None
             self._cancelled = True
-            self._waiting = "отменено — до следующей пропарки"
+            self._waiting = "отменено до следующего окна обновления"
             if self._progress and self._progress[0] == "countdown":
                 self._step("cancelled", self._progress[1], "Перезапуск отменён оператором")
             log_event("auto_update", "Автоперезапуск отменён оператором", "info")

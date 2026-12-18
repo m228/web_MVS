@@ -54,7 +54,7 @@ class Env:
     def new_agent(self):
         """Новое приложение после перезапуска: тот же файл состояния, свои часы с нуля."""
         self.clock = Clock()
-        return AutoUpdater(window_fn=lambda: self.window, cfg_fn=lambda: self.cfg, clock=self.clock,
+        return AutoUpdater(hours_fn=lambda cfg: (True, ""), window_fn=lambda: self.window, cfg_fn=lambda: self.cfg, clock=self.clock,
                            frozen_fn=lambda: self.frozen, state_file=self.state_file, report_fn=self._report, wall=lambda: self.wall,
                            health_src=self.src, start_reason_fn=lambda: self.reason)
 
@@ -256,7 +256,7 @@ def test_config_bounds(monkeypatch):
     assert auto_update.load_config() == auto_update.DEFAULT_CFG
 
 
-# ---------- клиенты без микроскопа: окно по часам (по умолчанию 08:00–20:00) ----------
+# ---------- клиенты без микроскопа: окно по часам (по умолчанию 08:00–22:00) ----------
 
 def _at(h, m=0):
     import time
@@ -269,10 +269,10 @@ def test_hours_window_20_to_08_wraps_midnight_when_configured(h, open_):
     assert ok is open_ and (ok or "20:00–08:00" in why)
 
 
-@pytest.mark.parametrize("h,open_", [(7, False), (8, True), (12, True), (19, True), (20, False), (23, False), (3, False)])
-def test_default_window_is_daytime_08_to_20(h, open_):
+@pytest.mark.parametrize("h,open_", [(7, False), (8, True), (12, True), (19, True), (20, True), (21, True), (22, False), (23, False), (3, False)])
+def test_default_window_is_daytime_08_to_22(h, open_):
     ok, why = auto_update.hours_window(auto_update.DEFAULT_CFG, _at(h, 30))
-    assert ok is open_ and (ok or "08:00–20:00" in why), "ночью клиенты без микроскопа не перезапускаются"
+    assert ok is open_ and (ok or "08:00–22:00" in why), "ночью клиенты без микроскопа не перезапускаются"
 
 
 def test_hours_window_same_day_range_and_always_open():
@@ -280,7 +280,7 @@ def test_hours_window_same_day_range_and_always_open():
     assert auto_update.hours_window(cfg, _at(3))[0] is True and auto_update.hours_window(cfg, _at(5))[0] is False
     assert auto_update.hours_window({"window_from": 0, "window_to": 24}, _at(13))[0] is True
     assert auto_update.hours_window({"window_from": 7, "window_to": 7}, _at(13))[0] is True, "равные часы — окно открыто всегда"
-    assert auto_update.hours_window({}, _at(13))[0] is True and auto_update.hours_window({}, _at(22))[0] is False, "без настроек — 08:00–20:00 по умолчанию (днём)"
+    assert auto_update.hours_window({}, _at(13))[0] is True and auto_update.hours_window({}, _at(22))[0] is False, "без настроек — 08:00–22:00 по умолчанию (днём)"
 
 
 def test_hours_window_closed_while_model_check_runs(monkeypatch):
@@ -290,17 +290,17 @@ def test_hours_window_closed_while_model_check_runs(monkeypatch):
     assert ok is False and "проверка модели" in why
 
 
-def test_window_config_defaults_and_bounds(monkeypatch):
-    assert auto_update.DEFAULT_CFG["window_from"] == 8 and auto_update.DEFAULT_CFG["window_to"] == 20, "по умолчанию днём: 08:00–20:00 (решение Макса 04.11)"
+def test_fixed_window_ignores_invalid_local_hours(monkeypatch):
+    assert auto_update.DEFAULT_CFG["window_from"] == 8 and auto_update.DEFAULT_CFG["window_to"] == 22, "по умолчанию днём: 08:00–22:00"
     monkeypatch.setattr(auto_update.plate_config, "load", lambda: {"auto_update": {"window_from": 99, "window_to": -5}})
     cfg = auto_update.load_config()
-    assert cfg["window_from"] == 23 and cfg["window_to"] == 0
+    assert cfg["window_from"] == 8 and cfg["window_to"] == 22
     monkeypatch.setattr(auto_update.plate_config, "load", lambda: {"auto_update": {"window_from": "x"}})
     assert auto_update.load_config()["window_from"] == 8
 
 
 class _NoMicro:
-    """Клиент без микроскопа: окно решает ночное правило, а не микроскопное (оно всегда закрыто)."""
+    """Клиент без микроскопа: окно решает расписание, а не микроскопное (оно всегда закрыто)."""
 
     def __init__(self, env, night=(True, ""), micro=False):
         self.night, self.micro = night, micro
@@ -319,19 +319,19 @@ def test_without_microscope_hours_window_restarts(env):
 
 
 def test_without_microscope_daytime_waits_and_says_why(env):
-    nm = _NoMicro(env, night=(False, "ждёт окна 08:00–20:00"))
+    nm = _NoMicro(env, night=(False, "ждёт окна 08:00–22:00"))
     env.first_check()
     env.tick(HOLD_S + 60)
-    assert env.runs == [] and env.ag.state()["auto"]["waiting_for"] == "ждёт окна 08:00–20:00"
-    nm.night = (True, "")                                # наступила ночь
+    assert env.runs == [] and env.ag.state()["auto"]["waiting_for"] == "ждёт окна 08:00–22:00"
+    nm.night = (True, "")                                # наступило утро
     env.tick(5)                                          # окно открылось
     env.tick(HOLD_S)                                     # держится HOLD_S — пошёл отсчёт
     env.tick(env.cfg["warn_s"])
     assert len(env.runs) == 1
 
 
-def test_with_microscope_the_night_rule_is_not_used(env):
-    _NoMicro(env, night=(True, ""), micro=True)          # микроскоп работает: решает он (окно закрыто — варка), ночь не помогает
+def test_with_microscope_boiling_blocks_daytime_restart(env):
+    _NoMicro(env, night=(True, ""), micro=True)          # микроскоп работает: решает он (окно закрыто — варка), дневного окна недостаточно
     env.window = (False, "идёт варка (стадия 7)")
     env.first_check()
     env.tick(HOLD_S + 60)
@@ -345,9 +345,9 @@ def test_night_cancel_holds_until_window_closes_and_opens_again(env):
     env.ag.cancel()
     env.tick(60)
     assert env.runs == [] and env.ag.state()["auto"]["waiting_for"].startswith("отменено")
-    nm.night = (False, "день")                           # утро — окно закрылось, отмена сброшена
+    nm.night = (False, "день")                           # вечер — окно закрылось, отмена сброшена
     env.tick(10)
-    nm.night = (True, "")                                # следующая ночь
+    nm.night = (True, "")                                # следующее утро
     env.tick(5)
     env.tick(HOLD_S)
     env.tick(env.cfg["warn_s"])
@@ -421,7 +421,7 @@ def restart_into_new_version(env):
 
 def test_staged_message_once_per_downloaded_version(env):
     env.first_check()
-    assert updates(env) == [("info", "staged", "Скачана v2.0.50, перезапущусь после варки")]
+    assert updates(env) == [("info", "staged", "Скачана v2.0.50, автоперезапуск в окне 08:00–22:00 или вручную")]
     env.tick(30 * 60 + 1)
     assert len(updates(env)) == 1
 

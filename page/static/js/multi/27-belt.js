@@ -96,7 +96,7 @@ function blAddSeconds(cam, z) {
 function blCardHtml(cam, z, i) {
   const a = `data-md="z" data-cam="${escapeHtml(cam.id)}" data-i="${i}"`;
   const k = escapeHtml(cam.id + '-' + z.id);
-  const open = MD.openAll || MD.open[k];
+  const open = MD.open[k] ?? MD.openAll;
   const num = (f, attrs) => mdNum(`${a} data-f="bl:${f}"`, blVal(z, f), attrs);
   const row = (label, body, title) => `<div class="md-zone__row"><span class="md-lbl"${title ? ` title="${title}"` : ''}>${label}</span>${body}</div>`;
   if (z.glass_colors) {

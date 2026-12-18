@@ -5,6 +5,7 @@
 const MV = {
   online: false,
   cfg: null,          // последний конфиг сервиса (камеры, ПЛК, сценарии)
+  reported: null,     // камеры из последнего общего ответа КЗ
   states: {},         // id камеры -> состояние из /api/motion/state
   perf: {},           // замеры времени на кадр из /api/motion/state: ключ «<камера>:<этап>» (вкладка «Камеры» панели КЗ)
   scen: [],           // состояние сценариев записи в ПЛК
@@ -198,7 +199,7 @@ function drawMotionTile(index) {
   if (!canvas) return;
   const cam = tile.serial && tile.kind === 'rtsp' ? mvCam(tile.serial) : null;
   const on = !!(cam && cam.enabled);
-  const st = on ? (MV.states[tile.serial] || {}).result : null;
+  const st = on && (!MV.reported || MV.reported.has(tile.serial)) ? MV.states[tile.serial]?.result : null;
   const problem = on ? tileMotionStatusText(st) : '';
   const maskBtn = el.querySelector('[data-tile-mask]');         // кнопка «разметка» — только у камеры с включённым КЗ
   if (maskBtn) {
@@ -212,9 +213,28 @@ function drawMotionTile(index) {
     }
   }
 
-  // картинка скрыта, а зоны КЗ есть — на чёрном экране только они (с названием и значением), надпись «картинка скрыта» не мешает
   const ph = el.querySelector('[data-tile-placeholder]');
-  if (ph && wallMode(tile) === 'off') ph.classList.toggle('hidden', !!(on && cam.zones.some((z) => z.enabled !== false)));
+  if (ph && wallMode(tile) === 'off') {
+    const marked = on && tile.connected && !tile.markupOff && tileFrameGeom(index)
+      && cam.zones.some((z) => z.enabled !== false);
+    let text = '', detail = '', tone = 'wait';
+    if (!MV.online) text = 'КЗ НЕДОСТУПНО';
+    else if (!on) text = 'КЗ ВЫКЛЮЧЕНО';
+    else if (!st || problem === 'нет данных') text = 'НЕТ ДАННЫХ';
+    else if (problem) {
+      tone = 'bad';
+      const missing = problem === 'нет кадров';
+      if (!marked) text = missing ? 'НЕТ ПОТОКА' : 'СБОЙ ПОТОКА';
+      detail = missing ? 'Нет кадров для анализа' : problem;
+    } else {
+      tone = 'good';
+      if (!marked) text = 'ПОТОК ЕСТЬ';
+    }
+    if (ph.textContent !== text) ph.textContent = text;
+    if (ph.dataset.tone !== tone) ph.dataset.tone = tone;
+    if (ph.dataset.detail !== detail) ph.dataset.detail = detail;
+    ph.classList.toggle('hidden', !text && !detail);
+  }
 
   if (badge) {
     badge.hidden = !on;
@@ -227,7 +247,10 @@ function drawMotionTile(index) {
   }
 
   // лента снимков уровня слева и открытый из неё снимок (15-level.js): пока снимок открыт, рисуется его разметка, а не живая
-  if (lvTileDraw(index, el, canvas, cam, on)) return;
+  if (lvTileDraw(index, el, canvas, cam, on)) {
+    if (ph) ph.classList.add('hidden');
+    return;
+  }
 
   const g = tileFrameGeom(index);
   const w = g ? g.w : el.querySelector('[data-tile-screen]').clientWidth;
@@ -724,7 +747,7 @@ async function mvFastLoop() {
       const items = mvFastTiles();
       if (items.length) {
         const rs = await Promise.all(items.map((it) => mvApi('/api/motion/camera_state?camera=' + encodeURIComponent(it.id))));
-        rs.forEach((c, k) => { if (c && c.id && !c.error) MV.states[items[k].id] = c; });
+        rs.forEach((c, k) => { if (c && c.id === items[k].id && !c.error) { MV.states[c.id] = c; MV.reported?.add(c.id); } });
         if (items.some((it) => it.pairs) && typeof shLiveFetch === 'function') await shLiveFetch();
         items.forEach((it) => drawMotionTile(it.i));
       }
@@ -743,6 +766,8 @@ function startMotionPolling() {
       const any = MV.dockOpen || (typeof SHW !== 'undefined' && SHW.open) || state.tiles.some((t) => t.serial && t.kind === 'rtsp' && mvEnabled(t.serial));
       if (MV.online && any) {
         const st = await mvApi('/api/motion/state');
+        // Не показываем прошлый удачный результат, если камера пропала из ответа.
+        MV.reported = new Set((st?.cameras || []).map((c) => c.id));
         if (st && st.cameras) st.cameras.forEach((c) => {         // быстрый опрос плиток мог уже принести более свежий кадр — назад не откатываем
           const cur = MV.states[c.id];
           if (!cur || !cur.result || !c.result || !(c.result.ts < cur.result.ts)) MV.states[c.id] = c;

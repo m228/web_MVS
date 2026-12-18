@@ -238,3 +238,28 @@ body.mw-is-over .cv-popup, body.mw-is-over [id^="multi"][id$="Card"] { z-index: 
   .capture-columns section + section { border-left: 0; border-top: 1px solid var(--border); padding: 14px 0 0; }
   .capture-panel .day-cap:not([hidden]) { display: block; }
 }
+
+/* Статус камеры и причина сбоя над переключателем режима. */
+.multi-grid .multi-tile .multi-tile__placeholder[data-tone] {
+  pointer-events: none; font-size: clamp(14px, 1.35vw, 17px); letter-spacing: .085em;
+  color: #fbbf24; transition: color .16s ease;
+}
+.multi-grid .multi-tile .multi-tile__placeholder[data-tone="bad"] { color: #ff7378; }
+.multi-grid .multi-tile .multi-tile__placeholder[data-tone="good"] { color: #4ade80; }
+.multi-tile__placeholder[data-detail]:not([data-detail=""])::after {
+  content: attr(data-detail); position: absolute; bottom: 46px; z-index: 5;
+  max-width: 95%; padding: 3px 7px; border-radius: 5px; background: rgba(7,15,28,.9);
+  font-size: 14px; font-weight: 600; letter-spacing: normal; text-align: center; line-height: 1.2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .multi-grid .multi-tile .multi-tile__placeholder[data-tone] { transition: none; }
+}
+.multi-grid.is-dense .multi-tile__body { container-type: size; }
+@container (height < 180px) {
+  .multi-tile__placeholder[data-detail]:not([data-detail=""]) {
+    flex-direction: column; padding-bottom: 8px; gap: 2px;
+  }
+  .multi-tile__placeholder[data-detail]:not([data-detail=""])::after {
+    position: relative; bottom: auto; font-size: 12px; padding: 1px 5px;
+  }
+}

@@ -53,9 +53,9 @@ function createTileEl() {
       </div>
       <img class="multi-tile__frame hidden" alt="Кадр камеры" data-tile-frame />
       <img class="multi-tile__shot hidden" alt="Снимок уровня" data-tile-shot />
-      <div class="multi-tile__placeholder" data-tile-placeholder>NO CAMERA</div>
+      <div class="multi-tile__placeholder" data-tile-placeholder>НЕТ КАМЕРЫ</div>
       <canvas class="tile-motion-layer" data-tile-motion></canvas>
-      <div class="mw-mode" data-tile-mode hidden><u></u><button type="button" data-m="live" title="Живой поток (не больше четырёх одновременно)">Живая</button><button type="button" data-m="shot" title="Картинка обновляется раз в 5 секунд">5 с</button><button type="button" data-m="off" title="Картинка выключена, анализ идёт">Анализ</button></div>
+      <div class="mw-mode" data-tile-mode hidden><u></u><button type="button" data-m="live" title="Живой поток (не больше четырёх одновременно)">Живая</button><button type="button" data-m="shot" title="Картинка обновляется раз в 5 секунд">5 с</button><button type="button" data-m="off" title="Показывать только данные КЗ">Анализ</button></div>
       <svg class="mw-ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.9"/><circle cx="18" cy="18" r="15.9"/></svg>
       <div class="tile-marquee-layer" data-tile-marquee hidden>
         <div class="tile-marquee-box" data-tile-marquee-box hidden></div>
@@ -250,6 +250,10 @@ function renderTile(index) {
 
   if (!tile.connected) { tile.hidden = false; tile.markupOff = false; }
   const mode = wallMode(tile);
+  if (placeholder && mode !== 'off') {
+    placeholder.dataset.tone = tile.stopped && source ? 'bad' : 'wait';
+    delete placeholder.dataset.detail;
+  }
   if (mode === 'live') {
     if (placeholder) placeholder.classList.add('hidden');
     if (frame) frame.classList.remove('hidden');
@@ -260,7 +264,7 @@ function renderTile(index) {
   } else {
     if (frame) { frame.classList.add('hidden'); if (frame.getAttribute('src')) frame.src = ''; }
     if (placeholder) {
-      placeholder.textContent = mode === 'shot' ? 'ЖДУ КАДР…' : mode === 'off' ? 'ИДЁТ АНАЛИЗ' : tile.stopped ? 'ОТКЛЮЧЕНА' : 'NO CAMERA';
+      if (mode !== 'off') placeholder.textContent = mode === 'shot' ? 'ЖДУ КАДР…' : source && tile.stopped ? 'ОТКЛЮЧЕНА' : !source ? 'НЕТ КАМЕРЫ' : 'НЕТ ДАННЫХ';
       placeholder.classList.remove('hidden');
     }
     tile.regionMode = false;

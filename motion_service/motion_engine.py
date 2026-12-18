@@ -1252,7 +1252,7 @@ def _norm_belt(z: dict, zid: str, where: str) -> dict:
         raise ValueError(where + ": invalid glass colors")
     return {
         **({"outline": outline} if outline else {}),
-        **({"glass_colors": colors} if colors else {}),
+        **({"glass_colors": colors, "glass_auto": bool(z.get("glass_auto", True))} if colors else {}),
         **_color_cfg(z, where),
         **_shape_cfg(z),
         "id": zid, "name": str(z.get("name") or zid), "enabled": bool(z.get("enabled", True)), "type": "belt",
@@ -2901,7 +2901,8 @@ class CameraEngine:
         fs = self.cfg["frame_size"]
         c = z.get("color")
         return BeltRT(z, scale_points(z["points"], fs, wh), wh, scale_points(z["outline"], fs, wh) if z.get("outline") else None,
-                      Hysteresis(c["on"], c["off"], False, z["frames_to_on"], z["frames_to_off"]) if c else None)
+                      Hysteresis(c["on"], c["off"], False, z["frames_to_on"], z["frames_to_off"]) if c else None,
+                      interval=self.proc_interval)
 
     def learn_flow(self, req):
         token = req.get("token")

@@ -753,6 +753,7 @@ class CameraWorker(threading.Thread):
             conn, err, dec = self._connected, self._error, self._decoder
         zones = {z["id"]: {"flow": round(z["flow"], 3), "diff": round(z["diff"], 3), "bit": int(z["bit"]),
                            **({"motion": False} if z.get("motion") is False else {}),
+                           **({"juice": z["glass"].get("juice")} if "glass" in z else {}),
                            **({"tex": z["tex"], "lum": z["lum"], "rel": z["rel"], "state": z["state"]} if "tex" in z else {}),
                            **{k: z[k] for k in ("rough", "empty", "color_pct", "color_bit") if k in z and z.get("type") != "clarity"}} for z in (st or {}).get("zones", [])}
         info = {"name": self.cfg["name"], "connected": bool(conn), "alive": bool(st and st.get("alive")),
@@ -780,7 +781,9 @@ class CameraWorker(threading.Thread):
                 pts = np.round(motion_belt.order_corners(pts)).astype(np.int32)
                 motion_belt.draw_cells(f, pts, z.get("cells") or "", z.get("cols", 0), z.get("rows", 0))
                 cv2.polylines(f, [pts], True, color, 2)
-                cv2.putText(f, "%s %.0f%%" % (zc["id"], z.get("fill_pct", 0.0)), (int(pts[:, 0].min()), max(14, int(pts[:, 1].min()) - 6)),
+                level = z.get("juice") if zc.get("glass_colors") else z["diff"]
+                label = "--" if level is None else "%.1f%%" % level
+                cv2.putText(f, "%s %s" % (zc["id"], label), (int(pts[:, 0].min()), max(14, int(pts[:, 1].min()) - 6)),
                             cv2.FONT_HERSHEY_SIMPLEX, max(0.4, fw / 1800.0), color, 1, cv2.LINE_AA)
                 continue
             cv2.polylines(f, [pts], True, color, 2)
@@ -934,7 +937,7 @@ class CameraWorker(threading.Thread):
 
     def _glass_signatures(self):
         return {z["id"]: repr((self.cfg["url"], self.cfg.get("frame_size"), z["points"], z.get("outline"),
-                               z["cols"], z["rows"], z.get("off_cells"), z["glass_colors"]))
+                               z["cols"], z["rows"], z.get("off_cells"), z["glass_colors"], z.get("glass_auto", True)))
                 for z in self.cfg["zones"] if z.get("glass_colors")}
 
     def sync_glass(self):

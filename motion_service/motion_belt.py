@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 import motion_color
+import motion_glass
 
 RECT_SHORT, RECT_LONG = 600, 800      # выпрямленная лента, точек: на 600×800 подобраны пороги зерна
 WIDE_RATIO = 1.15                    # шире, чем высокая, во столько раз — лента лежит горизонтально
@@ -151,7 +152,8 @@ class _Bits:
 class BeltRT:
     """Лента на конкретном разрешении кадра. Пороги читаются из cfg на каждом кадре (меняются на ходу), сетка и углы — при создании."""
 
-    def __init__(self, zcfg: dict, points, cur_wh, outline=None, color_hys=None):
+    def __init__(self, zcfg: dict, points, cur_wh, outline=None, color_hys=None, interval=0.2):
+        self.interval = interval
         self.cfg = zcfg
         self.id, self.name = zcfg["id"], zcfg["name"]
         self.cols, self.rows = zcfg["cols"], zcfg["rows"]
@@ -180,6 +182,7 @@ class BeltRT:
         self.reset()
 
     def reset(self):
+        self.gauge = None
         self.glass_hist = deque(maxlen=7)
         self.glass = {}
         self.hist: deque = deque(maxlen=int(self.cfg.get("smooth", 5)))
@@ -250,17 +253,24 @@ class BeltRT:
         self.enabled[[i for i in c.get("off_cells", []) if 0 <= i < self.n]] = False
         if c.get("glass_colors") and frame is not None and frame.ndim == 3:
             patch = cv2.warpPerspective(frame, self.matrix, self.size)
-            rgb = np.stack([cell_median(patch[..., k], self.cols, self.rows) for k in (2, 1, 0)], axis=1)
-            self.glass_hist.append(rgb)
-            samples = np.array([list(bytes.fromhex(value[1:])) for value in c["glass_colors"]], np.float32)
-            dist = np.linalg.norm(np.median(self.glass_hist, axis=0)[:, None] - samples, axis=2)
-            labels = dist.argmin(axis=1)
-            ordered = np.sort(dist, axis=1)
-            labels[(ordered[:, 0] > 65) | (ordered[:, 1] - ordered[:, 0] < 8)] = -1
-            shape = (self.rows, self.cols)
-            self.glass = glass_reading(labels.reshape(shape), self.enabled.reshape(shape),
-                                       (dist[:, 2] > 65).reshape(shape) | np.isin(labels.reshape(shape), [0, 1])) if len(self.glass_hist) >= 5 else {}
+            if c.get("glass_auto", True):
+                mask = self.enabled.reshape(self.rows, self.cols)
+                if self.gauge is None or not np.array_equal(mask, self.gauge.mask):
+                    self.gauge = motion_glass.WindowGauge(mask, self.interval)
+                self.glass = self.gauge.update(patch, now)
+            else:
+                rgb = np.stack([cell_median(patch[..., k], self.cols, self.rows) for k in (2, 1, 0)], axis=1)
+                self.glass_hist.append(rgb)
+                samples = np.array([list(bytes.fromhex(value[1:])) for value in c["glass_colors"]], np.float32)
+                dist = np.linalg.norm(np.median(self.glass_hist, axis=0)[:, None] - samples, axis=2)
+                labels = dist.argmin(axis=1)
+                ordered = np.sort(dist, axis=1)
+                labels[(ordered[:, 0] > 65) | (ordered[:, 1] - ordered[:, 0] < 8)] = -1
+                shape = (self.rows, self.cols)
+                self.glass = glass_reading(labels.reshape(shape), self.enabled.reshape(shape),
+                                           (dist[:, 2] > 65).reshape(shape) | np.isin(labels.reshape(shape), [0, 1])) if len(self.glass_hist) >= 5 else {}
         else:
+            self.gauge = None
             self.glass_hist.clear()
             self.glass = {}
         if self.hist.maxlen != c["smooth"]:

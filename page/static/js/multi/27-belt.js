@@ -54,7 +54,9 @@ function blPaintCells(ctx, quad, cols, rows, cells, line) {
 
 const BL_GLASS_LABELS = ['Сок', 'Пена', 'Пусто'];
 const BL_GLASS_DEFAULT = ['#805311','#b3a493','#231a19'];
-const glassText = g => g.juice_only ? "Сок до верхней отметки или выше" : g.foam_only ? "Всё стекло в пене" : (g.juice == null ? "Сок —" : "Сок " + g.juice.toLocaleString("ru-RU") + " %") + (g.surface == null || g.surface === g.juice ? "" : (g.juice == null ? " · край пустоты " : " · верх пены ") + g.surface + "%");
+const glassText = g => g.auto && g.juice != null
+  ? 'Сок ' + g.juice.toLocaleString('ru-RU') + ' %' + (g.windows.filter(x => x != null).length === 1 ? ' · одно окно' : '')
+  : g.juice_only ? "Сок до верхней отметки или выше" : g.foam_only ? "Всё стекло в пене" : (g.juice == null ? "Сок —" : "Сок " + g.juice.toLocaleString("ru-RU") + " %") + (g.surface == null || g.surface === g.juice ? "" : (g.juice == null ? " · край пустоты " : " · верх пены ") + g.surface + "%");
 const blText = (lz) => (!lz ? '' : lz.glass ? glassText(lz.glass) : BL_STATE[lz.state || 0][1] + ' · занято ' + Math.round(lz.fill_pct || 0) + ' %');
 
 // плитка камеры
@@ -114,7 +116,9 @@ function blCardHtml(cam, z, i) {
           ${row('Уровнемер', `<select ${a} data-f="bl:glass"><option value="1">по сетке</option><option value="">выкл</option></select>`)}
           ${row('Сетка', num('cols','min="2" max="40"') + ' × ' + num('rows','min="2" max="40"'))}
           ${row('Движение от', num('cell_flow','min="0.01" step="0.05"'))}
-          ${row('Цвета', `<span class="grid-gauge-chips">${chips}</span>`)}
+          ${row('Цвета', `<select ${a} data-f="bl:glass_auto"><option value="1">авто по окнам</option><option value="" ${z.glass_auto === false ? 'selected' : ''}>вручную</option></select>`)}
+          ${z.glass_auto === false ? row('Образцы', `<span class="grid-gauge-chips">${chips}</span>`) :
+            `<div id="bl-read-${k}" class="grid-read" title="Отключите столбцы сетки между окнами. Подгонка цветов занимает две минуты.">Автоподгонка…</div>`}
           <button type="button" class="btn-secondary md-x" ${a} data-f="del">удалить уровнемер</button>
         </div></div></div></div></div>`;
   }
@@ -213,6 +217,7 @@ function blOnZone(t, cam, z) {
     }
     return true;
   }
+  if (key === 'glass_auto') { mdEdit(() => { z.glass_auto = !!t.value; }, true); return true; }
   if (key === 'glass' && t.value && z.out) { t.value = ''; alert('Сначала отключите выход ленты в ПЛК.'); return true; }
   if (key === 'glass') { mdEdit(() => { if (t.value) z.glass_colors = BL_GLASS_DEFAULT.slice(); else delete z.glass_colors; }, true); return true; }
   if (/^pick[012]$/.test(key)) {
@@ -274,6 +279,23 @@ function blPaintLive(cam, z, lz, alive) {
   mdPaintColor(k, z, lz, alive);
   const pill = mdEl('md-zp-' + k);
   if (pill) pill.textContent = alive && lz.glass ? glassText(lz.glass) : txt;
+  const read = mdEl('bl-read-' + k);
+  if (read) {
+    const g = alive && lz.glass;
+    if (!g?.auto) read.textContent = alive ? 'Ожидание замера' : 'Нет связи';
+    else {
+      const count = g.windows.filter(x => x != null).length;
+      const lines = g.windows.map((x, i) => {
+        const name = g.windows.length === 3 ? ['Левое', 'Центр', 'Правое'][i] : 'Окно ' + (i + 1);
+        const swatch = (g.colors?.[i] || []).map((c, j) => /^#[0-9a-f]{6}$/i.test(c) ?
+          `<i class="sh-dot" title="${BL_GLASS_LABELS[[0,2,1][j]]}" style="background:${c}"></i>` : '').join('');
+        return `<div>${name} ${swatch} ${x == null ? '—' : x.toLocaleString('ru-RU') + ' %'}</div>`;
+      });
+      const state = g.elapsed < 120 ? 'Подгонка ' + g.elapsed + ' / 120 с' : 'Авто';
+      const html = `<div>${state} · ${count} из ${g.windows.length}${count === 1 ? ' · низкая уверенность' : ''}</div>` + lines.join('');
+      if (read._last !== html || !read.childElementCount) { read.innerHTML = html; read._last = html; }
+    }
+  }
   const val = mdEl('md-zv-' + k);
   if (val) val.textContent = alive ? Math.round(lz.fill_pct) + ' %' : '–';
   const thr = blVal(z, 'fill_on_pct');

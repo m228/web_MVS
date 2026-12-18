@@ -395,9 +395,20 @@ def _norm_zone(z: dict, cam_id: str) -> dict:
     empty = _empty_cfg(z.get("empty"), where)
     sugar = z.get("sugar")
     if sugar is not None:
-        if not isinstance(sugar, dict) or fill["fill_metric"] != "empty" or not empty:
-            raise ValueError(where + ": для сахара нужен образец пустого лотка")
-        sugar = {"cols": _num(sugar.get("cols", 5), where + ".sugar.cols", 2, 40, True),
+        if not isinstance(sugar, dict) or fill["fill_metric"] != "empty":
+            raise ValueError(where + ": для сахара нужен режим сравнения с лотком")
+        white = sugar.get("white")
+        if white is not None:
+            if not isinstance(white, dict) or any(not isinstance(white.get(k), list) or
+                    len(white[k]) != motion_color.EMPTY_N ** 2 for k in ("g", "b")):
+                raise ValueError(where + ": неверный образец белого сахара")
+            white = {k: [_num(v, where + ".white", lo, hi) for v in white[k]]
+                     for k, lo, hi in (("g", 0, 255), ("b", -128, 128))}
+            if not all(np.isfinite(white[k]).all() for k in white):
+                raise ValueError(where + ": неверное значение эталона")
+        sugar = {"auto_zero": bool(sugar.get("auto_zero", True)),
+                 **({"white": white} if white else {}),
+                 "cols": _num(sugar.get("cols", 5), where + ".sugar.cols", 2, 40, True),
                  "rows": _num(sugar.get("rows", 3), where + ".sugar.rows", 2, 40, True),
                  "yellow": _num(sugar.get("yellow", 5), where + ".sugar.yellow", 1, 50)}
     return {
@@ -1317,6 +1328,7 @@ class ZoneRT:
         self.rough = self.empty = 0.0
         self.ring_now: Optional[float] = None   # яркость области вокруг окна на последнем кадре
         self.sugar = None
+        self.sugar_zero = motion_color.SugarZero() if self.cfg.get("sugar") else None
         self.watch = motion_color.EmptyWatch() if self.fill_metric == "empty" and zcfg.get("empty") else None
         self._ir: Optional[bool] = None
         self._ir_t = -1e9
@@ -1351,13 +1363,14 @@ class ZoneRT:
         self.rough = self.empty = 0.0
         self.fill = None
         self.sugar = None
+        self.sugar_zero = motion_color.SugarZero() if self.cfg.get("sugar") else None
         if self.color:
             self.color.reset()
 
-    def step_color(self, frame: Optional[np.ndarray], bit: int) -> int:
+    def step_color(self, frame: Optional[np.ndarray], bit: int, now=0.) -> int:
         """Цвет окна по цветному кадру → бит зоны: у окна «только цвет» это бит цвета, у остальных бит не меняется. Звать после step()."""
         if self.cfg.get("sugar"):
-            self.sugar = motion_color.sugar_grid(frame, self.bbox, self.mask, self.cfg)
+            self.sugar = motion_color.sugar_grid(frame, self.bbox, self.mask, self.cfg, self.sugar_zero, now)
         if not self.color:
             return bit
         cbit = self.color.step(frame, self.fill if self.fill_metric != "off" else None)
@@ -2958,7 +2971,7 @@ class CameraEngine:
                     if learning is self.flow_learning:
                         self.flow_learning = None
         for z in self.zones:
-            bits[z.id] = z.step_color(frame, bits[z.id])
+            bits[z.id] = z.step_color(frame, bits[z.id], now)
             z.step_watch(frame, now)
         t1 = time.perf_counter()
         for c in self.cycles.values():

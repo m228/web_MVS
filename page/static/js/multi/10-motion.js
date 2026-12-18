@@ -166,7 +166,14 @@ function zonePointsOnTile(z, cam, g) {
 }
 
 // зона только по яркости: что в ней сейчас
-const mvPresence = (lz) => (lz.fill == null ? 'не настроено' : lz.fill ? 'есть' : 'нет');
+const mvPresence = (lz) => {
+  if (lz.sugar) {
+    if (lz.sugar.fill == null) return 'только цвет';
+    if (lz.sugar.zero && lz.sugar.fill < 5 || lz.sugar.fill === 0) return 'нет';
+    if (lz.sugar.fill >= 50) return 'есть';
+  }
+  return lz.fill == null ? 'не настроено' : lz.fill ? 'есть' : 'нет';
+};
 
 function tileMotionStatusText(st) {
   if (!MV.online) return 'сервис КЗ не запущен';
@@ -275,7 +282,9 @@ function drawMotionTile(index) {
     const pts = zonePointsOnTile(z, cam, g);
     const lz = live[z.id];
     const word = mvBadgeZone(cam, z) ? mvBadgeState(st, lz) : null;
-    const [stroke, fill] = MV_COLORS[word ? word[0] : mvZoneMode(st, lz)];
+    const sugarMode = lz?.sugar && !problem && !lz.motion && lz.sugar.fill != null
+      ? mvZoneMode(st, {...lz, fill: mvPresence(lz) === 'есть' ? 1 : 0, bit: mvPresence(lz) === 'есть' ? 1 : 0}) : null;
+    const [stroke, fill] = MV_COLORS[word ? word[0] : sugarMode || mvZoneMode(st, lz)];
     ctx.strokeStyle = stroke;
     ctx.fillStyle = fill;
     ctx.beginPath();

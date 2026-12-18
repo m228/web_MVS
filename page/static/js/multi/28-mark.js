@@ -112,7 +112,7 @@ function openMarkModal(kind, opts) {                      // opts: { camera, rep
 function mdMarkSetKind(kind) {
   const m = MD.mark;
   const rods = kind === 'rods', glass = kind === 'glass', juice = kind === 'juice', gauge = kind === 'gauge', zone = kind === 'zone';
-  Object.assign(m, { kind, sugar: false, offCells: new Set(), pts: [], cursor: null, closed: false, rods, glass, juice, gauge, ruler: null, polys: [], edit: null, drag: null, pip: false,   // тот же объект: загрузка кадра держит на него ссылку
+  Object.assign(m, { kind, sugar: false, sugarWhite: null, clearTray: false, calibrating: false, offCells: new Set(), pts: [], cursor: null, closed: false, rods, glass, juice, gauge, ruler: null, polys: [], edit: null, drag: null, pip: false,   // тот же объект: загрузка кадра держит на него ссылку
     mm: new Set(['motion']), shape: 'poly', area: 'whole', sign: 'empty', empty: null, samples: [], tol: 12, radiusTouched: false, preset: null, note: '',
     live: null, liveAgain: false, moved: false, outs: {}, plcSig: null });
   if (gauge) ggMarkReset(m, m.opts);
@@ -147,7 +147,7 @@ function mkHint(m) {
   if (m.pip) return 'Пипетка: кликните по нужному цвету на кадре.';
   if (m.gauge) return ggMarkHint(m);
   if (m.edit) return MK_EDIT_HINT;
-  if (m.sugar && m.closed) return 'Проверьте сетку. Для нового контура запомните пустой лоток.';
+  if (m.sugar && m.closed) return 'Проверьте сетку. Эталоны можно добавить позже через правку зоны.';
   if (m.juice) return 'Кликайте по центру каждого участка по порядку. ПКМ — убрать последнюю точку. Радиус кружка — ползунком слева (кружок должен лежать целиком внутри измеряемой области). Enter — готово.';
   if (m.rods) return 'Кликните по оси левого вала (красная точка в центре палки), затем по оси правого. ПКМ — убрать точку. Радиус окружности — ползунком слева (она должна доставать до концов палки). Enter — готово.';
   if (m.glass) return m.polys.length ? 'Нижнее готово. Теперь обведите ВЕРХНЕЕ стекло (жёлтое) или нажмите «Готово», если стекло одно.'
@@ -162,7 +162,7 @@ function mkMissing(m) {
   if (!mkContour(m.shape, m.pts) || !m.closed) return 'обведите окно на кадре';
   if (m.sugar && ['mmSugarCols', 'mmSugarRows', 'mmYellow'].some(id => !mdEl(id).value || !mdEl(id).validity.valid))
     return 'задайте сетку 2–40 и порог 1–50';
-  if (m.sugar && !mkCurEmpty(m, mvCam(m.cam))) return 'запомните пустой лоток';
+  if (m.sugar && m.calibrating) return 'дождитесь образца';
   if (m.mm.has('color') && !m.samples.length) return 'возьмите цвет пипеткой';
   return '';
 }
@@ -212,6 +212,16 @@ function mdMarkUi() {
     mdEl('mmEmptyRow').hidden = !whole || m.sign !== 'empty';
     const old = mkOld(m, cam), snap = mkCurEmpty(m, cam);
     mdEl('mmEmpty').disabled = !m.closed || !mkContour(m.shape, m.pts);
+    mdEl('mmPhotoRow').hidden = !m.sugar;
+    if (m.sugar) {
+      mdEl('mmWhite').disabled = mdEl('mmPhoto').disabled = mdEl('mmEmpty').disabled || m.calibrating;
+      mdEl('mmEmpty').disabled = mdEl('mmWhite').disabled;
+      mdEl('mmClearTray').hidden = !snap;
+      mdEl('mmWhiteClear').hidden = !m.sugarWhite;
+      mdEl('mmWhiteState').textContent = m.sugarWhite
+        ? '✓ Подгонка по белому включена. Порог применяется после поправки.'
+        : 'Ручной порог b*. Для автоподгонки дождитесь полного лотка белого сахара без комков.';
+    }
     mdEl('mmEmptyState').textContent = m.empty ? '✓ снято' : snap ? 'снято раньше' : 'не снято';
     mdEl('mmEmptyShot').hidden = !whole || m.sign !== 'empty' || !snap;
     mdEl('mmEmptyShot').innerHTML = snap ? mdEmptyShotHtml(snap, !m.empty && old ? mkLiveZone(cam, old.id).empty_warn : '') : '';
@@ -279,6 +289,7 @@ const mkLiveZone = (cam, id) => ((((MV.states[cam.id] || {}).result || {}).zones
 // снимок пустого окна, который будет действовать после «Сохранить»: только что снятый или прежний, пока окно не двигали
 function mkCurEmpty(m, cam) {
   if (m.empty) return m.empty.empty;
+  if (m.clearTray) return null;
   const old = mkOld(m, cam);
   return old && old.empty && old.fill_metric === 'empty' && !m.moved ? old.empty : null;
 }
@@ -330,7 +341,8 @@ function mkLiveRows(m, cam) {
     if (m.area === 'cells') out.push(['presence', 'Наличие по клеткам видно в карточке зоны после сохранения']);
     else if (r) {
       const s = m.sign, v = r[s], same = old && old.fill_metric === s && old.fill_on > 0;
-      if (s === 'empty' && v == null) out.push(['presence', 'Наличие: пустой вид не снят — нажмите «сейчас пусто»']);
+      if (m.sugar && !mkCurEmpty(m, cam)) out.push(['presence', 'Только цвет · заполнение без эталона не измеряется']);
+      else if (s === 'empty' && v == null) out.push(['presence', 'Наличие: пустой вид не снят — нажмите «сейчас пусто»']);
       else if (v != null) {
         const on = same ? old.fill_on : s === 'empty' ? (m.empty ? m.empty.fill_on : 12) : 0;
         const off = same ? old.fill_off : s === 'empty' ? (m.empty ? m.empty.fill_off : 9) : 0;
@@ -609,7 +621,7 @@ function mkMove(e) {
     else if (d.key === 'pts' && m.kind === 'zone' && m.shape === 'circle' && d.i === 0) m.pts = d.pts.map(mv);      // центр круга несёт весь круг
     else m[d.key] = d[d.key].map((q, i) => (i === d.i ? mv(d[d.key][d.i]) : q));
     d.moved = true;
-    m.moved = true; m.empty = null;                  // окно сдвинули — прежний снимок пустого к нему не подходит
+    m.moved = true; m.empty = m.sugarWhite = null;                  // окно сдвинули — прежний снимок пустого к нему не подходит
   }
   mdDrawMark();
 }
@@ -684,7 +696,7 @@ function mdMarkUndo() {
   if (m.edit && m.closed) return;
   if (m.kind === 'zone') {
     if (!m.pts.length) return;
-    m.closed = false; m.pts.pop(); m.empty = null;
+    m.closed = false; m.pts.pop(); m.empty = m.sugarWhite = null;
   } else if (m.edit) return;
   else if (m.glass && !m.pts.length && m.polys.length) m.pts = m.polys.pop();
   else if (m.gauge) ggMarkUndo(m);
@@ -728,6 +740,49 @@ async function mkPick(p) {
   mdMarkUi();
   const r = await mkSample([[p[0] - d, p[1] - d], [p[0] + d, p[1] - d], [p[0] + d, p[1] + d], [p[0] - d, p[1] + d]], 'color');
   if (r && r.lab) { m.samples.push(r.lab); mdMarkUi(); }
+}
+
+async function mkSugarSample(file) {
+  const m = MD.mark;
+  if (!m?.sugar || !m.closed || m.calibrating) return;
+  const poly = mkContour(m.shape, m.pts), signature = JSON.stringify(poly);
+  const current = () => MD.mark === m && m.sugar && m.closed &&
+    signature === JSON.stringify(mkContour(m.shape, m.pts));
+  m.calibrating = true; m.note = ''; mdMarkUi();
+  try {
+    if (!file) {
+      if (!confirm('Лоток полностью заполнен белым сахаром без комков? Запомнить его цвет и освещение?')) return;
+      const r = await mkSample(poly, 'sugar_white');
+      if (current() && r?.white) m.sugarWhite = r.white;
+      return;
+    }
+    if (!['image/jpeg','image/png'].includes(file.type) || file.size > 20000000)
+      throw Error('Выберите JPG или PNG до 20 МБ');
+    const img = await createImageBitmap(file);
+    try {
+      if (!current()) return;
+      const [w,h] = mkFrame(m);
+      if (Math.abs(img.width*h/(img.height*w)-1) > .015)
+        throw Error('Пропорции не совпадают. Нужен полный кадр камеры без обрезки.');
+      const [[x,y],[x2,y2]] = mkBox(poly);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      canvas.width = 160; canvas.height = Math.max(1, Math.min(256, Math.round(160*(y2-y)/(x2-x))));
+      ctx.drawImage(img, x*img.width/w, y*img.height/h, (x2-x)*img.width/w, (y2-y)*img.height/h,
+        0, 0, canvas.width, canvas.height);
+      const thumb = canvas.toDataURL('image/jpeg', .83).split(',')[1];
+      const tiny = document.createElement('canvas');
+      tiny.width = tiny.height = 32;
+      const c = tiny.getContext('2d');
+      c.imageSmoothingQuality = 'high';
+      c.drawImage(canvas,0,0,32,32);
+      const a = c.getImageData(0,0,32,32).data, g = [];
+      for (let i=0; i<a.length; i+=4) g.push(Math.round(.299*a[i]+.587*a[i+1]+.114*a[i+2]));
+      m.empty = {empty:{g, ring:null, thumb, ts:file.lastModified/1000}, fill_on:12, fill_off:9};
+      m.note = 'Проверьте миниатюру пустого лотка перед сохранением.';
+    } finally { img.close(); }
+  } catch (e) { m.note = 'Не удалось взять образец. ' + e.message; }
+  finally { m.calibrating = false; if (MD.mark === m) mdMarkUi(); }
 }
 
 async function mkTakeEmpty() {
@@ -820,7 +875,10 @@ function mkBuild(m, cam) {
     on: MD_THR[metric][0], off: MD_THR[metric][1], invert: type === 'presence', smooth: 5, frames_to_on: 3, frames_to_off: 4, blur: 5, flicker_comp: true, out: null }, color);
   z.fill_metric = P ? m.sign : 'off';
   if (P) Object.assign(z, mkFillDefaults(m));
-  if (m.sugar) z.sugar = mkSugarSettings();
+  if (m.sugar) {
+    z.sugar = {...mkSugarSettings(), auto_zero: mdEl('mmAutoZero').checked};
+    if (m.sugarWhite) z.sugar.white = m.sugarWhite;
+  }
   return z;
 }
 
@@ -833,6 +891,8 @@ function mkFillDefaults(m) {
 
 function mkSetSugar(m, cfg) {
   m.sugar = true;
+  m.sugarWhite = cfg.white || null;
+  mdEl('mmAutoZero').checked = cfg.auto_zero !== false;
   mdEl('mmSugarCols').value = cfg.cols;
   mdEl('mmSugarRows').value = cfg.rows;
   mdEl('mmYellow').value = cfg.yellow;
@@ -896,7 +956,7 @@ function mkSaveZone(m, cam) {
         Object.assign(old, { fill_metric: next.fill_metric, fill_on: 0, fill_off: 0 }, next.fill_metric !== 'off' ? mkFillDefaults(m) : {});
       } else if (next.fill_metric === 'empty') {
         if (m.empty) Object.assign(old, { empty: m.empty.empty });
-        else if (moved) delete old.empty;
+        else if (moved || m.clearTray) delete old.empty;
       }
     }
     if (next.color) old.color = Object.assign({}, next.color, old.color ? { on: old.color.on, off: old.color.off } : {});
@@ -1004,7 +1064,7 @@ function mkInit() {
     }
     else if (d.mmPreset) mkPreset(d.mmPreset);
     else if (d.mmM) { if (m.mm.has(d.mmM)) m.mm.delete(d.mmM); else m.mm.add(d.mmM); m.pip = false; mdMarkUi(); }
-    else if (d.mmShape) { if (m.shape !== d.mmShape) { Object.assign(m, { shape: d.mmShape, pts: [], closed: false, empty: null, moved: true }); mdMarkUi(); } }
+    else if (d.mmShape) { if (m.shape !== d.mmShape) { Object.assign(m, { shape: d.mmShape, pts: [], closed: false, empty: null, sugarWhite: null, moved: true }); mdMarkUi(); } }
     else if (d.mmArea) { m.area = d.mmArea; mdMarkUi(); }
     else if (d.ggs) { if (m.gauge && (m.gs || 'rect') !== d.ggs) { m.gs = d.ggs; m.pts = []; m.cursor = null; mdMarkUi(); } }
     else if (d.ggk) {                                             // вид уровнемера: смена начинает разметку заново
@@ -1029,6 +1089,16 @@ function mkInit() {
     mdDrawMark();
   });
   mdEl('mmDir').addEventListener('change', (e) => { const m = MD.mark; if (!m) return; m.dir = e.target.value; m.dirTouched = true; e.target.blur(); mdMarkUi(); });
+  mdEl('mmWhite').onclick = () => mkSugarSample(null);
+  mdEl('mmWhiteClear').onclick = () => { MD.mark.sugarWhite = null; mdMarkUi(); };
+  mdEl('mmPhoto').onclick = () => mdEl('mmFile').click();
+  mdEl('mmFile').onchange = e => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (file) mkSugarSample(file);
+  };
+  mdEl('mmClearTray').onclick = () => {
+    Object.assign(MD.mark, {empty:null, clearTray:true, note:''}); mdMarkUi();
+  };
   ['mmSugarCols', 'mmSugarRows', 'mmYellow'].forEach(id => mdEl(id).addEventListener('input', () => {
     if (MD.mark?.sugar) mdMarkUi();
   }));

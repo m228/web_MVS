@@ -556,6 +556,8 @@ class CameraWorker(threading.Thread):
         bbox, mask, pts = motion_color.crop_mask(scale_points(points, frame_size, (w, h)), (w, h))
         x, y, bw, bh = bbox
         sq = f[y:y + bh, x:x + bw]
+        if what == "sugar_white":
+            return {"white": motion_color.sugar_white(sq, mask)}
         if what == "color":
             if f.ndim != 3:
                 raise ValueError("в кадре нет цвета")
@@ -1045,10 +1047,11 @@ class CameraWorker(threading.Thread):
         if ts - self._juice_last < jb["every_min"] * 60 - 1:
             return
         rows = juice_base.rows_for(state, self.cfg["zones"])
-        if not juice_base.worth_saving(rows):                # цвета нет ни у одного стакана (нет кадра) — снимок бесполезен; без эталонов цвет есть, пишем
+        sugar = juice_base.sugar_rows(state)
+        if not sugar and not juice_base.worth_saving(rows):                # цвета нет ни у одного стакана (нет кадра) — снимок бесполезен; без эталонов цвет есть, пишем
             return
         self._juice_last = ts
-        if juice_base.save(self.data_dir, self.id, ts, frame, rows) and ts - self._juice_purged > 86400:
+        if juice_base.save(self.data_dir, self.id, ts, frame, rows, sugar) and ts - self._juice_purged > 86400:
             self._juice_purged = ts
             juice_base.purge(self.data_dir, self.id, ts)
 

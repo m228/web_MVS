@@ -186,10 +186,15 @@ function jcCamHtml(cam, all) {
 }
 
 function jcSugarHtml(cam, z) {
+  const jb = cam.juice_base || {on:false, every_min:2};
+  const attrs = `data-md="jc" data-cam="${escapeHtml(cam.id)}"`;
+  const record = !jcZones(cam).length && cam.zones.find(q => q.sugar) === z
+    ? `<div data-kip><label><input type="checkbox" ${attrs} data-f="jbon" ${jb.on ? 'checked' : ''}> Снимки и sugar.csv</label>
+      <select ${attrs} data-f="jbstep">${mdSel(JC_BASE_STEPS, jb.every_min)}</select> · 14 дней</div>` : '';
   const key = escapeHtml(cam.id + '-' + z.id);
   return `<section class="jc-sugar"><b>${escapeHtml(cam.name)} · ${escapeHtml(z.name)}</b>
-    <div id="sugar-${key}">Ожидаю кадр</div>
-    <small>Зелёный — сахар · оранжевый — жёлтые участки от b* ${z.sugar.yellow}. Шкала 0–100 условная.</small></section>`;
+    ${record}<div id="sugar-${key}">Ожидаю кадр</div>
+    <small>Зелёный — сахар · оранжевый — жёлтые участки от b* ${z.sugar.yellow}. ${z.sugar.white ? "Подгонка по белому." : "Ручной порог."} Шкала 0–100 условная.</small></section>`;
 }
 
 function jcSugarLive(cam, res) {
@@ -202,8 +207,10 @@ function jcSugarLive(cam, res) {
     if (!v) { box.textContent = z.enabled ? 'Нет замера' : 'Зона выключена'; continue; }
     const grid = Array.from(v.cells, k => `<i class="sg-${k}"></i>`).join('');
     const score = v.score == null ? 'Нет общего замера' : `Цветность ${v.score} / 100 · b* ${v.b}`;
+    const fill = v.fill == null ? 'Только цвет · нет образца пустого лотка' :
+      `Заполнение ${v.fill} %${v.zero ? ' · автоноль (было ' + v.raw_fill + ' %)' : ''}`;
     const html = `<div class="sg-grid" style="grid-template-columns:repeat(${v.cols},1fr)">${grid}</div>
-      <strong>${score}</strong><br>Заполнение ${v.fill} %<br>Жёлтые участки ${v.yellow == null ? '—' : v.yellow + ' %'} · ячеек ${v.spots}
+      <strong>${score}</strong><br>${fill}<br>Жёлтые участки ${v.yellow == null ? '—' : v.yellow + ' %'} · ячеек ${v.spots}
       ${zone.empty_warn ? '<br>' + escapeHtml(zone.empty_warn) : ''}`;
     if (box._last !== html || !box.children.length) { box.innerHTML = html; box._last = html; }
   }

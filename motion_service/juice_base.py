@@ -49,9 +49,17 @@ def worth_saving(rows: list) -> bool:
     return any(r[2] not in (None, "") for r in rows)
 
 
-def save(data_dir: Path, cam_id: str, ts: float, frame: Optional[np.ndarray], rows: list) -> Optional[Path]:
+SUGAR_FIELDS = ("raw_fill", "fill", "zero", "score", "b", "yellow", "spots", "cols", "rows", "cells")
+
+
+def sugar_rows(state):
+    return [[z["id"], z.get("name", ""), *(z["sugar"].get(k) for k in SUGAR_FIELDS)]
+            for z in state.get("zones", []) if z.get("sugar")]
+
+
+def save(data_dir: Path, cam_id: str, ts: float, frame: Optional[np.ndarray], rows: list, sugar=None) -> Optional[Path]:
     """Записать кадр и строки. -> путь JPEG или None (нет кадра/строк, мало места, ошибка диска — камеру это не ломает)."""
-    if frame is None or not rows:
+    if frame is None or not (rows or sugar):
         return None
     try:
         free = shutil.disk_usage(str(data_dir)).free
@@ -71,6 +79,17 @@ def save(data_dir: Path, cam_id: str, ts: float, frame: Optional[np.ndarray], ro
         folder.mkdir(parents=True, exist_ok=True)
         name = time.strftime("%H%M%S", time.localtime(ts)) + ".jpg"
         (folder / name).write_bytes(buf.tobytes())
+        if sugar:
+            idx = folder / "sugar.csv"
+            new = not idx.exists()
+            with open(idx, "a", newline="", encoding="utf-8-sig") as fh:
+                wr = csv.writer(fh)
+                if new:
+                    wr.writerow(["time", "file", "zone", "name", *SUGAR_FIELDS])
+                for row in sugar:
+                    wr.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)), name, *row])
+        if not rows:
+            return folder / name
         idx = folder / "index.csv"
         new = not idx.exists()
         with open(idx, "a", newline="", encoding="utf-8-sig") as fh:

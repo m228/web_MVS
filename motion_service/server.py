@@ -909,8 +909,8 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
         pts = req.get("points") or []
         what = str(req.get("what") or "")
         try:
-            if len(pts) < 3 or what not in ("color", "empty", "preview"):
-                raise ValueError("нужны what = color | empty | preview и не меньше трёх точек")
+            if len(pts) < 3 or what not in ("color", "empty", "preview", "sugar_white"):
+                raise ValueError("нужны what = color | empty | preview | sugar_white и не меньше трёх точек")
             res = mgr.worker(cid).window_sample([[float(p[0]), float(p[1])] for p in pts], req.get("frame_size"), what,
                                                 **engine.preview_args(req))
         except (ValueError, TypeError, IndexError) as e:

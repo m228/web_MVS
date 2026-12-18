@@ -202,9 +202,68 @@ def empty_diff(cur: np.ndarray, mask: np.ndarray, empty: Optional[dict], ring: O
     return float(np.abs(small_patch(cur) * gain - ref)[small_mask(mask)].mean())
 
 
-def sugar_grid(frame, bbox, mask, cfg):
+def sugar_white(crop, mask):
+    """Fixed spatial reference. Smooth over crystals, excluding the tray edges."""
+    if crop.ndim != 3:
+        raise ValueError("Нужен цветной кадр")
+    size = (EMPTY_N, EMPTY_N)
+    weight = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+    rgb = cv2.resize(crop * mask[:, :, None].astype(np.float32), size, interpolation=cv2.INTER_AREA)
+    rgb /= np.maximum(weight[:, :, None], .001)
+    ok = weight > .5
+    if not ok.any():
+        raise ValueError("Слишком узкая зона")
+    gray = cv2.cvtColor(rgb, cv2.COLOR_BGR2GRAY)
+    b = cv2.cvtColor(rgb / 255, cv2.COLOR_BGR2Lab)[:, :, 2]
+    if np.median(gray[ok]) < 100 or np.median(gray[ok]) > 248:
+        raise ValueError("Проверьте освещение белого сахара")
+    def profile(channel):
+        channel[~ok] = np.median(channel[ok])
+        return np.round(cv2.medianBlur(channel, 3), 1).ravel().tolist()
+    return dict(g=profile(gray), b=profile(b))
+
+
+class SugarZero:
+    """Only learn a stable, sparse footprint. Never write into the operator's reference."""
+    def __init__(self):
+        self.anchor = None
+        self.since = self.last = 0.
+        self.pending = None
+
+    def apply(self, product, area, gray, yellow, now):
+        n = max(1, int(area.sum()))
+        if not product.any() or product.sum() > .25 * n:
+            self.anchor = self.pending = None
+            return False
+        if (self.anchor is None or now - self.last > 3 or now < self.last
+                or np.count_nonzero(product ^ self.anchor) > .055 * n):
+            self.brightness = gray.copy()
+            self.hot = yellow.copy()
+            self.anchor = product.copy()
+            self.since = now
+            self.pending = None
+        self.last = now
+        if now - self.since < 5:
+            return False
+        # A new clump must survive even on top of a previously learned trace.
+        stable = self.anchor & (np.abs(gray - self.brightness) < 14) & (~yellow | self.hot)
+        removed = bool((product & stable).any())
+        # Renew the footprint only after another stable interval. A fresh spot stays visible.
+        if self.pending is None or np.count_nonzero(product ^ self.pending) > .005 * n:
+            self.pending = product.copy()
+            self.pending_since = now
+        elif now - self.pending_since >= 5:
+            self.anchor = self.pending
+            self.brightness = gray.copy()
+            self.hot = yellow.copy()
+            self.pending = None
+        product[stable] = False
+        return removed
+
+
+def sugar_grid(frame, bbox, mask, cfg, zero=None, now=0.):
     """Fixed camera. Compare with the 32×32 empty tray before measuring surface b*."""
-    if frame is None or frame.ndim != 3 or not cfg.get("empty"):
+    if frame is None or frame.ndim != 3:
         return None
     x, y, w, h = bbox
     grid = cfg["sugar"]
@@ -214,17 +273,40 @@ def sugar_grid(frame, bbox, mask, cfg):
     size = (cols * 8, rows * 8)
     crop = cv2.resize(frame[y:y+h, x:x+w], size, interpolation=cv2.INTER_AREA)
     area = cv2.resize(mask.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
-    ref = np.asarray(cfg["empty"]["g"], np.float32).reshape(EMPTY_N, EMPTY_N)
-    delta = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) - cv2.resize(ref, size)
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY).astype(np.float32)
     lab = cv2.cvtColor(crop.astype(np.float32) / 255, cv2.COLOR_BGR2Lab)
     light, b = lab[:, :, 0], lab[:, :, 2]
-    # Yellow clumps can be darker than the metal. Keep them separately.
-    yellow = b >= grid["yellow"]
+    def field(values):
+        return cv2.resize(np.asarray(values, np.float32).reshape(EMPTY_N, EMPTY_N), size)
+
+    full = grid.get("white")
+    empty = cfg.get("empty")
+    # Keep the fixed reference during yellow runs. Manual threshold applies after correction.
+    corrected = b - field(full["b"]) + 1 if full else b
     usable = area & (light > 42) & (light < 98)
-    white = usable & (delta > 23) & (light > 61) & (b > -1.8)
-    # Remove isolated reflections without smoothing away small yellow patches.
-    white = cv2.medianBlur(white.astype(np.uint8), 3) > 0
-    product = usable & (white | ((b >= 5) & (np.abs(delta) > 10)))
+    if empty:
+        ref = field(empty["g"])
+        delta = gray - ref
+        if full:
+            white = field(full["g"])
+            # Compare smoothed brightness at the resolution of the two stored profiles.
+            patch = small_patch(cv2.cvtColor(frame[y:y+h, x:x+w], cv2.COLOR_BGR2GRAY))
+            local = cv2.resize(cv2.medianBlur(patch, 3), size)
+            contrast = local - ref
+            # Compare to the local brightness of *both* states, including shaded areas.
+            product = (np.abs(local - white) < np.abs(contrast)) & (np.abs(contrast) > 6)
+            product |= (np.abs(white - ref) < 12) & (delta > 12)
+        else:
+            product = (delta > 23) & (light > 61) & (b > -1.8)
+        product = cv2.medianBlur(product.astype(np.uint8), 3) > 0
+        product = area & (product | ((corrected >= 5) & (np.abs(delta) > 10) & usable))
+    else:
+        product = area.copy()  # Colour only. No presence or fill estimate without a tray.
+    raw = round(100 * int(product.sum()) / max(1, int(area.sum())), 1) if empty else None
+    yellow = corrected >= grid["yellow"]
+    auto = bool(empty and zero and grid.get("auto_zero", True) and zero.apply(product, area, gray, yellow, now))
+    fill = round(100 * int(product.sum()) / max(1, int(area.sum())), 1) if auto else raw
+    product &= usable
 
     def cells(a):
         return a.reshape(rows, 8, cols, 8).transpose(0, 2, 1, 3).reshape(-1, 64)
@@ -234,7 +316,7 @@ def sugar_grid(frame, bbox, mask, cfg):
     total = cells(area).sum(axis=1)
     accepted = (total >= 16) & (count >= total * .45)
     spots = (hot >= 6) & (hot >= count * .25)
-    values = np.sort(cells(np.where(product, b, np.inf)), axis=1)
+    values = np.sort(cells(np.where(product, corrected, np.inf)), axis=1)
     idx = np.arange(len(count))
     med = (values[idx, count // 2] + values[idx, np.maximum(count - 1, 0) // 2]) / 2
     valid = accepted.sum() >= max(1, np.ceil((total >= 16).sum() * .5))
@@ -244,6 +326,6 @@ def sugar_grid(frame, bbox, mask, cfg):
                 cells="".join(np.where(spots, "2", np.where(accepted, "1", "0"))),
                 b=round(avg, 1) if valid else None,
                 score=round(min(100., max(0., (avg - 1) * 12.5)), 1) if valid else None,
-                fill=round(100 * int(count.sum()) / max(1, int(total.sum())), 1),
+                fill=fill, raw_fill=raw, zero=auto,
                 yellow=round(100 * int(hot.sum()) / int(count.sum()), 1) if count.sum() >= 16 else None,
                 spots=int(spots.sum()))

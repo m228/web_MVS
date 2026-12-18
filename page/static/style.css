@@ -5783,3 +5783,6 @@ html:is([data-theme="navy"],[data-theme="dark"]) #mdFlowStatus { color: #65caff;
 .sg-grid .sg-1 { background:#31c893; }
 .sg-grid .sg-2 { background:#ffac35; }
 @media (prefers-reduced-motion:reduce) { #mmJuiceMode button { transition:none; } }
+
+#mmAutoZero, .jc-sugar input[type="checkbox"] { width:16px; height:16px; min-height:0; flex:none; margin:0 6px 0 0; padding:0; accent-color:var(--accent); vertical-align:middle; }
+.jc-sugar select { width:auto; padding:3px 6px; background:var(--input-bg); color:var(--text); border:1px solid var(--input-border); border-radius:6px; }

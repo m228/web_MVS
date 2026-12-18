@@ -2522,8 +2522,7 @@ function initMotionDock() {
     const row = h.parentElement, key = h.dataset.zt;
     const open = !row.classList.contains('is-open');
     mdSetWindowOpen(row, open);
-    if (row.matches('.md-window')) MD.open[key] = open;
-    else if (open) MD.open[key] = true; else delete MD.open[key];
+    MD.open[key] = open;
     if (open || row.matches('.md-window')) mdDrawTrends();
     if (open) row.querySelectorAll('canvas[data-voicechart]').forEach(voiceDraw);
   });

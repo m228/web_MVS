@@ -30,6 +30,7 @@ from typing import Iterator, Optional
 log = logging.getLogger("motion.store")
 
 DB_NAME = "motion.db"
+SUGAR_COLUMNS = ("fill", "raw_fill", "zero", "score", "b", "yellow", "spots")
 FLUSH_S = 5.0                          # буфер уходит на диск не реже раз в 5 с: при остановке теряется не больше этого хвоста
 SCALE = 10000                          # значения хранятся целыми ×10000 (как и в CSV — 4 знака после точки)
 _LIM = 1e11                            # защита: «бесконечные» заглушки (min = 1e30) не должны переполнить 64-битное целое
@@ -129,6 +130,9 @@ class MotionStore:
                 PRIMARY KEY (cam, ts, zone)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS rec_x (cam INTEGER NOT NULL, ts INTEGER NOT NULL, zone INTEGER NOT NULL, alt REAL, col REAL,
                 cbit INTEGER, PRIMARY KEY (cam, ts, zone)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS rec_sugar (cam INTEGER NOT NULL, ts INTEGER NOT NULL, zone INTEGER NOT NULL,
+                fill REAL, raw_fill REAL, zero INTEGER, score REAL, b REAL, yellow REAL, spots INTEGER,
+                PRIMARY KEY (cam, ts, zone)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS rec_run_x (run INTEGER PRIMARY KEY, cols TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS shot (ts INTEGER NOT NULL, cam INTEGER NOT NULL, zone INTEGER NOT NULL, connected INTEGER, alive INTEGER,
                 status INTEGER, fps REAL, flow REAL, diff REAL, bit REAL, photo INTEGER, PRIMARY KEY (ts, cam, zone)) WITHOUT ROWID;
@@ -142,6 +146,7 @@ class MotionStore:
         self._rc: list = []
         self._rz: list = []
         self._rx: list = []
+        self._sugar: list = []
         self._rec_last: dict = {}
         self._flushed = 0.0
         self._closed = False
@@ -196,6 +201,8 @@ class MotionStore:
                     c.executemany("INSERT OR REPLACE INTO rec VALUES (?,?,?,?)", self._rc)
                 if self._rz:
                     c.executemany("INSERT OR REPLACE INTO rec_zone VALUES (?,?,?,?,?,?,?,?,?,?)", self._rz)
+                if self._sugar:
+                    c.executemany("INSERT OR REPLACE INTO rec_sugar VALUES (?,?,?,?,?,?,?,?,?,?)", self._sugar)
                 if self._rx:
                     c.executemany("INSERT OR REPLACE INTO rec_x VALUES (?,?,?,?,?,?)", self._rx)
                 c.commit()
@@ -204,13 +211,13 @@ class MotionStore:
                     c.rollback()
                 except sqlite3.Error:
                     pass
-                for name in ("_tr", "_tp", "_sd", "_st", "_rc", "_rz", "_rx"):    # диск не принимает — держим хвост в памяти, но не бесконечно
+                for name in ("_tr", "_tp", "_sd", "_st", "_rc", "_rz", "_rx", "_sugar"):    # диск не принимает — держим хвост в памяти, но не бесконечно
                     buf = getattr(self, name)
                     if len(buf) > MAX_BUF:
                         log.warning("буфер %s переполнен (диск не пишется): отбрасываю старые строки", name[1:])
                         del buf[:len(buf) - MAX_BUF]
                 raise
-            self._tr, self._tp, self._sd, self._st, self._rc, self._rz, self._rx = [], [], [], [], [], [], []
+            self._tr, self._tp, self._sd, self._st, self._rc, self._rz, self._rx, self._sugar = [], [], [], [], [], [], [], []
 
     def clear_camera(self, camera: str) -> None:
         with self._lock:
@@ -220,7 +227,7 @@ class MotionStore:
                 return
             with self._c:
                 self._c.execute("DELETE FROM rec_run_x WHERE run IN (SELECT id FROM rec_run WHERE cam=?)", (cid,))
-                for table in ("trend", "tip", "sound", "stat", "rec_run", "rec", "rec_zone", "rec_x", "shot"):
+                for table in ("trend", "tip", "sound", "stat", "rec_run", "rec", "rec_zone", "rec_x", "rec_sugar", "shot"):
                     self._c.execute("DELETE FROM " + table + " WHERE cam=?", (cid,))
             self._rec_last.pop(cid, None)
 
@@ -401,6 +408,8 @@ class MotionStore:
             for zid, z in zones.items():
                 self._rz.append((c, ms, self._id(zid), _q(z.get("flow", 0)), _q(z.get("diff", 0)), int(z.get("bit", 0)),
                                  z.get("tex"), z.get("lum"), z.get("rel"), None if z.get("fill") is None else int(z["fill"])))
+                if z.get("sugar"):
+                    self._sugar.append((c, ms, self._id(zid), *(z["sugar"].get(k) for k in SUGAR_COLUMNS)))
                 if "alt" in z or "col" in z:
                     self._rx.append((c, ms, self._id(zid), z.get("alt"), z.get("col"), None if z.get("cbit") is None else int(z["cbit"])))
 
@@ -485,14 +494,20 @@ class MotionStore:
             if z in run["fill"]:
                 head += ["%s_tex" % z, "%s_lum" % z, "%s_rel" % z, "%s_fill" % z]
             for col in run.get("extra", {}).get(z, ()):
+                if col == "sugar":
+                    head.extend(f"{z}_sugar_{key}" for key in SUGAR_COLUMNS)
+                    continue
                 head += ["%s_color" % z, "%s_color_bit" % z] if col == "color" else ["%s_%s" % (z, col)]
         w.writerow(head + ["alive", "status"])
         rows = 0
         # StreamingResponse вызывает next() последовательно, но потоки пула могут меняться.
         db = sqlite3.connect(str(self.path), timeout=30, check_same_thread=False)
         try:
-            zrows = db.execute("SELECT z.ts, z.zone, z.flow, z.diff, z.bit, z.tex, z.lum, z.rel, z.fill, x.alt, x.col, x.cbit FROM rec_zone z "
-                               "LEFT JOIN rec_x x ON x.cam=z.cam AND x.ts=z.ts AND x.zone=z.zone WHERE z.cam=? AND z.ts>=? AND z.ts<? ORDER BY z.ts",
+            sugar = any("sugar" in cols for cols in run.get("extra", {}).values())
+            fields = ", " + ", ".join("s." + k for k in SUGAR_COLUMNS) if sugar else ""
+            join = "LEFT JOIN rec_sugar s ON s.cam=z.cam AND s.ts=z.ts AND s.zone=z.zone " if sugar else ""
+            zrows = db.execute(f"SELECT z.ts, z.zone, z.flow, z.diff, z.bit, z.tex, z.lum, z.rel, z.fill, x.alt, x.col, x.cbit{fields} FROM rec_zone z "
+                               f"LEFT JOIN rec_x x ON x.cam=z.cam AND x.ts=z.ts AND x.zone=z.zone {join}WHERE z.cam=? AND z.ts>=? AND z.ts<? ORDER BY z.ts",
                                (c, lo, hi))
             pend = zrows.fetchone()
             for ms, alive, st in db.execute("SELECT r.ts, r.alive, n.name FROM rec r JOIN names n ON n.id=r.status "
@@ -509,7 +524,12 @@ class MotionStore:
                     if z in run["fill"]:
                         row += ["", "", "", ""] if p is None else ["" if v is None else v for v in (p[5], p[6], p[7], p[8])]
                     for col in run.get("extra", {}).get(z, ()):
-                        vals = (None, None) if p is None and col == "color" else (None,) if p is None else (p[10], p[11]) if col == "color" else (p[9],)
+                        if col == "sugar":
+                            vals = p[12:] if p else (None,) * len(SUGAR_COLUMNS)
+                        elif col == "color":
+                            vals = p[10:12] if p else (None, None)
+                        else:
+                            vals = (p[9] if p else None,)
                         row += ["" if v is None else v for v in vals]
                 w.writerow(row + ["" if alive is None else alive, st])
                 rows += 1
@@ -553,7 +573,7 @@ class MotionStore:
             cams = [r[0] for r in self._c.execute("SELECT id FROM names").fetchall()]
         n = 0
         for c in cams:
-            for table, unit in (("trend", 10), ("tip", 1), ("sound", 1), ("rec", 1000), ("rec_zone", 1000), ("rec_x", 1000)):
+            for table, unit in (("trend", 10), ("tip", 1), ("sound", 1), ("rec", 1000), ("rec_zone", 1000), ("rec_x", 1000), ("rec_sugar", 1000)):
                 cut = int(edge * unit)
                 step = PURGE_CHUNK_S * unit
                 while True:
@@ -563,7 +583,7 @@ class MotionStore:
                             break
                         done = self._c.execute("DELETE FROM %s WHERE cam=? AND ts<?" % table, (c, min(cut, lo + step))).rowcount
                         self._c.commit()
-                        if table not in ("rec_zone", "rec_x"):
+                        if table not in ("rec_zone", "rec_x", "rec_sugar"):
                             n += done
         with self._lock:
             self._c.execute("DELETE FROM rec_run WHERE t1 IS NOT NULL AND t1<?", (edge,))

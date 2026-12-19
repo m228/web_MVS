@@ -168,9 +168,8 @@ function zonePointsOnTile(z, cam, g) {
 // зона только по яркости: что в ней сейчас
 const mvPresence = (lz) => {
   if (lz.sugar) {
-    if (lz.sugar.fill == null) return 'только цвет';
-    if (lz.sugar.zero && lz.sugar.fill < 5 || lz.sugar.fill === 0) return 'нет';
-    if (lz.sugar.fill >= 50) return 'есть';
+    if (lz.sugar.fill == null) return 'только цвет · нет эталона';
+    return (lz.fill == null ? 'нет решения' : lz.fill ? 'есть' : 'нет') + ' · ' + lz.sugar.fill + '%';
   }
   return lz.fill == null ? 'не настроено' : lz.fill ? 'есть' : 'нет';
 };
@@ -282,16 +281,14 @@ function drawMotionTile(index) {
     const pts = zonePointsOnTile(z, cam, g);
     const lz = live[z.id];
     const word = mvBadgeZone(cam, z) ? mvBadgeState(st, lz) : null;
-    const sugarMode = lz?.sugar && !problem && !lz.motion && lz.sugar.fill != null
-      ? mvZoneMode(st, {...lz, fill: mvPresence(lz) === 'есть' ? 1 : 0, bit: mvPresence(lz) === 'есть' ? 1 : 0}) : null;
-    const [stroke, fill] = MV_COLORS[word ? word[0] : sugarMode || mvZoneMode(st, lz)];
+    const [stroke, fill] = MV_COLORS[word ? word[0] : mvZoneMode(st, lz)];
     ctx.strokeStyle = stroke;
     ctx.fillStyle = fill;
     ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
     ctx.closePath(); ctx.fill(); ctx.stroke();
     if (word) { badges.push([pts, z.name, ...word]); return; }
-    const label = z.name + (lz && !problem ? '  ' + (lz.motion === false ? mvPresence(lz) : Number(lz.value).toFixed(2)) : '');
+    const label = z.name + (lz && !problem ? '  ' + (lz.sugar || lz.motion === false ? mvPresence(lz) : Number(lz.value).toFixed(2)) : '');
     ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(label, pts[0][0] + 4, pts[0][1] + 15);
     ctx.fillStyle = '#fff'; ctx.fillText(label, pts[0][0] + 4, pts[0][1] + 15); ctx.lineWidth = 2;
   });
@@ -615,7 +612,7 @@ function onMotionHover(event) {
     : hit.type === 'belt'
     ? hit.name + ' — ' + (problem || blText(lz) || 'нет данных')
     : hit.name + (problem ? ' — ' + problem : lz && hit.type === 'level'
-    ? ' · заполнено ' + Number(lz.level).toFixed(1) + ' % · сырое ' + Number(lz.raw).toFixed(1) + ' %' : lz && lz.motion === false
+    ? ' · заполнено ' + Number(lz.level).toFixed(1) + ' % · сырое ' + Number(lz.raw).toFixed(1) + ' %' : lz?.sugar ? ' · ' + mvPresence(lz) : lz && lz.motion === false
     ? ' · ' + mvPresence(lz) + ' · ' + MD_FILL_NAME[lz.fill_metric] + ' ' + mdFillFmt(lz.fill_metric, lz[lz.fill_metric]) : lz
     ?' · ' + (mvBadgeZone(cam, hit) ? mvBadgeState(st, lz)[1] : lz.bit ? 'крутится' : 'стоит') + ' · diff ' + Number(lz.diff).toFixed(2) + ' · flow ' + Number(lz.flow).toFixed(2) : '');
   tip.style.left = Math.min(event.clientX + 14, window.innerWidth - 260) + 'px';

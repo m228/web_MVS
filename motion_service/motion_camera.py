@@ -281,6 +281,9 @@ class CameraWorker(threading.Thread):
         # тренд цвета окон: тот же накопитель, на месте «зернистости» — доля цвета, на месте «жом есть» — бит «цвет тот»
         self._col = fill_trend_for((str(self.data_dir), self.id, "color"), {z["id"]: repr((z.get("points"), z["color"].get("samples"), z["color"].get("tol")))
                                                                             for z in cam_cfg["zones"] if z.get("color")})
+        self._sugar = fill_trend_for((str(self.data_dir), self.id, "sugar"), {
+            z["id"]: repr((z["points"], z.get("empty"), z["sugar"])) for z in cam_cfg["zones"] if z.get("sugar")
+        }) if any(z.get("sugar") for z in cam_cfg["zones"]) else None
         self._glass = fill_trend_for((str(self.data_dir), self.id, "glass"), self._glass_signatures())
         # зоны-палки (flow — угол), прозрачность (flow — мутность) и уровнемеры (flow — %): значение не «максимум за секунду», а самое позднее хорошее
         self._angle_ids = frozenset(z["id"] for z in cam_cfg["zones"] if z["type"] in ("cycle", "clarity") + GAUGE_TYPES)
@@ -531,6 +534,11 @@ class CameraWorker(threading.Thread):
             fill = self._fill.history(window_s, points)       # признак «вид окна» — свой ряд времени: правый край тот же «сейчас»
             if fill:
                 out["fill"] = fill
+            if self._sugar:
+                sugar = self._sugar.history(window_s, points)
+                if sugar:
+                    out["sugar"] = {"t": sugar["t"], "ok": sugar["ok"], "zones": {
+                        zid: {"pct": d["tex"], "fill": d["fill"]} for zid, d in sugar["zones"].items()}}
             glass = self._glass.history(window_s, points)
             if glass and glass["zones"]:
                 out["glass"] = {"t": glass["t"], "ok": glass["ok"],
@@ -550,6 +558,10 @@ class CameraWorker(threading.Thread):
         с empty — разница с этим снимком. points — в пикселях кадра frame_size. None — кадра ещё нет. Конфиг не меняет."""
         with self._lock:
             f = self._frame
+            if what in ("sugar_white", "sugar_empty") and (
+                    not self._connected or self._stale() or not self._state
+                    or not self._state.get("alive") or self._state.get("corrupt")):
+                raise ValueError("Нет свежего кадра. Проверьте связь с камерой.")
         if f is None:
             return None
         h, w = f.shape[:2]
@@ -557,7 +569,7 @@ class CameraWorker(threading.Thread):
         x, y, bw, bh = bbox
         sq = f[y:y + bh, x:x + bw]
         if what == "sugar_white":
-            return {"white": motion_color.sugar_white(sq, mask)}
+            return {"white": dict(motion_color.sugar_white(sq, mask), thumb=motion_color.jpeg_b64(sq), ts=round(time.time(), 1))}
         if what == "color":
             if f.ndim != 3:
                 raise ValueError("в кадре нет цвета")
@@ -724,6 +736,10 @@ class CameraWorker(threading.Thread):
         for zid, f in self._fill.stats(window_s).items():       # вид окна: tex / lum / rel — ср / мин / макс
             if zid in zones:
                 zones[zid]["fill"] = f
+        if self._sugar:
+            for zid, f in self._sugar.stats(window_s).items():
+                if zid in zones:
+                    zones[zid]["sugar"] = f["tex"]
         for zid, f in self._col.stats(window_s).items():        # цвет: доля — ср / мин / макс
             if zid in zones:
                 zones[zid]["color"] = f["tex"]
@@ -833,6 +849,8 @@ class CameraWorker(threading.Thread):
             for z in self.cfg["zones"]:
                 if z["enabled"]:
                     cols = ([z["fill_metric"]] if z.get("fill_metric") in ("rough", "empty") else []) + (["color"] if z.get("color") else [])
+                    if z.get("sugar"):
+                        cols.append("sugar")
                     if cols:
                         self._rec_x[z["id"]] = cols
             try:
@@ -860,7 +878,9 @@ class CameraWorker(threading.Thread):
                 if zid in self._rec_fill:           # признак вида окна (зернистость, яркость, жом есть) — для подбора порогов по записи
                     v.update(tex=z.get("tex"), lum=z.get("lum"), rel=z.get("rel"), fill=z.get("fill"))
                 for col in self._rec_x.get(zid, ()):
-                    if col == "color":
+                    if col == "sugar":
+                        v["sugar"] = z.get("sugar")
+                    elif col == "color":
                         v.update(col=z.get("color_pct"), cbit=z.get("color_bit"))
                     else:
                         v["alt"] = z.get(col)
@@ -936,6 +956,12 @@ class CameraWorker(threading.Thread):
     def _color_zones(zones: list) -> dict:
         """Зоны с цветом: {зона: (доля цвета, 0, 0, бит «цвет тот»)} — для накопителя тренда."""
         return {z["id"]: (z["color_pct"], 0.0, 0.0, z.get("color_bit")) for z in zones if z.get("color_pct") is not None and z.get("type") != "clarity"}
+
+    def _sugar_add(self, ts, zones, alive):
+        if self._sugar:
+            values = {z["id"]: (z["sugar"]["fill"], 0., 0., z["fill"]) for z in zones
+                      if alive and z.get("sugar") and z["sugar"].get("fill") is not None}
+            self._sugar.add(ts, values, alive, keep_empty=True)
 
     def _glass_signatures(self):
         return {z["id"]: repr((self.cfg["url"], self.cfg.get("frame_size"), z["points"], z.get("outline"),
@@ -1026,6 +1052,7 @@ class CameraWorker(threading.Thread):
                 if state["alive"]:
                     self._tip_add(state["ts"], state["zones"])
                 self._fill.add(state["ts"], self._fill_zones(state["zones"]), bool(state["alive"]))
+                self._sugar_add(state["ts"], state["zones"], bool(state["alive"]))
                 self._glass_add(state["ts"], state["zones"], bool(state["alive"]))
                 self._col.add(state["ts"], self._color_zones(state["zones"]), bool(state["alive"]))
                 if state["alive"]:
@@ -1070,6 +1097,7 @@ class CameraWorker(threading.Thread):
                 self._stamps.append(now)
                 self._push_history(now, {z["id"]: (z["flow"], z["diff"], z["bit"]) for z in st["zones"]}, 0)
                 self._fill.add(now, self._fill_zones(st["zones"]), False)
+                self._sugar_add(now, (), False)
                 self._glass_add(now, (), False)
                 self._col.add(now, self._color_zones(st["zones"]), False)
                 self._rec_write(now, {z["id"]: z for z in st["zones"]}, "битый кадр (серая каша)")

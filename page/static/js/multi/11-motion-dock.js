@@ -445,9 +445,9 @@ function mdColorHtml(cam, z, a) {
 const mdWhen = (ts) => { const d = new Date(ts * 1000), p2 = (v) => String(v).padStart(2, '0'); return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()); };
 const mdEmptyWarnText = (w) => (w ? '⚠ Пустой вид устарел? ' + w + '. Переснимите, когда окно пустое.' : '');
 // снимок пустого окна: миниатюра, дата, режим камеры и предупреждение
-function mdEmptyShotHtml(e, warn, id) {
+function mdEmptyShotHtml(e, warn, id, label = 'Пустой вид') {
   if (!e) return '';
-  return `<div class="md-empty">${e.thumb ? `<img src="data:image/jpeg;base64,${escapeHtml(e.thumb)}" alt="пустой вид" title="Так окно выглядело, когда нажали «сейчас пусто»" />` : ''}` +
+  return `<div class="md-empty">${e.thumb ? `<img src="data:image/jpeg;base64,${escapeHtml(e.thumb)}" alt="${escapeHtml(label)}" title="${escapeHtml(label)}" />` : ''}` +
     `<span>${e.ts ? 'снят ' + mdWhen(e.ts) : 'снят раньше, даты нет'}${e.ir == null ? '' : e.ir ? ' · камера в ч/б' : ' · камера в цвете'}</span></div>` +
     `<div class="md-warn"${id ? ` id="${id}"` : ''}${warn ? '' : ' hidden'}>${escapeHtml(mdEmptyWarnText(warn))}</div>`;
 }
@@ -472,6 +472,29 @@ function mdPaintColor(k, zc, zl, alive) {
   g.innerHTML = mdGauge(pct || 0, zc.color.off, zc.color.on, 0, 100, zl.color_bit ? 'var(--success)' : 'var(--muted)');
   if (v) v.textContent = pct == null ? '–' : Math.round(pct) + ' %';
 }
+function mdSugarSamples(cam, z) {
+  const a = `data-md="z" data-cam="${escapeHtml(cam.id)}" data-i="${cam.zones.indexOf(z)}"`;
+  const sample = (field, label, ref) => `<div>
+    <button type="button" class="btn-secondary md-x" data-kip ${a} data-f="${field}">${label}</button>
+    ${ref ? mdEmptyShotHtml(ref, '', null, label) : '<small>Нет образца</small>'}</div>`;
+  return `<div class="md-sugar-samples">${sample('takeempty', 'Сейчас пусто', z.empty)}
+    ${sample('takewhite', 'Сейчас белый сахар', z.sugar.white)}</div>`;
+}
+
+async function mdSugarSample(cam, z, white) {
+  if (mvReadOnly() || !z.sugar) return;
+  const prompt = white ? 'Лоток заполнен белым сахаром без комков?' : 'Лоток сейчас пустой?';
+  if (!confirm(z.name + ' · ' + prompt + ' Запомнить текущий кадр?')) return;
+  const points = JSON.stringify(z.points);
+  const r = await mvJson('/api/motion/window_sample', { camera: cam.id, what: white ? 'sugar_white' : 'sugar_empty',
+    points: z.points, frame_size: cam.frame_size });
+  const ref = white ? r?.white : r?.empty;
+  if (!ref) { alert('Образец не снят. ' + (r?.detail || r?.error || 'Нет ответа')); return; }
+  const now = mvCam(cam.id)?.zones.find(q => q.id === z.id);
+  if (!now?.sugar || JSON.stringify(now.points) !== points || mvReadOnly()) return;
+  mdEdit(() => { if (white) now.sugar.white = ref; else now.empty = ref; }, true);
+}
+
 async function mdTakeEmpty(cam, z) {
   if (!confirm('Сейчас в окне «' + z.name + '» ПУСТО? Программа запомнит этот вид.')) return;
   const r = await mvJson('/api/motion/window_sample', { camera: cam.id, what: 'empty', points: z.points, frame_size: cam.frame_size });
@@ -525,7 +548,13 @@ function mdZoneCardHtml(cam, z, i) {
         <div class="md-zone__row"><span class="md-lbl" title="Защита от одиночных всплесков: бит зоны меняется, только когда порог выполнен столько кадров анализа ПОДРЯД. Один проскочивший кадр счёт сбрасывает.">кадров подряд</span>${arrows(mdNum(a + ' data-f="fon"', z.frames_to_on == null ? 3 : z.frames_to_on, 'min="1" max="1000"'), mdNum(a + ' data-f="foff"', z.frames_to_off == null ? 4 : z.frames_to_off, 'min="1" max="1000"'))}</div>
         ${mdLearnHtml(cam, z, a)}
         <div class="md-zstat" id="md-st-${k}" title="Значения диффа и потока по зоне: сейчас, среднее, минимум и максимум за выбранный период (только кадры в норме). Жирным — метрика, по которой решает зона."></div>` : '';
-  const fillBody = fm ? `
+  const fillBody = z.sugar ? `
+        <div class="md-zone__row"><span class="md-lbl">Порог, %</span>${fillArrows(
+          mdNum(a + ' data-f="fllon"', z.fill_on, 'min="1" max="100" title="Есть при заполнении от этого процента"'),
+          mdNum(a + ' data-f="flloff"', z.fill_off, 'min="0" max="99" title="Нет при заполнении до этого процента"'))}</div>
+        <div class="md-zone__row"><b id="md-zf-${k}">${z.empty ? 'Ожидаю кадр' : 'Нет эталона пустого лотка'}</b></div>
+        <div class="md-zstat" id="md-fst-${k}"></div>
+        ${mdSugarSamples(cam, z)}` : fm ? `
         <div class="md-zone__row"><span class="md-lbl">признак</span><select ${a} data-f="fmetric" ${z.sugar ? 'disabled' : ''}>${mdSel(MD_FILL_METRICS, z.fill_metric)}</select></div>
         <div class="md-zone__row"><span class="md-lbl">порог</span>${fillArrows(mdNum(a + ' data-f="fllon"', z.fill_on || 0, 'step="0.01" min="0" title="Верхний порог яркости. 0 — пороги не заданы, только измерение"'), mdNum(a + ' data-f="flloff"', z.fill_off || 0, 'step="0.01" min="0" title="Нижний порог яркости"'))}
           <label class="md-lbl" title="Перевернуть решение: есть, когда значение НИЖЕ нижнего порога (нет — когда выше верхнего). Включайте, если материал в этом окне темнее, чем пустое место. «Обучить» ставит галочку само."><input type="checkbox" ${a} data-f="finvert"${z.fill_invert ? ' checked' : ''} /> инверсия</label></div>
@@ -545,7 +574,7 @@ function mdZoneCardHtml(cam, z, i) {
         <div class="md-zr__nm"><b>${escapeHtml(z.name)}</b><span class="md-zr__pill" id="md-zp-${k}">–</span>${z.fill_metric === 'empty' ? `<span class="md-zr__warn" id="md-zw-${k}" hidden>пустой вид?</span>` : ''}</div>
         ${z.color && !only ? mdColorGlHtml(k) : ''}
         ${mot ? mini('md-ch', 'Движение', 'md-zv', 'md-gm') : ''}
-        ${fm ? mini('md-fmini', 'Наличие', 'md-gfv', 'md-gf') : ''}
+        ${fm ? mini('md-fmini', z.sugar ? 'Заполнение' : 'Наличие', 'md-gfv', 'md-gf') : ''}
         ${only ? mini('md-ch', 'Цвет', 'md-gcv', 'md-gc') : ''}
       </div>
       <div class="md-window-tools">
@@ -571,7 +600,7 @@ function mdZoneCardHtml(cam, z, i) {
       ${snd ? mdSndColHtml(cam) : ''}
       <div class="md-zr__charts">
         ${mot ? chart('motion', 'md-mch-', 'движение') : ''}
-        ${fm ? chart('fill', 'md-fch-', 'наличие') : ''}
+        ${fm ? chart('fill', 'md-fch-', z.sugar ? 'заполнение, %' : 'наличие') : ''}
         ${only ? chart('motion', 'md-mch-', 'цвет, %') : z.color ? chart('fill', 'md-cch-', 'цвет, %') : ''}
         ${snd ? mdSndChartHtml(cam, 'md-sch-' + k) : ''}
       </div>
@@ -923,6 +952,7 @@ function mdOnZone(t, cam) {
   if (mdOnLearn(t, cam, z) || mdOnBright(t, cam, z) || mdOnColorLearn(t, cam, z)) return;
   if (ggIs(z) && ggOnZone(t, cam, z)) return;
   if (z.type === 'belt' && blOnZone(t, cam, z)) return;
+  if (z.sugar && (f === 'takewhite' || f === 'takeempty')) { mdSugarSample(cam, z, f === 'takewhite'); return; }
   if (t.dataset.f === 'takeempty') { mdTakeEmpty(cam, z); return; }
   if (['ctol', 'con', 'coff', 'ckind', 'caddr'].includes(t.dataset.f) && z.color) {
     const cf = t.dataset.f, v = Math.max(0, Math.min(100, parseFloat(t.value) || 0));
@@ -1004,6 +1034,15 @@ function mdOnZone(t, cam) {
     return;
   }
   if (z.sugar && (f === 'fillon' || f === 'fmetric')) return;
+  if (z.sugar && (f === 'fllon' || f === 'flloff')) {
+    const on = f === 'fllon' ? t.valueAsNumber : z.fill_on;
+    const off = f === 'flloff' ? t.valueAsNumber : z.fill_off;
+    if (!(off >= 0 && off < on && on <= 100)) {
+      t.value = f === 'fllon' ? z.fill_on : z.fill_off;
+      alert('Пороги от 0 до 100%. Верхний должен быть больше нижнего.');
+      return;
+    }
+  }
   if (f === 'fillon' && !t.checked && z.fill_on > 0 && !confirm('Выключить «Наличие» у зоны «' + z.name + '»? Заданные пороги сотрутся.')) { t.checked = true; return; }
   mdEdit(() => {
     if (f === 'radius') z.radius = Math.max(20, parseFloat(t.value) || 20);
@@ -1098,7 +1137,7 @@ async function mdDrawTrends() {
     if (!h || h.error || !h.zones) return;
     // со звуком правый край общий — часы сервиса: без кадров движение и яркость не «прилипают» к правому краю рядом с живым звуком
     const end = h.sound ? Math.max(h.sound.now || 0, (h.t || [])[(h.t || []).length - 1] || 0) : 0;
-    cams[k].zones.forEach((z) => { mdDrawChart(cams[k], z, h.zones[z.id], h.t || [], h.ok || [], end, h.glass); mdDrawFillChart(cams[k], z, h.fill, end); mdDrawColorChart(cams[k], z, h.color, end); });
+    cams[k].zones.forEach((z) => { mdDrawChart(cams[k], z, h.zones[z.id], h.t || [], h.ok || [], end, h.glass); mdDrawFillChart(cams[k], z, z.sugar ? h.sugar : h.fill, end); mdDrawColorChart(cams[k], z, h.color, end); });
     mdDrawSound(cams[k], h, end);
     mdDrawMirrorCharts(cams[k], h);
     mdDrawLevelChart(cams[k], h);
@@ -1167,7 +1206,10 @@ function mdPaintZoneStats() {
       const fe = mdEl('md-fst-' + c.id + '-' + z.id);
       if (fe && z.fill_metric && z.fill_metric !== 'off') {
         const zs = sr && sr.zones && sr.zones[z.id];
-        fe.innerHTML = mdFillStatHtml(z, live[z.id], zs && zs.fill);
+        if (z.sugar) {
+          const s = zs?.sugar;
+          fe.textContent = s ? `Заполнение · ср ${s.avg}% · мин ${s.min}% · макс ${s.max}%` : 'Нет данных о заполнении';
+        } else fe.innerHTML = mdFillStatHtml(z, live[z.id], zs && zs.fill);
       }
       const ce = mdEl('md-cst-' + c.id + '-' + z.id);
       if (ce) ce.innerHTML = mdColorStatHtml(live[z.id], sr && sr.zones && sr.zones[z.id] && sr.zones[z.id].color);
@@ -1259,17 +1301,19 @@ function mdDrawFillChart(cam, z, fh, end) {
   if (!cvs.length) return;
   const words = z.motion === false ? MD_FILL_PRESENCE : ['пусто', 'есть'];
   const d = fh && fh.zones && fh.zones[z.id];
-  const vals = d ? d[m] : [];
+  const vals = d ? d[z.sugar ? 'pct' : m] || [] : [];
   const decide = (z.fill_on || 0) > 0;
   const seen = vals.filter((v) => v != null).concat(decide ? [z.fill_on, z.fill_off] : []);
   let lo = seen.length ? Math.min(...seen) : 0, hi = seen.length ? Math.max(...seen) : 1;
   const pad = Math.max((hi - lo) * 0.1, m === 'lum' ? 2 : 0.02);
   lo -= pad; hi += pad;
   if (m === 'lum') { lo = Math.max(0, Math.floor(lo)); hi = Math.min(255, Math.ceil(hi)); } else { lo = Math.max(0, Math.round(lo * 100) / 100); hi = Math.round(hi * 100) / 100; }
+  if (z.sugar) { lo = 0; hi = 100; }
   const fill = d ? d.fill : [];
   const lines = decide ? [{ v: z.fill_on, color: '#ef4444' }, { v: z.fill_off, color: '#f59e0b' }] : [];
   const tip = (i) => {
     const f = fill[i];
+    if (z.sugar) return vals[i] == null ? 'Нет данных' : 'Заполнение ' + vals[i] + '%' + (f == null ? '' : ' · ' + words[f]);
     return MD_FILL_NAME[m] + ' <b>' + mdFillFmt(m, vals[i]) + '</b>' + (decide && f != null ? ' · ' + words[f] : '');
   };
   cvs.forEach((cv) => mdDrawSeries(cv, fh ? fh.t || [] : [], vals, fh ? fh.ok || [] : [], lo, hi,
@@ -2029,7 +2073,8 @@ function mdPaintZoneRow(k, zc, zl, alive) {
   mdPaintEmptyWarn(k, zl, alive);
   const bright = zc.motion === false;
   let st, txt;
-  if (bright && zc.color && (zc.fill_metric || 'off') === 'off') [st, txt] = !alive ? ['i', 'нет данных'] : zl.color_bit ? ['m', 'цвет тот'] : ['e', 'не тот'];
+  if (zc.sugar) [st, txt] = !alive || !zl.sugar ? ['i', 'нет данных'] : [zl.fill == null ? 'i' : zl.fill ? 'm' : 'e', mvPresence(zl)];
+  else if (bright && zc.color && (zc.fill_metric || 'off') === 'off') [st, txt] = !alive ? ['i', 'нет данных'] : zl.color_bit ? ['m', 'цвет тот'] : ['e', 'не тот'];
   else if (bright) [st, txt] = !alive ? ['i', 'нет данных'] : zl.state == null ? ['i', 'не настроено'] : zl.state ? ['m', 'есть'] : ['e', 'нет'];
   else if (zl.state != null) [st, txt] = MD_ZSTATE[zl.state];
   else if (zl.bit) [st, txt] = ['m', 'движется'];
@@ -2043,7 +2088,11 @@ function mdPaintZoneRow(k, zc, zl, alive) {
     gm.innerHTML = mdGauge(v, zc.off, zc.on, 0, Math.max(zc.on * 2, v * 1.15, 0.5), zl.bit ? 'var(--success)' : 'var(--muted)');
   }
   const gf = mdEl('md-gf-' + k);
-  if (gf && zl.tex !== undefined) {
+  if (gf && zc.sugar) {
+    const pct = alive ? zl.sugar?.fill : null;
+    gf.innerHTML = pct == null ? '' : mdGauge(pct, zc.fill_off, zc.fill_on, 0, 100, zl.fill ? 'var(--success)' : 'var(--muted)');
+    mdEl('md-gfv-' + k).textContent = pct == null ? '–' : pct + '%';
+  } else if (gf && zl.tex !== undefined) {
     const m = zc.fill_metric, v = Number(zl[m]) || 0;
     const [lo, hi] = m === 'rel' ? [0.4, 1.0] : m === 'lum' ? [0, 255] : [0, Math.max(zc.fill_on * 1.6, v * 1.2, 1)];
     gf.innerHTML = mdGauge(v, zc.fill_off, zc.fill_on, lo, hi, zl.fill ? (bright ? 'var(--success)' : 'var(--warning)') : bright && zl.fill == null ? 'var(--muted)' : 'var(--danger)');
@@ -2092,8 +2141,8 @@ function paintMotionDockLive() {
       const val = mdEl('md-zv-' + c.id + '-' + z.id);
       if (val) val.textContent = ggIs(z) ? ggValueText(z) : Number(z.value).toFixed(2);
       const fl = mdEl('md-zf-' + c.id + '-' + z.id);
-      if (fl) fl.textContent = mdFillText(z);
       const zc = c.zones.find((q) => q.id === z.id);
+      if (fl) fl.textContent = zc?.sugar ? (res.alive && z.sugar ? mvPresence(z) : 'Нет данных') : mdFillText(z);
       if (zc && zc.type === 'belt') blPaintLive(c, zc, z, !!res.alive);
       else if (zc && zc.type !== 'cycle') mdPaintZoneRow(c.id + '-' + z.id, zc, z, !!res.alive);
     });

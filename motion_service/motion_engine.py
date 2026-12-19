@@ -397,16 +397,24 @@ def _norm_zone(z: dict, cam_id: str) -> dict:
     if sugar is not None:
         if not isinstance(sugar, dict) or fill["fill_metric"] != "empty":
             raise ValueError(where + ": для сахара нужен режим сравнения с лотком")
+        # Legacy thresholds measured brightness difference, never percentages.
+        if sugar.get("presence") != "percent":
+            fill.update(fill_on=30, fill_off=15)
+        if not 0 <= fill["fill_off"] < fill["fill_on"] <= 100:
+            raise ValueError(where + ": пороги заполнения должны быть от 0 до 100, верхний больше нижнего")
+        fill["fill_invert"] = False
         white = sugar.get("white")
         if white is not None:
             if not isinstance(white, dict) or any(not isinstance(white.get(k), list) or
                     len(white[k]) != motion_color.EMPTY_N ** 2 for k in ("g", "b")):
                 raise ValueError(where + ": неверный образец белого сахара")
+            meta = _empty_cfg(white, where + ".white")
             white = {k: [_num(v, where + ".white", lo, hi) for v in white[k]]
                      for k, lo, hi in (("g", 0, 255), ("b", -128, 128))}
             if not all(np.isfinite(white[k]).all() for k in white):
                 raise ValueError(where + ": неверное значение эталона")
-        sugar = {"auto_zero": bool(sugar.get("auto_zero", True)),
+            white.update({k: meta[k] for k in ("thumb", "ts") if k in meta})
+        sugar = {"presence": "percent", "auto_zero": bool(sugar.get("auto_zero", True)),
                  **({"white": white} if white else {}),
                  "cols": _num(sugar.get("cols", 5), where + ".sugar.cols", 2, 40, True),
                  "rows": _num(sugar.get("rows", 3), where + ".sugar.rows", 2, 40, True),
@@ -1371,6 +1379,15 @@ class ZoneRT:
         """Цвет окна по цветному кадру → бит зоны: у окна «только цвет» это бит цвета, у остальных бит не меняется. Звать после step()."""
         if self.cfg.get("sugar"):
             self.sugar = motion_color.sugar_grid(frame, self.bbox, self.mask, self.cfg, self.sugar_zero, now)
+            pct = self.sugar["fill"] if self.sugar else None
+            if pct is None:
+                self.fill_hys.reset()
+                self.fill = None
+            else:
+                self.fill = self.fill_hys.update(pct)
+            if not self.motion:
+                self.value = pct or 0.0
+                bit = self.fill or 0
         if not self.color:
             return bit
         cbit = self.color.step(frame, self.fill if self.fill_metric != "off" else None)
@@ -1386,7 +1403,7 @@ class ZoneRT:
         if now - self._ir_t >= 5.0:
             x, y, w, h = self.bbox
             self._ir, self._ir_t = motion_color.is_ir(None if frame is None else frame[y:y + h, x:x + w]), now
-        self.watch.step(now, self.cfg["empty"], self.empty, None if self.cfg.get("fill_invert") else self.fill, self.cfg.get("fill_off", 0),
+        self.watch.step(now, self.cfg["empty"], self.empty, None if self.cfg.get("fill_invert") else self.fill, motion_color.EMPTY_OFF if self.cfg.get("sugar") else self.cfg.get("fill_off", 0),
                         self.ring_now, self._ir)
 
     def step(self, prev: np.ndarray, cur: np.ndarray, dt: float) -> int:
@@ -1442,7 +1459,7 @@ class ZoneRT:
         self.rel = sum(v[2] for v in self.hist_fill) / n
         if self.fill_metric in ("rough", "empty"):
             setattr(self, self.fill_metric, sum(v[3] for v in self.hist_fill) / n)
-        if self.fill_hys and not (self.fill_metric == "empty" and not self.cfg.get("empty")):     # пустой вид ещё не снят — решения нет
+        if self.fill_hys and not self.cfg.get("sugar") and not (self.fill_metric == "empty" and not self.cfg.get("empty")):     # пустой вид ещё не снят — решения нет
             self.fill = self.fill_hys.update(getattr(self, self.fill_metric))
 
 

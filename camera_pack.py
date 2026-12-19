@@ -20,7 +20,7 @@ GROUPS = {"trends", "metrics", "sound", "events", "photos", "audio", "video"}
 # Table, time column, stored units per second.
 SERIES = {
     "trends": [("trend", "ts", 10), ("tip", "ts", 1), ("stat", "key", 0.1)],
-    "metrics": [("rec", "ts", 1000), ("rec_zone", "ts", 1000), ("rec_x", "ts", 1000)],
+    "metrics": [("rec", "ts", 1000), ("rec_zone", "ts", 1000), ("rec_x", "ts", 1000), ("rec_sugar", "ts", 1000)],
     "sound": [("sound", "ts", 1)],
     "photos": [("shot", "ts", 1)],
 }
@@ -74,7 +74,8 @@ class CameraPack(data_pack.Collector):
                     nonlocal estimated_db
                     self._check()
                     if not db.execute(f"SELECT 1 FROM {alias}.sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
-                        self._warn("Нет таблицы " + table)
+                        if table != "rec_sugar":  # optional on older Motion versions
+                            self._warn("Нет таблицы " + table)
                         return
                     if preview:
                         query = f"FROM {alias}.{table} WHERE {where}"

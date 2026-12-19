@@ -100,3 +100,105 @@ def test_sugar_archive(tmp_path):
     assert shot.exists()
     csv = (shot.parent / 'sugar.csv').read_text(encoding='utf-8-sig')
     assert 'raw_fill,fill,zero' in csv and shot.name in csv and '100.0' in csv
+
+
+def test_presence_uses_grid_not_brightness_and_resets():
+    cfg = config(auto_zero=False)
+    assert (cfg["fill_on"], cfg["fill_off"]) == (30, 15)
+    cfg.update(fill_frames=2, fill_on=35, fill_off=10)
+    z = engine.ZoneRT(engine._norm_zone(cfg, "tray"), (100, 60), (100, 60))
+    assert z.fill_hys.on == 35
+    frame = np.full((60, 100, 3), 135, np.uint8)
+
+    def sample(width):
+        frame[:] = 135
+        frame[:, :width] = 220
+        gray = frame[:, :, 0]
+        return z.step_color(frame, z.step(gray, gray, .3))
+
+    assert [sample(25) for _ in range(3)] == [0, 0, 0]
+    assert [sample(40), sample(40), sample(25)] == [0, 1, 1]
+    assert [sample(5), sample(5)] == [1, 0]
+    sample(60)
+    z.step_color(None, 0)
+    assert z.fill is None and sample(60) == 0
+    del cfg["empty"]
+    z = engine.ZoneRT(cfg, (100, 60), (100, 60))
+    assert sample(100) == 0 and z.fill is None and z.sugar["fill"] is None
+
+
+def test_sugar_history_skips_unknown():
+    from motion_camera import CameraWorker
+    from motion_fill_trend import FillTrend
+    worker = CameraWorker.__new__(CameraWorker)
+    worker._sugar = FillTrend()
+    for ts, pct in enumerate([None, 0, 82, None]):
+        worker._sugar_add(ts, [dict(id="s1", sugar=dict(fill=pct), fill=None if pct is None else int(pct > 30))], True)
+    history = worker._sugar.history(60)["zones"]["s1"]
+    assert history["tex"] == [None, 0, 82, None]
+    assert history["fill"] == [None, 0, 1, None]
+
+
+def test_sugar_export_and_retention(tmp_path):
+    import time
+    import sqlite3
+    import zipfile
+    import camera_pack
+    from motion_store import MotionStore
+    folder = tmp_path / "motion_service" / "data"
+    folder.mkdir(parents=True)
+    s = MotionStore(folder / "motion.db")
+    t = time.time() - 60
+    try:
+        s.rec_start("cam", ["s1"], {"s1"}, t, {"s1": ["empty", "sugar"]})
+        for i, pct in enumerate([None, 0, 82.1]):
+            s.rec_add("cam", t + i + 1, 1, "ok", {"s1": dict(sugar=dict(fill=pct, score=12, b=2, spots=3))})
+        s.rec_add("cam", t + 5, None, "lost", {})
+        lines = s.export_run_csv(s.runs()[0]).decode("utf-8-sig").splitlines()
+        idx = lines[0].split(";").index("s1_sugar_fill")
+        assert [row.split(";")[idx] for row in lines[1:]] == ["", "0.0", "82.1", ""]
+        assert len({len(row.split(";")) for row in lines}) == 1
+        pack = camera_pack.CameraPack(tmp_path, "cam", lambda: "")
+        pack.out_dir.mkdir(parents=True, exist_ok=True)
+        pack._build(tmp_path / "out.zip", t, t + 6, ({"metrics"}, "cam", None))
+        with zipfile.ZipFile(tmp_path / "out.zip") as archive:
+            archive.extract("camera.sqlite", tmp_path)
+        db = sqlite3.connect(tmp_path / "camera.sqlite")
+        try:
+            assert db.execute("SELECT fill,score,spots FROM rec_sugar ORDER BY ts").fetchall() == [
+                (None, 12, 3), (0, 12, 3), (82.1, 12, 3)]
+        finally:
+            db.close()
+        s.purge_raw(t + 100)
+        assert not s._c.execute("SELECT * FROM rec_sugar").fetchall()
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("kind", ["sugar_empty", "sugar_white"])
+def test_sugar_references_require_live_frame(kind):
+    import threading
+    from motion_camera import CameraWorker
+    w = CameraWorker.__new__(CameraWorker)
+    w._lock = threading.Lock()
+    w._frame = np.full((60, 100, 3), 205, np.uint8)
+    w._connected = True
+    w._state = dict(alive=True)
+    w._pub_mono = None
+    def capture():
+        return w.window_sample(config()["points"], [100, 60], kind)
+    ref = capture()[kind.split("_")[1]]
+    assert ref["thumb"] and ref["ts"]
+    if kind == "sugar_white":
+        assert config(white=ref)["sugar"]["white"] == ref
+    w._state["corrupt"] = True
+    with pytest.raises(ValueError):
+        capture()
+    w._state["corrupt"] = False
+    w._connected = False
+    with pytest.raises(ValueError):
+        capture()
+    w._connected = True
+    w._stale = lambda: True
+    with pytest.raises(ValueError):
+        capture()

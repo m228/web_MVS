@@ -217,6 +217,9 @@ function mdMarkUi() {
       mdEl('mmWhite').disabled = mdEl('mmPhoto').disabled = mdEl('mmEmpty').disabled || m.calibrating;
       mdEl('mmEmpty').disabled = mdEl('mmWhite').disabled;
       mdEl('mmClearTray').hidden = !snap;
+      const hint = mdEl('mmTrayHint');
+      hint.style.color = snap ? '#4ade80' : '#fbbf24';
+      hint.textContent = snap ? 'Эталон пустого лотка выбран. Доступны цвет и заполнение.' : 'Только цвет. Наличие сахара неизвестно. Загрузите фото пустого лотка или нажмите «сейчас пусто», когда лоток опустеет.';
       mdEl('mmWhiteClear').hidden = !m.sugarWhite;
       mdEl('mmWhiteState').textContent = m.sugarWhite
         ? '✓ Подгонка по белому включена. Порог применяется после поправки.'
@@ -232,7 +235,7 @@ function mdMarkUi() {
     mdEl('mmPip').disabled = m.samples.length >= 6;
     mdEl('mmTol').value = m.tol; mdEl('mmTolV').textContent = m.tol;
     mdEl('mmSetMotion').hidden = !m.mm.has('motion') || !whole;
-    mdEl('mmResult').innerHTML = m.sugar ? 'Цветность · жёлтые участки · заполнение' : mkResultText(m);
+    mdEl('mmResult').innerHTML = m.sugar ? (snap ? 'Цветность · жёлтые участки · заполнение' : 'Цветность · жёлтые участки') : mkResultText(m);
   } else {
     mdEl('mmGauge').hidden = !level;
     mdEl('mmGShape').hidden = mdEl('mmDirBox').hidden = !level;
@@ -342,6 +345,7 @@ function mkLiveRows(m, cam) {
     else if (r) {
       const s = m.sign, v = r[s], same = old && old.fill_metric === s && old.fill_on > 0;
       if (m.sugar && !mkCurEmpty(m, cam)) out.push(['presence', 'Только цвет · заполнение без эталона не измеряется']);
+      else if (m.sugar) out.push(['presence', 'Заполнение по сетке · результат после сохранения']);
       else if (s === 'empty' && v == null) out.push(['presence', 'Наличие: пустой вид не снят — нажмите «сейчас пусто»']);
       else if (v != null) {
         const on = same ? old.fill_on : s === 'empty' ? (m.empty ? m.empty.fill_on : 12) : 0;
@@ -778,7 +782,7 @@ async function mkSugarSample(file) {
       c.drawImage(canvas,0,0,32,32);
       const a = c.getImageData(0,0,32,32).data, g = [];
       for (let i=0; i<a.length; i+=4) g.push(Math.round(.299*a[i]+.587*a[i+1]+.114*a[i+2]));
-      m.empty = {empty:{g, ring:null, thumb, ts:file.lastModified/1000}, fill_on:12, fill_off:9};
+      m.empty = {empty:{g, ring:null, thumb, ts:file.lastModified > 946684800000 ? file.lastModified/1000 : null}, fill_on:12, fill_off:9};
       m.note = 'Проверьте миниатюру пустого лотка перед сохранением.';
     } finally { img.close(); }
   } catch (e) { m.note = 'Не удалось взять образец. ' + e.message; }
@@ -793,7 +797,7 @@ async function mkTakeEmpty() {
   await mdLoadMarkFrame();                       // показать то, что сейчас будем запоминать
   if (!current() || !confirm('Сейчас в окне ПУСТО? Программа запомнит этот вид и всё заметно отличающееся будет считать наличием.')) return;
   m.note = '';
-  const r = await mkSample(poly, 'empty');
+  const r = await mkSample(poly, m.sugar ? 'sugar_empty' : 'empty');
   if (current() && r && r.empty) { m.empty = r; mdMarkUi(); }
 }
 
@@ -876,7 +880,8 @@ function mkBuild(m, cam) {
   z.fill_metric = P ? m.sign : 'off';
   if (P) Object.assign(z, mkFillDefaults(m));
   if (m.sugar) {
-    z.sugar = {...mkSugarSettings(), auto_zero: mdEl('mmAutoZero').checked};
+    z.fill_on = 30; z.fill_off = 15;
+    z.sugar = {...mkSugarSettings(), presence: 'percent', auto_zero: mdEl('mmAutoZero').checked};
     if (m.sugarWhite) z.sugar.white = m.sugarWhite;
   }
   return z;
@@ -906,6 +911,8 @@ function mkSugarSettings() {
 function mkSaveZone(m, cam) {
   if (mkMissing(m)) return;
   const name = mdEl('mmName').value.trim();
+  if (m.sugar && !mkCurEmpty(m, cam) &&
+      !confirm('Нет эталона пустого лотка. Наличие и заполнение сахара измеряться не будут. Сохранить только цвет?')) return;
   const next = mkBuild(m, cam);
   if (m.sugar) { MD.tab = 'juice'; MD.key = ''; }
   if (!cam.frame_size) cam.frame_size = mkFrame(m);

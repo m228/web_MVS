@@ -194,7 +194,7 @@ function jcSugarHtml(cam, z) {
   const key = escapeHtml(cam.id + '-' + z.id);
   return `<section class="jc-sugar"><b>${escapeHtml(cam.name)} · ${escapeHtml(z.name)}</b>
     ${record}<div id="sugar-${key}">Ожидаю кадр</div>
-    <small>Зелёный — сахар · оранжевый — жёлтые участки от b* ${z.sugar.yellow}. ${z.sugar.white ? "Подгонка по белому." : "Ручной порог."} Шкала 0–100 условная.</small></section>`;
+    <small>Зелёный — сахар · оранжевый — жёлтые участки от b* ${z.sugar.yellow}. ${z.sugar.white ? "Подгонка по белому." : "Ручной порог."} Шкала 0–100 условная.</small>${mdSugarSamples(cam, z)}</section>`;
 }
 
 function jcSugarLive(cam, res) {

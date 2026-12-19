@@ -11,6 +11,7 @@
 """
 import collections
 import threading
+from types import SimpleNamespace
 import time
 
 from pymodbus.client import ModbusTcpClient
@@ -58,8 +59,11 @@ class PlateClient:
         # очередь одиночных записей вне OUT-блока (разрешение мотора #1219 и т.п.)
         self._pending = []
         self._command_no = 0
+        # Ответ Modbus привязан к номеру конкретной записи, даже при двух командах подряд.
+        self._m1_receipts = {}
+        self._m1_steps_written = False
         self.recorder = None
-        self._pending_lock = threading.Lock()
+        self._pending_lock = threading.RLock()
         self._m1_recovery = None
         self._m1_recovery_result = None
         self._m1_recovery_socket = None
@@ -274,7 +278,7 @@ class PlateClient:
     def _write_motor_cmd_reg(self, m, value):
         reg = (self._motor.get("cmd_reg") or {}).get(str(m))
         if reg is not None:
-            self.write_reg(int(reg), int(value) & 0xFFFF)
+            return self.write_reg(int(reg), int(value) & 0xFFFF)
 
     def motor_code(self, m, op):
         """Код команды: cmd_base[мотор] + cmd_op[операция] (напр. М1 goto = 0x1006)."""
@@ -296,7 +300,7 @@ class PlateClient:
                 self._blackbox.expect_glass()
             if str(m) == "1" and op in ("find_zero", "set_zero", "home_start", "home_end"):
                 self.glass_expected_until = time.monotonic() + 60.0   # то же для защиты автомата от ухода в ноль
-            self._write_motor_cmd_reg(m, code)
+            return self._write_motor_cmd_reg(m, code)
 
     def motor_goto(self, m, micrometers):
         div = int(self._motor.get("um_div", 10)) or 1
@@ -304,8 +308,9 @@ class PlateClient:
         self.motor_cmd(m, "goto")                                    # ... затем команда «идти»
 
     def motor_steps(self, m, n):
-        self._write_native("steps", m, int(n))
-        self.motor_cmd(m, "steps")
+        with self._pending_lock:  # значение и команда должны уйти в одной пачке без чужой записи между ними
+            self._write_native("steps", m, int(n))
+            return self.motor_cmd(m, "steps")
 
     def motor_shift(self, m, micrometers):
         div = int(self._motor.get("um_div", 10)) or 1
@@ -313,7 +318,7 @@ class PlateClient:
         self.motor_cmd(m, "shift")
 
     def motor_stop(self, m):
-        self.motor_cmd(m, "stop")
+        return self.motor_cmd(m, "stop")
 
     def motor_find_zero(self, m):
         self.motor_cmd(m, "find_zero")
@@ -493,6 +498,13 @@ class PlateClient:
             ext["sensor"] = self._sensor_eng
         return ext
 
+    def _m1_operation(self, addr, value):
+        if addr == self._motor.get("cmd_reg", {}).get("1"):
+            for op in ("stop", "steps"):
+                if value == self.motor_code(1, op):
+                    return op
+        return None
+
     def write_reg(self, addr, value):
         """Одиночная запись регистра ВНЕ OUT-блока (напр. разрешение мотора #1219).
         Ставится в очередь и выполняется в потоке опроса."""
@@ -500,8 +512,14 @@ class PlateClient:
             command = (int(addr), int(value) & 0xFFFF)
             self._pending.append(command)
             self._command_no += 1
+            op = self._m1_operation(*command)
+            receipt = None
+            if op:
+                receipt = SimpleNamespace(ok=None)
+                self._m1_receipts[self._command_no] = receipt
             record(self, "queue", ticket=self._command_no, reg=command[0], value=command[1],
                    pending=len(self._pending))
+            return receipt
 
     def reboot(self):
         """Перезапустить плату: команда 0xAAAA в регистр команд 1570 (так же шлёт кнопка «Перезагрузить» её страницы,
@@ -624,7 +642,12 @@ class PlateClient:
             first = self._command_no - len(pending) + 1
         for ticket, (addr, value) in enumerate(pending, first):
             attempted = False
+            delivered = False
+            op = self._m1_operation(addr, value)
+            steps_value = addr == self._motor.get("steps", {}).get("1")
             try:
+                if op == "steps" and not self._m1_steps_written:
+                    raise IOError("нет подтверждения записи числа шагов М1")
                 # если сокет переоткроется на самой команде, goto уйдёт в свежую плату раньше цели
                 # в 1253 — поэтому подключаемся заранее и на новый сокет сперва пишем блок OUT
                 if not self._client.connect():
@@ -636,6 +659,7 @@ class PlateClient:
                 wr = self._client.write_register(int(addr), value, slave=self._unit)
                 if wr.isError():
                     raise IOError("isError")
+                delivered = True
                 record(self, "result", channel="queue", ticket=ticket, reg=addr, value=value, ok=True)
                 if self._blackbox is not None:
                     self._blackbox.note_write(addr, value)    # команда ПК — в кольцо чёрного ящика
@@ -646,6 +670,17 @@ class PlateClient:
                     self._blackbox.note_write(addr, value, ok=False)   # потерянная команда — тоже улика
                 self._warn_write("Ошибка одиночной записи регистра (не критично)",
                                  {"reg": addr, "value": value, "error": str(e)})
+
+            finally:
+                if steps_value:
+                    self._m1_steps_written = delivered
+                if op:
+                    if op == "steps":
+                        self._m1_steps_written = False
+                    with self._pending_lock:
+                        receipt = self._m1_receipts.pop(ticket, None)
+                        if receipt is not None:
+                            receipt.ok = delivered
 
     def _record_sample(self, telem):
         try:

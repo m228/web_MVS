@@ -85,7 +85,10 @@ class CameraWorker(BaseCameraWorker):
     def _black_feed(self, img):
         """Кадр потока -> счётчик «чёрный подряд». Сбой проверки поток не роняет."""
         try:
+            previous = self.black.last
             self.black.feed(img)
+            if self.black.last != previous:
+                self.black_snapshot = (time.monotonic(), img)
         except Exception:
             pass
 

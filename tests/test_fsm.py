@@ -456,6 +456,8 @@ def _slip_run(fsm, slips_wanted, max_ticks=2500):
     p = fsm.plate
     p.motor_stop = lambda m: calls.append("stop")
     p.motor_find_zero = lambda m: calls.append("find_zero")
+    start = fsm._retract_pos
+    p.telemetry.update(pos1=start, pos1_enc=start, pos1_ai=start / fsm._sensor_scale)
     p.motor_steps = lambda m, n: calls.append("steps0")
     fsm.manual = True
     fsm.start_autocal()
@@ -468,7 +470,7 @@ def _slip_run(fsm, slips_wanted, max_ticks=2500):
             if calls.count("stop") >= slips_wanted:
                 v = 0                                               # дальше без буксования — мотор встаёт у нуля
             p.telemetry.update({"pos1": v, "pos1_enc": v, "pos1_ai": 5})
-        elif p.m1_sp is not None and ph not in ("pre", "find_zero"):
+        elif p.m1_sp is not None and ph in ("retract", "slip_retract"):
             v = p.m1_sp
             p.telemetry.update({"pos1": v, "pos1_enc": v, "pos1_ai": v / fsm._sensor_scale})   # сырой датчик: FSM умножает на масштаб
         fsm.tick()

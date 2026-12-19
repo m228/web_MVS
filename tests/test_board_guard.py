@@ -56,12 +56,13 @@ def make_guard(board=None, black_s=130.0, mode=0, led_on=True, bright=40, exposu
     return g
 
 
-def test_reboots_once_when_black_and_board_returns():
+def test_black_never_reboots_even_after_light_error():
     g = make_guard()
-    assert g.tick() == "returned"
-    assert g.board.sent == 1
-    assert g.last["result"] == "returned" and 5 <= g.last["took_s"] <= 12
-    assert g.tick() is None and g.board.sent == 1, "кадр всё ещё чёрный — второй раз плату не трогаем"
+    g.src["light"] = lambda: 1 / 0
+    for _ in range(10):
+        g.tick()
+        g.clk.t += 120
+    assert g.board.sent == 0
 
 
 @pytest.mark.parametrize("kw", [
@@ -86,50 +87,13 @@ def test_no_reboot_when_board_already_down():
     assert g.tick() is None and g.board.sent == 0
 
 
-def test_waits_for_safe_step_then_reboots():
-    g = make_guard(mode=23)
+def test_waits_for_idle_before_checking_light():
+    g = make_guard(mode=22)
+    g.src["light"] = lambda: {"bright": (12, 0)}
     assert g.tick() is None
-    g.st["mode"] = 0                                                    # проба кончилась
-    assert g.tick() == "returned" and g.board.sent == 1
-
-
-def test_rearmed_by_live_frame_but_cooldown_holds():
-    g = make_guard()
-    g.tick()
-    g.cam["live"] = True
-    g.tick()
-    g.cam["live"] = False
-    g.clk.t += 600                                                      # через 10 мин снова чёрный
-    assert g.tick() is None and g.board.sent == 1, "перезапускали недавно"
-    g.clk.t += board_guard.COOLDOWN_S
-    assert g.tick() == "returned" and g.board.sent == 2
-
-
-def test_board_never_returns():
-    g = make_guard(FakeBoard(FakeClock(), down_s=float("inf")))
-    assert g.tick() == "no_return"
-    assert g.last["result"] == "no_return"
-    assert g.board.sent == 1
-    assert g.tick() is None and g.board.sent == 1
-
-
-def test_board_ignores_command():
-    g = make_guard(FakeBoard(FakeClock(), down_s=None))
-    assert g.tick() == "no_reboot"
-    assert "не перезапустилась" in g.last["text"]
-
-
-def test_late_return_clears_no_return():
-    g = make_guard(FakeBoard(FakeClock(), down_s=60.0))
-    assert g.tick() == "no_return"
-    g.clk.t += 30                                                       # плата подняла связь позже
-    g.tick()
-    assert g.last["result"] == "late_return"
-
-
-def test_uptime_reset_counts_as_return():
-    g = make_guard()
-    assert g._wait_back(g.clk.t, 5000.0) == ("returned", 0)             # аптайм упал с 5000 до 1000+, плата отвечает
+    g.st["mode"] = 0
+    assert g.tick() == "light"
+    assert not g.board.sent
 
 
 def test_plate_client_reboot_writes_only_the_reboot_constant():
@@ -190,14 +154,14 @@ def test_black_frame_checks_light_before_reboot():
     assert g.board.sent == 0 and g.light["diff"] == {"freq": (1500, 0)}
     g.clk.t += board_guard.TICK_S
     assert g.tick() is None and g.board.sent == 0 and len(calls) == 1, "ждём живой кадр, свет второй раз не переписываем"
-    g.clk.t += board_guard.LIGHT_WAIT_S
-    assert g.tick() == "returned" and g.board.sent == 1, "кадр так и остался чёрным -> тогда ребут платы"
+    g.clk.t += 600
+    assert g.tick() is None and not g.board.sent and len(calls) == 1
 
 
-def test_light_matches_goes_straight_to_reboot():
+def test_matching_light_never_reboots():
     g = make_guard()
     g.src["light"] = lambda: {}
-    assert g.tick() == "returned" and g.board.sent == 1 and g.light is None
+    assert g.tick() is None and not g.board.sent and g.light is None
 
 
 def test_live_frame_rearms_light_check():

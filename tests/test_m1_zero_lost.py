@@ -41,13 +41,13 @@ def test_calc_still_guarded_while_zero_lost(fsm):
     assert fsm.mode_state() == "fault"
 
 
-def test_zero_restored_when_enc_matches_calc(fsm):
+def test_matching_at_zero_alone_never_releases(fsm):
     fsm.plate.restart_count = 1
     _tick(fsm, 0, 6130, 2990, n=3)
     assert fsm._zero_lost
     _tick(fsm, 0, 0, 10)                              # «Поиск 0» отработал
-    assert not fsm._zero_lost
-    _tick(fsm, 9500, 9500, 3000, n=2)                 # защита по энкодеру снова работает
+    assert fsm._zero_lost
+    _tick(fsm, 9500, 9500, 3000, n=2)                 # расчётная остаётся под защитой
     assert fsm.mode_state() == "fault"
 
 

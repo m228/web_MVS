@@ -69,7 +69,8 @@ class MicroscopeService:
             self._migrate_cv_thresholds()
             self.plate = PlateClient(self.cfg)
             self._recorder = m1_recorder.attach(self.plate, self._recorder)
-            self.fsm = MicroscopeFSM(self.plate, self.cfg)
+            from paths import DATA_DIR
+            self.fsm = MicroscopeFSM(self.plate, self.cfg, zero_file=DATA_DIR / "m1_zero.lock")
             self.fsm.on_photo = self._auto_photo   # кадры пробы в выдержке (см. _auto_photo)
             self.fsm.on_video = self._auto_video   # запись видео пробы на выдержку (см. _auto_video)
             self.fsm.on_varka_count = self._persist_varka   # persist счётчика варок (автокалибровка)
@@ -91,7 +92,6 @@ class MicroscopeService:
                                           fallback_host=self.cfg.get("host", ""))
                 self.sv_source.start()
             self.guard = BoardGuard({"camera": self._guard_camera, "state": lambda: self.fsm.state, "status": lambda: self.plate.status,
-                                     "ext": lambda: self.plate.ext, "reboot": self.plate.reboot,
                                      "light": self.plate.reapply_led})
             self.guard.start()
             self._started = True
@@ -114,14 +114,25 @@ class MicroscopeService:
         cur = getattr(w, "current_config", None)
         camera = {"serial": serial, "streaming": bool(w is not None and w.running), "current": dict(cur) if cur else None,
                   "black_s": bw.seconds() if bw is not None else 0.0, "live": bool(bw is not None and bw.live())}
-        m1_recorder.record(self.plate, "camera", streaming=camera["streaming"], black_s=camera["black_s"],
+        snapshot = getattr(w, "black_snapshot", None)
+        jpeg = None
+        if camera["streaming"] and snapshot and time.monotonic() - snapshot[0] < 2:
+            try:
+                import cv2
+                ok, buf = cv2.imencode(".jpg", snapshot[1], [cv2.IMWRITE_JPEG_QUALITY, 90])
+                if ok:
+                    jpeg = buf.tobytes()
+            except Exception as exc:
+                log_event("m1_recorder", "Не удалось сжать кадр М1: %s" % exc, "warn")
+        m1_recorder.record(self.plate, "camera", _jpeg=jpeg, serial=serial, live=camera["live"],
+                           streaming=camera["streaming"], black_s=camera["black_s"],
                            median=getattr(bw, "med", None), p99=getattr(bw, "p99", None),
                            exposure=(camera["current"] or {}).get("exposure_time"))
         return camera
 
     def guard_status(self):
         """Последний перезапуск платы защитой от чёрного кадра ({} — не было) — для мониторинга."""
-        return dict(self.guard.last) if self.guard and self.guard.last else {}
+        return {}  # совместимость с мониторингом старых записей о перезапусках
 
     BOIL_ZIP_TICK_S = 120       # раз во столько сборщик архивов смотрит, нет ли законченной варки без архива
 

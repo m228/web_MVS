@@ -303,3 +303,76 @@ def test_fsm_records_repeated_goto_inside_tolerance(tmp_path):
     data = rows(tmp_path)
     assert [r["in_range"] for r in data if r.get("cause") == "redrive"] == [7, 14]
     assert len([r for r in data if r.get("command") == "goto" and r["reg"] == 1248]) == 2
+
+
+def test_black_saves_six_frames_only_on_edge(tmp_path):
+    a = rec.Archive(tmp_path)
+    for i in range(27):
+        feed(a, i * 5, "camera", streaming=True, black_s=i * 5, _jpeg=bytes([i]))
+    a.finish("end")
+    assert [f.read_bytes()[0] for f in sorted(tmp_path.glob("*/*.jpg"))] == list(range(19, 25))
+    assert all("_jpeg" not in row for row in rows(tmp_path))
+
+
+def test_camera_to_incident_jpeg(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import cv2
+    import numpy as np
+    from camera_core import manager
+    from camera_core.gige_worker import CameraWorker
+    from microscope_service import MicroscopeService
+
+    w = CameraWorker("test", manager)
+    w.running = True
+    monkeypatch.setitem(manager.workers, "test", w)
+    monkeypatch.setattr(plate_config, "load", lambda: {"camera_serial": "test"})
+    a = rec.Archive(tmp_path)
+    svc = MicroscopeService()
+    svc.plate = SimpleNamespace(recorder=SimpleNamespace(emit=lambda k, **kw: feed(a, 200, k, **kw)))
+    w._black_feed(np.full((32, 48, 3), 4, np.uint8))
+    w.black.since -= 121
+    svc._guard_camera()
+    a.finish("end")
+    jpg, = tmp_path.glob("*/*.jpg")
+    image = cv2.imdecode(np.frombuffer(jpg.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    assert image.shape == (32, 48, 3) and image.mean() == 4
+
+
+def test_before_dark_and_prune_own_jpegs(tmp_path, monkeypatch):
+    monkeypatch.setattr(rec, "KEEP", 1)
+    a = rec.Archive(tmp_path)
+    feed(a, 0, "camera", streaming=True, live=True, black_s=0, _jpeg=b"bright")
+    for t in range(5, 121, 5):
+        feed(a, t, "camera", streaming=True, black_s=t, _jpeg=b"dark")
+    a.finish("end")
+    assert len(rows(tmp_path)[-1]["images"]) == 7
+    assert b"bright" in [f.read_bytes() for f in tmp_path.glob("*/*.jpg")]
+    feed(a, 600, "fault", reason="next")
+    a.finish("end")
+    assert not list(tmp_path.glob("*/*.jpg"))
+
+
+def test_m1_stop_receipt_and_failed_steps_value():
+    p = plate()
+    stop = p.motor_stop(1)
+    assert stop.ok is None
+    p._client.write_register.return_value.isError.return_value = True
+    p._flush_pending()
+    assert stop.ok is False
+    steps = p.motor_steps(1, 0)
+    p._flush_pending()
+    assert steps.ok is False
+    assert p._client.write_register.call_count == 2  # стоп и число шагов, без команды движения
+    p._client.write_register.return_value.isError.return_value = False
+    stop = p.motor_stop(1)
+    p._flush_pending()
+    assert stop.ok is True
+
+
+def test_two_stop_receipts_do_not_overwrite_each_other():
+    p = plate()
+    first = p.motor_stop(1)
+    second = p.motor_stop(1)
+    p._client.write_register.return_value.isError.side_effect = [True, False]
+    p._flush_pending()
+    assert first.ok is False and second.ok is True and not p._m1_receipts

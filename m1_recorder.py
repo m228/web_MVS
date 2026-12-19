@@ -109,6 +109,9 @@ class Archive:
         self.left_zero = False
         self.flags = set()
         self.black = False
+        self.frames = deque(maxlen=6)
+        self.camera_serial = None
+        self.before_dark = None
         self.version = read_version()
         self.truncated_at = float("-inf")
         self.sequence = 0
@@ -153,6 +156,22 @@ class Archive:
         self.expire(now)
         reason = self._reason(kind, data)
         stamp = datetime.fromtimestamp(wall)
+        if kind == "camera":
+            jpeg = data.pop("_jpeg", None)
+            if self.camera_serial != data.get("serial") or not data["streaming"]:
+                self.frames.clear()
+                self.before_dark = None
+                self.camera_serial = data.get("serial")
+            if jpeg:
+                name = stamp.strftime("camera_%Y%m%d_%H%M%S_%f.jpg")
+                self.frames.append((now, name, jpeg))
+                if data.get("live"):
+                    self.before_dark = self.frames[-1]
+            if reason:
+                captures = {name: img for when, name, img in self.frames if now - when <= 35}
+                if self.before_dark and now - self.before_dark[0] <= WINDOW:
+                    captures[self.before_dark[1]] = self.before_dark[2]
+                data["images"] = sorted(captures)
         self.sequence += 1
         item = dict(seq=self.sequence, time=stamp.isoformat(timespec="microseconds"),
                     mono=now, kind=kind, thread=thread, **data)
@@ -176,6 +195,12 @@ class Archive:
                 self._open(stamp, now)
             else:
                 self.trace.write(line)
+            if kind == "camera" and reason:
+                for name, image in captures.items():
+                    try:
+                        (self.folder / name).write_bytes(image)
+                    except OSError as exc:
+                        self._note(f"Ошибка записи {name}: {exc}")
             while self.pending_notes:
                 self._note(self.pending_notes[0])
                 self.pending_notes.popleft()
@@ -241,7 +266,7 @@ class Archive:
             if not {"events.txt", "trace.jsonl"}.issubset(p.name for p in files):
                 continue
             if any(not p.is_file() or p.is_symlink() or
-                   not re.fullmatch(r"events\.txt|trace(?:_\d{3,})?\.jsonl", p.name) for p in files):
+                   not re.fullmatch(r"events\.txt|trace(?:_\d{3,})?\.jsonl|camera_\d{8}_\d{6}_\d{6}\.jpg", p.name) for p in files):
                 continue
             notes = folder / "events.txt"
             if not notes.read_text(encoding="utf-8").startswith("MaxVision "):

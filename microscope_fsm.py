@@ -59,7 +59,7 @@ OT_RELEASE_UM = 500         # тревога снимается, когда вс
 OT_STOP_EVERY_TICKS = 5     # пока выше порога — повтор «Стоп М1» (команда стоп в очередь прошивки не встаёт)
 OT_STOP_MAX = 40            # не больше стопов за один заход
 OT_REALERT_SEC = 300.0      # повтор тревоги, пока датчик всё ещё выше порога
-ZL_TOL_UM = 300             # ноль после ребута восстановлен, когда энкодер и расчётная сошлись в пределах этого
+ZL_TOL_UM = 300             # устойчивое расхождение в простое, мкм
 # защита от «ухода в ноль»: плата сама уводит голову М1 к стеклу при нормальной цели в 1253 (данные 07.12: 600 мкм -> 0 за 0,3 с,
 # цель в регистре не менялась). Расчётная резко упала к стеклу при цели выше ZG_TARGET_UM (или в пробе стоит у стекла ZG_HOLD_TICKS) ->
 # «Стоп М1», проба сорвана, тревога high; повтор за ZG_REPEAT_SEC -> авария с одной попыткой отвода. «Поиск 0» не запускаем.
@@ -175,6 +175,8 @@ class MicroscopeFSM:
         """Можно ли сейчас перезапустить приложение (автообновление): (True, "") или (False, причина по-русски).
         Варка прошла, идёт пропарка/после неё, автомат свободен, калибровка нуля не идёт и не ждёт своей очереди."""
         with self._lock:
+            if self._zero_lost or not self._position_ready or self._cal_unflag_pending:
+                return False, "не подтверждено положение М1"
             if not self._stage_seen:
                 return False, "стадия от ПЛК ещё не получена"
             if self._ignore_stage:
@@ -195,7 +197,7 @@ class MicroscopeFSM:
                 return False, "ждёт автокалибровка нуля"
             return True, ""
 
-    def __init__(self, plate, config):
+    def __init__(self, plate, config, *, zero_file=None):
         self.plate = plate
         self.cfg = config
         self.SP = list(config["SP"])
@@ -285,8 +287,29 @@ class MicroscopeFSM:
         self._ot_limit = int(config.get("m1_overtravel_um", M1_OVERTRAVEL_UM) or 0)
         self._ot_active = False
         self._ot_ticks = 0
-        # после ребута платы энкодер удваивается, а расчётная = 0: ноль потерян, пока они не сойдутся (см. _zero_lost_check)
+        # Блокировку снимает только проверка нуля и последующего отвода.
+        self._zero_file = zero_file
         self._zero_lost = False
+        self._zero_hold = False
+        self._position_ready = zero_file is None
+        self._position_last = None
+        self._cal_stop_pending = False
+        self._cal_stop_tries = 0
+        self._cal_unflag_pending = False
+        self._cal_clearing = False
+        self._cal_receipts = {}
+        self._position_window = deque(maxlen=5)
+        self._cal_interrupted = False
+        if zero_file is not None:
+            try:
+                state = zero_file.read_text(encoding="ascii")
+            except FileNotFoundError:
+                pass
+            except (OSError, UnicodeError):
+                self._zero_lost = self._zero_hold = True
+            else:
+                self._zero_lost = True
+                self._zero_hold = state != "pending"
         self._seen_restarts = getattr(plate, "restart_count", 0)
         self._ot_stops = 0
         self._ot_alert_t = 0.0
@@ -568,6 +591,8 @@ class MicroscopeFSM:
         выдержка→возврат) с шага 20. Если стоит Ручной режим — снимаем его безопасно и
         запускаем (переводим в Автомат). «Стоп движения» (sw3) остаётся защитой — при нём игнор."""
         with self._lock:
+            if self._zero_lost or not self._position_ready or self._cal_unflag_pending:
+                return {"status": "blocked", "hint": "не подтверждено положение М1"}
             if self.sw3:
                 return {"status": "blocked", "hint": "снимите «Стоп движения»"}
             if self.mode != 0:
@@ -737,29 +762,70 @@ class MicroscopeFSM:
                 if not self.manual and not self._fault:
                     self._raise_fault("М1 ушёл за %d мкм — послан «Стоп М1»" % lim)
 
-    def _zero_lost_check(self, pos1, pos_enc):
-        """Плата перезапустилась (аптайм упал, plate.restart_count вырос): она обнуляет расчётную, а энкодер удваивает,
-        голова при этом стоит где стояла. Пока энкодер и расчётная не сойдутся (после «Поиска 0»/автокалибровки),
-        новые пробы не стартуем, автокалибровку просим на ближайшей пропарке, энкодер в защиту от убегания не берём.
-        Вызывается ВНЕ лока."""
+    def _save_zero(self, state):
+        """pending — ждём первого поиска, hold — начатая/неудачная серия не повторяется после рестарта."""
+        path = self._zero_file
+        if path is None:
+            return True
+        try:
+            if state is None:
+                path.unlink(missing_ok=True)
+            else:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(state, encoding="ascii")
+                tmp.replace(path)
+            return True
+        except OSError as exc:
+            log_event("microscope_fsm", "Не удалось сохранить состояние нуля М1: %s" % exc, "error")
+            return False
+
+    def _zero_lost_check(self, values, stamp, connected):
+        """Новые пакеты, без подстановки расчётной вместо отсутствующего энкодера."""
         n = getattr(self.plate, "restart_count", 0)
-        if n != self._seen_restarts:
-            self._seen_restarts = n
-            if not self._zero_lost:
-                self._zero_lost = True
-                text = "Плата перезапустилась — ноль М1 потерян (энкодер сдвинут): новые пробы стоят, нужен «Поиск 0»"
-                log_event("microscope_fsm", text, "warn", {"enc": pos_enc, "calc": pos1})
-                try:
-                    import sysmon
-                    sysmon.report("m1_zero_lost", "high", text, {"enc": pos_enc, "calc": pos1})
-                except Exception as e:
-                    log_event("microscope_fsm", "Тревога о потере нуля М1 не отправлена", "warn", {"error": str(e)})
-        elif (self._zero_lost and isinstance(pos1, (int, float)) and isinstance(pos_enc, (int, float))
-              and abs(pos_enc - pos1) <= ZL_TOL_UM):
-            self._zero_lost = False
-            record(self.plate, "zero_restored", calc_um=pos1, enc_um=pos_enc)
-            log_event("microscope_fsm", "Ноль М1 восстановлен: энкодер и расчётная сошлись", "info",
-                      {"enc": pos_enc, "calc": pos1})
+        reboot = n != self._seen_restarts
+        self._seen_restarts = n
+        valid = connected and all(isinstance(v, (int, float)) and math.isfinite(v) for v in values)
+        if self._zero_file is not None:
+            valid = valid and stamp is not None and 0 <= time.time() - stamp <= 0.5
+        fresh = valid and (stamp is None or stamp != self._position_last)
+        reason = None
+        with self._lock:
+            if reboot or not valid or self.manual:
+                self._position_window.clear()
+                if self._zero_file is not None:
+                    self._position_ready = False
+            if reboot:
+                self._cal_interrupted = self._cal_active
+                reason = "Плата перезапустилась"
+            elif fresh and stamp is not None and not self._cal_active and not self.manual:
+                self._position_window.append(values)
+                if len(self._position_window) == self._position_window.maxlen:
+                    stable = all(max(c) - min(c) <= 100 for c in zip(*self._position_window))
+                    if stable and all(max(v) - min(v) > ZL_TOL_UM for v in self._position_window):
+                        reason = "Устойчивое расхождение показаний М1"
+                    elif stable and all(max(v) - min(v) <= ZL_TOL_UM for v in self._position_window):
+                        self._position_ready = True
+            elif self._cal_active or self.manual:
+                self._position_window.clear()
+            if fresh:
+                self._position_last = stamp
+            if self._cal_unflag_pending and not valid:
+                self._cal_anchor = None
+            if not reason or self._zero_lost:
+                return valid, fresh
+            self._zero_lost = True
+            self._zero_hold = self._cal_active or not self._save_zero("pending")
+            if self.mode:
+                self._raise_fault(reason + " во время пробы")
+        text = reason + " — ноль М1 не подтверждён, пробы заблокированы"
+        data = dict(zip(("calc", "enc", "sensor"), values))
+        log_event("microscope_fsm", text, "warn", data)
+        try:
+            import sysmon
+            sysmon.report("m1_zero_lost", "high", text, data)
+        except Exception as exc:
+            log_event("microscope_fsm", "Ошибка тревоги М1: %s" % exc, "warn")
+        return valid, fresh
 
     def _zero_guard(self, pos1, pos_enc):
         """Голова М1 ушла к стеклу при далёкой цели -> «Стоп М1», срыв пробы, тревога (Авария при повторе за час).
@@ -999,6 +1065,8 @@ class MicroscopeFSM:
         with self._lock:
             if self._cal_active:
                 return {"status": "busy"}
+            if self._fault or self._ot_active or self._halt or self._cal_unflag_pending or any(self._unflag.values()):
+                return {"status": "blocked", "hint": "проверьте аварии и остановку М1"}
             if self.mode != 0:
                 return {"status": "busy_cycle", "mode": self.mode}
             if self.sw3:
@@ -1024,6 +1092,13 @@ class MicroscopeFSM:
     def _cal_begin(self, trigger):
         self._cal_active = True
         self._cal_trigger = trigger
+        self._cal_interrupted = False
+        self._cal_retry_zero = False
+        self._cal_zero_first = None
+        self._cal_already_back = False
+        self._cal_stop_tries = 0
+        self._cal_saved = self._save_zero("hold")
+        self._cal_deadline = time.monotonic() + 3 * (self._ac_timeout_s + self._step_timeout_ticks / 10 + 60)
         self._cal_phase = "pre"
         self._cal_tn = 0
         self._cal_trace = []
@@ -1031,7 +1106,7 @@ class MicroscopeFSM:
         self._cal_attempt = 0
         self._cal_slips = 0                    # сколько раз поймали буксование энкодера в этой калибровке
         self._cal_slip_buf.clear()
-        self._cal_wait = 60                    # замер «до» — если мотор не встал за 6 с, идём без него
+        self._cal_wait = 60                    # без устойчивого замера за 6 с не начинаем движение
         self._cal_grace = 0
         self._cal_emit = None
         self._cal_still = 0
@@ -1099,6 +1174,20 @@ class MicroscopeFSM:
                            "похоже на масштаб датчика" % worst)
         elif result == "не удалось":
             failed, msg = True, "автокалибровка не удалась: %s" % self._cal_reason
+        if result == "готово" and not failed and self._save_zero(None):
+            if self._zero_lost:
+                record(self.plate, "zero_restored", **after)
+            self._zero_lost = self._zero_hold = False
+            self._position_ready = True
+        elif (self._cal_attempt or self._cal_unflag_pending or self._zero_lost
+              or not self._cal_saved or result in ("не удалось", "готово")):
+            self._zero_lost = self._zero_hold = True
+            self._save_zero("hold")
+            if result == "готово":
+                result = "не удалось"
+                failed, msg = True, "не удалось снять блокировку М1 на диске"
+        else:
+            self._save_zero(None)
         self._cal_failed, self._cal_fail_msg = failed, msg
         self._cal_result = result
         self._cal_active = False
@@ -1115,8 +1204,29 @@ class MicroscopeFSM:
                 "before": before, "after": after, "after_first": self._cal_after1, "last": dict(self._cal_last),
                 "trace": list(self._cal_trace), "retract_pos": self._retract_pos}
 
+    def _cal_receipt(self, op):
+        receipt = self._cal_receipts.get(op)
+        if receipt is None:
+            return not hasattr(self.plate, "_m1_receipts")  # синхронный симулятор без очереди
+        return receipt.ok
+
+    def _cal_abort(self, reason):
+        self._cal_reason = reason
+        self._emit_cmd1 = False
+        if self._cal_attempt or self._cal_phase in ("retract", "after"):
+            self._cal_stop_pending = self._cal_unflag_pending = True
+            self._cal_anchor = None
+        return self._cal_finish("не удалось")
+
+    @staticmethod
+    def _cal_gap(m, target):
+        values = (*m.values(), target)
+        return max(values) - min(values)
+
     def _cal_tick(self, pos1, pos_enc, pos1_ai):
         """Один такт процедуры калибровки. Возвращает итог (для журнала), когда закончили, иначе None."""
+        if time.monotonic() > self._cal_deadline:
+            return self._cal_abort("истекло время калибровки")
         self._cal_view = (pos1, pos_enc, pos1_ai)
         still = self._cal_track_still(pos1, pos_enc)
         # диагностика: раз в секунду — фаза, цель, три датчика, «стоит» (уйдёт в autocal_trace.log по окончании)
@@ -1128,18 +1238,45 @@ class MicroscopeFSM:
             self._cal_grace -= 1
             return None
         ph = self._cal_phase
+        if ph in ("retract_go", "slip_back", "slip_stop") or (ph == "after" and self._cal_already_back):
+            result = self._cal_receipt("stop" if ph == "slip_stop" else "steps")
+            if result is None:
+                return None
+            if not result:
+                return self._cal_abort("плата не подтвердила команду остановки или снятия флага")
+        if ph in ("unflag", "retract_go", "slip_stop", "slip_back") and not still:
+            return None
         if ph == "move" and pos_enc is not None:
             self._cal_slip_buf.append(pos_enc)     # ряд энкодера для детектора буксования (только пока едем в «Поиске 0»)
-        if not still and ph in ("pre", "after"):
+        if not still and ph in ("pre", "after", "at_zero", "slip_retract"):
             self._cal_samples = []                 # замер только стоя: поехал — копим заново
         if ph == "pre":
             # замер ДО: на сколько разошлись датчик и энкодер (обычно на отводе) — видно, сколько уполз ноль
             self._cal_wait -= 1
             got = self._cal_measure(pos1, pos_enc, pos1_ai) if still else None
-            if got or self._cal_wait <= 0:
+            if not self._cal_saved:
+                return self._cal_abort("не удалось сохранить блокировку М1")
+            if got:
+                if not CAL_FAR_TOL_UM < self._retract_pos <= 5000:
+                    return self._cal_abort("недопустимая позиция отвода М1")
                 self._cal_before = got
-                self._cal_go("find_zero", "«Поиск 0»")
+                if got["calc"] <= CAL_FAR_TOL_UM and got["sensor"] <= CAL_SLIP_SENSOR_UM:
+                    # При расчётном нуле прошивка дожимает стекло. Сначала подтвердить отвод.
+                    self._cal_retry_zero = True
+                    self._cal_go("unflag", "у стекла — сначала отвод перед поиском")
+                else:
+                    self._cal_go("find_zero", "«Поиск 0»")
+            elif self._cal_wait <= 0:
+                return self._cal_abort("нет устойчивых показаний перед поиском")
         elif ph == "find_zero":
+            if not still or self._cal_attempt >= CAL_ATTEMPTS:
+                return self._cal_abort("нет подтверждения остановки или исчерпан лимит поисков")
+            self._cal_retry_zero = False
+            self._cal_zero_first = None
+            self._cal_already_back = False
+            self._cal_after1 = None
+            self._cal_anchor = None
+            self._cal_slip_buf.clear()
             self._cal_attempt += 1
             self._cal_emit = ("find_zero",)
             self._cal_move_min = CAL_MOVE_MIN_TICKS
@@ -1150,7 +1287,9 @@ class MicroscopeFSM:
             if self._cal_move_min > 0:
                 self._cal_move_min -= 1
             elif still:
-                self._cal_go("unflag", "мотор встал — отвожу")
+                self._cal_remaining = self._cal_wait
+                self._cal_wait = 60
+                self._cal_go("at_zero", "проверяю ноль М1")
             elif slip_detected(self._cal_slip_buf, pos1_ai):
                 self._cal_slips += 1
                 swing = max(self._cal_slip_buf) - min(self._cal_slip_buf)
@@ -1160,9 +1299,31 @@ class MicroscopeFSM:
                 self._cal_slip_buf.clear()
                 self._cal_go("slip_stop", "энкодер буксует — Стоп М1", grace=CAL_CMD_GAP_TICKS * 2)
             elif self._cal_wait <= 0:
-                self._cal_fail("мотор не встал за %d с" % (self._cal_move_ticks() // 10))
+                return self._cal_abort("мотор не встал за %d с" % (self._cal_move_ticks() // 10))
+        elif ph == "at_zero":
+            self._cal_wait -= 1
+            if not still:
+                # Поздний старт привода: не посылать вторую команду вслед первой.
+                self._cal_wait = self._cal_remaining
+                self._cal_go("move", "жду окончания хода М1")
+                return None
+            got = self._cal_measure(pos1, pos_enc, pos1_ai)
+            if got:
+                gap = self._cal_gap(got, 0)
+                self._cal_trace.append("Ноль %d: %s, разброс %d мкм" % (self._cal_attempt, got, gap))
+                if gap > CAL_FAR_TOL_UM and self._cal_zero_first is None:
+                    self._cal_zero_first = got
+                    self._cal_wait = 60
+                    self._cal_go("at_zero", "перепроверяю ноль М1")
+                else:
+                    self._cal_retry_zero = gap > CAL_FAR_TOL_UM
+                    self._cal_already_back = (self._cal_retry_zero
+                                              and self._cal_gap(got, self._retract_pos) <= CAL_FAR_TOL_UM)
+                    self._cal_go("unflag", "проверка нуля завершена — отвожу")
+            elif self._cal_wait <= 0:
+                return self._cal_abort("нет устойчивого замера нуля")
         elif ph == "slip_stop":
-            if self._cal_slips > CAL_SLIP_RETRIES:
+            if self._cal_slips > CAL_SLIP_RETRIES or self._cal_attempt >= CAL_ATTEMPTS:
                 # повтор тоже забуксовал — сами не лечим: «шаги 0», отвод в retract_pos и красная плашка (тревога в мониторинге)
                 self._cal_fail("энкодер буксует у стекла (%d раза подряд) — Стоп М1, ноль не найден" % self._cal_slips)
             else:
@@ -1174,15 +1335,17 @@ class MicroscopeFSM:
             self._step_start = pos_enc
             self._cal_redrive = 0
             self._emit_cmd1 = True
-            self._cal_wait = self._step_timeout_ticks
+            self._cal_wait = self._step_timeout_ticks + CAL_STILL_TICKS + CAL_MEASURE_TICKS
             self._cal_go("slip_retract", "энкодер буксует — отвожу на %d мкм" % CAL_SLIP_RETRACT_UM, grace=10)
         elif ph == "slip_retract":
             self.m1_sp = CAL_SLIP_RETRACT_UM
             self._cal_wait -= 1
-            if self._reached_retract(pos_enc, CAL_SLIP_RETRACT_UM) or self._cal_wait <= 0:
-                self._cal_slip_buf.clear()
+            got = self._cal_measure(pos1, pos_enc, pos1_ai) if still else None
+            if got and self._cal_gap(got, CAL_SLIP_RETRACT_UM) <= CAL_FAR_TOL_UM:
                 self._cal_go("find_zero", "после буксования — «Поиск 0» ещё раз", grace=CAL_CMD_GAP_TICKS)
-            else:
+            elif self._cal_wait <= 0:
+                return self._cal_abort("не подтверждён отвод после буксования")
+            elif not self._reached_retract(pos_enc, CAL_SLIP_RETRACT_UM):
                 self._cal_redrive += 1
                 if self._cal_redrive >= REDRIVE_TICKS:
                     self._cal_redrive = 0
@@ -1190,7 +1353,12 @@ class MicroscopeFSM:
         elif ph == "unflag":
             # «шаги 0»: мотор не едет, а висящий флаг «Поиска 0» снят — отвод не обнулит координаты в своей точке
             self._cal_emit = ("steps0",)
-            self._cal_go("retract_go", "отвожу в %d мкм" % self._retract_pos, grace=CAL_CMD_GAP_TICKS)
+            if self._cal_already_back:
+                # Команда поиска не сдвинула М1. Снова проверяем отвод без лишнего goto.
+                self._cal_wait = 60
+                self._cal_go("after", "проверяю исходную позицию", grace=CAL_CMD_GAP_TICKS)
+            else:
+                self._cal_go("retract_go", "отвожу в %d мкм" % self._retract_pos, grace=CAL_CMD_GAP_TICKS)
         elif ph == "retract_go":
             # отвод в retract_pos обычным путём (цель + повтор goto до доезда), движение снова разрешено
             self.m1_sp = self._retract_pos
@@ -1203,7 +1371,9 @@ class MicroscopeFSM:
         elif ph == "retract":
             self.m1_sp = self._retract_pos
             self._cal_wait -= 1
-            if self._reached_retract(pos_enc, self._retract_pos) or self._cal_wait <= 0:
+            if self._cal_wait <= 0 and not self._reached_retract(pos_enc, self._retract_pos):
+                return self._cal_abort("истекло время отвода М1")
+            if self._reached_retract(pos_enc, self._retract_pos):
                 self._cal_wait = 60                        # замер на отводе — не дольше 6 с
                 self._cal_go("after", "сверяю датчик с энкодером на отводе")
             else:
@@ -1226,20 +1396,19 @@ class MicroscopeFSM:
                               "warn", got)
                     self._cal_wait = CAL_RECHECK_TICKS + 60
                     self._cal_go("after", "на отводе расхождение %d мкм — перемеряю" % gap, grace=CAL_RECHECK_TICKS)
-                elif self._cal_attempt < CAL_ATTEMPTS:
-                    # расхождение держится — «Поиск 0» ещё раз (мотор сейчас стоит на отводе)
-                    log_event("microscope_fsm", "Автокалибровка: на отводе расхождение %d мкм — «Поиск 0» ещё раз (%d из %d)" %
-                              (gap, self._cal_attempt + 1, CAL_ATTEMPTS), "warn", got)
-                    self._cal_after1 = None
-                    self._cal_go("find_zero", "на отводе расхождение %d мкм — «Поиск 0» ещё раз" % gap, grace=CAL_CMD_GAP_TICKS)
                 else:
                     self._cal_after = got
-                    self._cal_reason = "после %d «Поисков 0» на отводе датчик расходится на %d мкм" % (CAL_ATTEMPTS, gap)
-                    return self._cal_finish("не удалось")
+                    return self._cal_abort("не подтверждён отвод М1, расхождение %d мкм" % gap)
+            elif got and self._cal_retry_zero and not self._cal_reason:
+                self._cal_after = got
+                if self._cal_attempt >= CAL_ATTEMPTS:
+                    return self._cal_abort("ноль М1 не подтверждён за %d попытки" % self._cal_attempt)
+                log_event("microscope_fsm", "Ноль не сошёлся, отвод подтверждён — повтор поиска", "warn", got)
+                self._cal_go("find_zero", "повтор после подтверждённого отвода", grace=CAL_CMD_GAP_TICKS)
             elif got or self._cal_wait <= 0:
                 self._cal_after = got or self._cal_after1
-                if not self._cal_reason and not got:
-                    self._cal_reason = "нет устойчивых данных датчика/энкодера на отводе"
+                if not got:
+                    return self._cal_abort("нет устойчивых данных датчика/энкодера на отводе")
                 if not self._cal_reason:
                     self._cal_ok = True
                     self._varka_count = 0
@@ -1248,10 +1417,8 @@ class MicroscopeFSM:
                 return self._cal_finish("готово" if self._cal_ok else "не удалось")
         return None
 
-    @staticmethod
-    def _far_gap(m):
-        """Худшее расхождение датчика с энкодером и расчётной (мкм) в замере {calc, enc, sensor}."""
-        return max(abs(m["sensor"] - m["enc"]), abs(m["sensor"] - m["calc"]))
+    def _far_gap(self, m):
+        return self._cal_gap(m, self._retract_pos)
 
     def clear_autocal_fail(self):
         """Сбросить красную плашку автокалибровки (кнопка на странице). Итог и журнал не трогаем."""
@@ -1267,14 +1434,17 @@ class MicroscopeFSM:
             p.motor_enable(1, True)
             p.motor_find_zero(1)
         elif op == "steps0":
-            p.motor_steps(1, 0)
+            self._cal_receipts["steps"] = p.motor_steps(1, 0)
         elif op == "stop":
-            p.motor_stop(1)
+            self._cal_receipts["stop"] = p.motor_stop(1)
 
     def _enter_manual_locked(self):
         """Вернуть РУЧНОЙ режим (под локом) — зеркало set_manual(True): автомат не пишет плату, залипшие команды погашены,
         уставки зафиксированы на текущих. Нужен, когда калибровку, запущенную из ручного, довели до конца."""
         self.manual = True
+        if self._zero_file is not None:
+            self._position_ready = False
+            self._position_window.clear()
         self.sw0 = False
         self.mode = 0
         self.cmd = self.cmd_old
@@ -1305,7 +1475,7 @@ class MicroscopeFSM:
         """Кнопка «Вперёд»: перепрыгнуть на следующий шаг цикла (отладка).
         В ручном режиме/запрете — игнор."""
         with self._lock:
-            if self.manual or self.sw3:
+            if self.manual or self.sw3 or self._cal_active or self._zero_lost or not self._position_ready:
                 return {"status": "blocked"}
             nxt = {0: 20, 20: 21, 21: 22, 22: 23, 23: 24, 24: 0}.get(self.mode, 20)
             self.mode = nxt
@@ -1327,6 +1497,9 @@ class MicroscopeFSM:
         with self._lock:
             self._cancel_zero_recovery()
             self.manual = bool(on)
+            if on and self._zero_file is not None:
+                self._position_ready = False
+                self._position_window.clear()
             if on:
                 self.sw0 = False
                 self.mode = 0
@@ -1409,10 +1582,13 @@ class MicroscopeFSM:
                     label = "Ручной режим — авто-цикл не идёт"
                 elif not self.sw0:
                     label = "Ожидание — «Автомат» выключен"
+                elif self._zero_lost:
+                    label = ("Ноль М1 не подтверждён — нужна автокалибровка" if self._zero_hold
+                             else "Ноль М1 потерян — ожидаю условия для восстановления")
+                elif not self._position_ready:
+                    label = "Проверяю показания М1"
                 elif not stage_in:
                     label = "Ожидание — варка не идёт (стадия %d, нужно 3–9 или 20)" % self.stage
-                elif self._zero_lost:
-                    label = "Ожидание — плата перезапускалась, ноль М1 потерян: нужен «Поиск 0»"
                 elif self._trigger_mode == "sv":
                     if self._last_sv_shot is None:
                         label = "Ожидание — жду СВ в диапазоне %g–%g (сейчас %.1f)" % (
@@ -1441,6 +1617,7 @@ class MicroscopeFSM:
                 "pre_wash_left_s": max(0, self._pre_wash() * 10 - self.t) // 10 if m == 21 else None,
                 "dwell_left_s": max(0, self._dwell_left) // 10 if m == 23 else None,
                 "step_timeout_left_s": step_left,   # тикающий отсчёт до таймаута шага движения
+                "zero_lost": self._zero_lost,
                 "fault": self._fault,
                 "fault_msg": self._fault_msg,
                 "m1_timeouts": self._m1_timeouts,              # таймаутов М1 подряд сейчас (Авария на m1_timeouts_limit)
@@ -1551,7 +1728,8 @@ class MicroscopeFSM:
         connected = self.plate.status.get("connected", False)
 
         # защита от убегания М1 — первой, до любой логики: работает всегда (авто, ручной, калибровка)
-        self._zero_lost_check(pos1, pos_enc)
+        valid, fresh = self._zero_lost_check(
+            (pos1, telem.get("pos1_enc"), pos1_ai), telem.get("_sample_time"), connected)
         self._overtravel_guard(pos1, pos_enc, pos1_ai)
         self._zero_guard(pos1, pos_enc)
         record(self.plate, "fsm", sample_time=telem.get("_sample_time"), connected=connected,
@@ -1586,26 +1764,34 @@ class MicroscopeFSM:
                 if not stage11:
                     self._ac_armed = False
                 self._stage11_prev = stage11
-            if (self._ac_armed and self._ac_enabled and (self._varka_count >= self._ac_every_n or self._zero_lost)
-                    and not self._cal_active and not self.manual and self.mode == 0 and not self.sw3 and connected):
+            recovery = (self._zero_lost and not self._zero_hold and self.sw0 and self._stage_seen
+                        and (stage11 or self._stage_in()))
+            scheduled = (not self._zero_lost and self._ac_armed and self._ac_enabled
+                         and self._varka_count >= self._ac_every_n)
+            if ((recovery or scheduled) and fresh and not self._cal_active and not self.manual
+                    and self.mode == 0 and not self.sw3 and not self._fault and not self._ot_active
+                    and not self._cv_busy and not self._cal_unflag_pending and not any(self._unflag.values()) and not self._halt):
                 self._ac_armed = False
-                self._cal_begin("пропарка")
-                log_event("microscope_fsm", "Автокалибровка: старт (варок %d/%d)" %
-                          (self._varka_count, self._ac_every_n), "info")
+                self._cal_begin("восстановление М1" if recovery else "пропарка")
+                log_event("microscope_fsm", "Автокалибровка: старт — " + self._cal_trigger, "info")
 
             # калибровка идёт только в автомате, без «Стоп движения» и со связью — иначе прерываем. «Поиск 0» мог
             # остаться в прошивке с флагом — снимаем его «шагами 0», когда плата снова доступна
             if self._cal_active:
                 why = ("ручной" if self.manual else "стоп движения" if self.sw3
-                       else "нет связи" if not connected else None)
+                       else "нет связи" if not connected else "перезапуск платы" if self._cal_interrupted
+                       else "защита хода М1" if self._ot_active or self._fault
+                       else "нет свежих показаний М1" if not valid else None)
                 if why:
                     if why == "ручной":
                         self._cal_return_manual = False   # человек сам ушёл в ручной; при обрыве по связи/стопу ручной вернём ниже, а не оставим «Автомат» без цикла
-                    self._unflag[1] = CAL_CMD_GAP_TICKS + 2
+                    if self._cal_attempt or self._cal_phase in ("retract", "after"):
+                        self._cal_stop_pending = self._cal_unflag_pending = True
+                        self._cal_anchor = None
                     log_event("microscope_fsm", "Автокалибровка прервана: " + why, "warn")
                     cal_done = self._cal_finish("прервано (%s)" % why)
 
-            if self._cal_active:
+            if self._cal_active and fresh:
                 cal_done = self._cal_tick(pos1, pos_enc, pos1_ai)
             if self._cal_varka_reset:
                 self._cal_varka_reset = False
@@ -1626,7 +1812,7 @@ class MicroscopeFSM:
             # Стадия вне диапазона -> ничего не капает, новый цикл не стартует (уже идущий доводим),
             # счётчик СВ сбрасываем (новая варка снимет заново с sv_from).
             stage_ok = self._ignore_stage or self._stage_in()
-            if self.sw0 and stage_ok and not self._cal_active and not self._zero_lost and self._zg_recovery_target is None:   # калибровка или потерян ноль — цикл не стартуем
+            if self.sw0 and stage_ok and not self._cal_active and not self._zero_lost and self._position_ready and self._zg_recovery_target is None:   # калибровка или потерян ноль — цикл не стартуем
                 if self.mode == 0:
                     if self._trigger_mode == "sv":
                         # запоминаем ТОЧНОЕ СВ на старте цикла и снимаем следующую пробу, когда
@@ -1693,7 +1879,7 @@ class MicroscopeFSM:
                 c = self.cmd // 100
                 if c in (1, 2, 4) and self._zg_recovery_target is not None:
                     pass
-                elif c in (1, 2) and self._cal_active:
+                elif c in (1, 2) and (self._cal_active or self._zero_lost or not self._position_ready):
                     pass                               # идёт автокалибровка — М1 занят, пробу/отвод не начинаем
                 elif c == 1:
                     self.mode = 20                     # «Взять пробу» / произвести цикл
@@ -1879,10 +2065,34 @@ class MicroscopeFSM:
             pos_rec = self._pp_emit; self._pp_emit = None
             cal_emit = self._cal_emit; self._cal_emit = None
             # на отводе после калибровки движение пишем обычным путём (цель + goto), поэтому «калибровка рулит сама» — только до него
-            cal_owns = self._cal_active and self._cal_phase not in ("retract", "after", "slip_retract")
+            cal_owns = self._cal_active and self._cal_phase not in ("retract", "slip_retract")
             # «шаги 0» после стопа: отсчёт идёт, а последний тик ждёт связи
             unflag = []
+            clear_cal = False
+            if self._cal_clearing:
+                cleared = self._cal_receipt("steps")
+                if cleared is not None:
+                    self._cal_clearing = self._cal_unflag_pending = False
+                    if not cleared:
+                        self._raise_fault("плата не подтвердила снятие флага поиска М1")
+            stop_result = self._cal_receipt("stop") if self._cal_unflag_pending else True
+            if self._cal_unflag_pending and stop_result is False and self._cal_stop_tries < 3:
+                self._cal_stop_pending = True
+            stop_cal = self._cal_stop_pending and connected
+            if stop_cal:
+                self._cal_stop_tries += 1
+                self._cal_stop_pending = False
+                self._cal_anchor = None
+            elif self._cal_unflag_pending and stop_result is False and self._cal_stop_tries == 3:
+                self._cal_stop_tries += 1
+                self._raise_fault("плата не подтвердила Стоп М1")
+            elif (self._cal_unflag_pending and not self._cal_clearing and stop_result is True
+                  and fresh and self._cal_track_still(pos1, pos_enc)):
+                self._cal_clearing = clear_cal = True
+                self._unflag[1] = 0
             for m in (1, 2):
+                if m == 1 and self._cal_unflag_pending:
+                    continue
                 if self._unflag[m] > 1 or (self._unflag[m] == 1 and connected):
                     self._unflag[m] -= 1
                     if self._unflag[m] == 0:
@@ -1918,12 +2128,19 @@ class MicroscopeFSM:
                 log_event("microscope_fsm", "Ошибка колбэка положений датчиков", "warn", {"error": str(e)})
 
         # снять висящий флаг «Поиска 0» в прошивке («шаги 0» — мотор не едет, поэтому можно и в Ручном)
+        if stop_cal and not halt:
+            self._cal_receipts["stop"] = self.plate.motor_stop(1)
+        if clear_cal:
+            self._cal_send(("steps0",))
         for m in unflag:
             self.plate.motor_steps(m, 0)
 
         # РУЧНОЙ РЕЖИМ: автомат не трогает плату — всем (моторы/LED/клапаны) рулит пульт.
         # (защита хода М1 у стекла — аппаратная, в прошивке по регистру 1234, см. m1_stop_sensor)
         if manual:
+            if halt:
+                self._cal_receipts["stop"] = self.plate.motor_stop(1)
+                self.plate.motor_stop(2)
             return
 
         # видео пробы по триггеру: на входе в выдержку — начать запись на dwell сек (авто-финиш)
@@ -1951,7 +2168,7 @@ class MicroscopeFSM:
         if halt:
             # аварийный стоп: нативная команда СТОП + фиксируем цель на текущей позиции,
             # чтобы после снятия запрета мотор не «доезжал» к старой уставке
-            self.plate.motor_stop(1)
+            self._cal_receipts["stop"] = self.plate.motor_stop(1)
             self.plate.motor_stop(2)
             with self._lock:
                 # стоп не снимает в прошивке флаг «Поиска 0» — снимем «шагами 0» после паузы
@@ -1966,7 +2183,7 @@ class MicroscopeFSM:
             # автокалибровка рулит М1 сама — обычное движение не пишем, только её команды (по одной, мотор стоит)
             if cal_emit:
                 self._cal_send(cal_emit)
-        elif connected and not out["inhibit"]:
+        elif connected and not out["inhibit"] and (self._cal_active or (self._position_ready and not self._zero_lost)):
             # движение обоих моторов — только при связи и снятом запрете.
             # позицию пишем всегда (OUT-блок дедуплицирует по изменению), команду — по фронту.
             self.plate.write_m1_sp(out["m1_sp"])

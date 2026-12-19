@@ -238,3 +238,35 @@ def test_retry_failed_stop_before_clearing_flag(make):
     f._cal_receipts["steps"].ok = False
     tick(f, LOST)
     assert f._fault and f.start_autocal()["status"] == "blocked"
+
+
+@pytest.mark.parametrize("enc,second_enc,searches,success", [
+    (2800, 3000, 2, True), (2800, 2800, 2, False), (2600, 3000, 1, False),
+])
+def test_early_encoder_zero_only_allows_retry(make, enc, second_enc, searches, success):
+    f = make()
+    f.plate.restart_count = 1
+    tick(f, LOST)
+    for _ in range(900):
+        n = f.ops.count("search")
+        if f._cal_phase in ("retract", "after", "find_zero") and n:
+            value = (3000, enc if n == 1 else second_enc, 3000)
+        elif n:
+            value = (200, 0, 200) if n == 1 else (0, 0, 0)
+        else:
+            value = LOST
+        tick(f, value)
+        if not f._cal_active:
+            break
+    assert not f._cal_active and f.ops.count("search") == searches
+    assert f._cal_ok == success and f._zero_lost != success
+
+
+def test_preliminary_retract_before_first_search(make):
+    f = make()
+    f.start_autocal()
+    for _ in range(150):
+        tick(f, FAR if f._cal_phase in ("retract", "after", "find_zero") else (0, 0, 5))
+        if "search" in f.ops:
+            break
+    assert f.ops == ["clear", "goto", "search"]

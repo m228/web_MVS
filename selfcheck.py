@@ -1067,8 +1067,13 @@ class _FwM1:
     def write_m2_sp(self, um): pass
     def motor_find_zero(self, m): self._c(m, "find_zero")
     def motor_set_zero(self, m): self._c(m, "set_zero")
-    def motor_stop(self, m): self._c(m, "stop")
-    def motor_steps(self, m, n): self._c(m, "steps", int(n))
+    def _confirmed(self, m, op, arg=None):
+        from types import SimpleNamespace
+        self._c(m, op, arg)
+        return SimpleNamespace(ok=self.status["connected"])
+
+    def motor_stop(self, m): return self._confirmed(m, "stop")
+    def motor_steps(self, m, n): return self._confirmed(m, "steps", int(n))
     def motor_shift(self, m, um): self._c(m, "shift", (int(um) // 10 * 10) * (1 if self.fwd else -1))
     def cmd1(self, code): self._c(1, "goto", self.pos_set)
 
@@ -1179,9 +1184,9 @@ def _autocal():
         st = run(fsm, pl)
         assert n(pl, "set_zero") == 0 and n(pl, "shift") == 0, (kw, "лишние команды")
         assert st["result"] == "готово" and abs(pl.sensor() - pl.enc) <= 100, (kw, st, pl.x, pl.enc)
-    fsm, pl = mk(gain=0.92)                                          # масштаб датчика: расхождение держится -> 3 «Поиска 0», плашка
+    fsm, pl = mk(gain=0.92)                                          # масштаб датчика: отвод не подтверждён, повтор запрещён
     st = run(fsm, pl)
-    assert st["result"] == "не удалось" and st["failed"] and n(pl, "find_zero") == 3 and "расходится" in st["fail_msg"], st
+    assert st["result"] == "не удалось" and st["failed"] and n(pl, "find_zero") == 1 and "не подтверждён отвод" in st["fail_msg"] and fsm._zero_lost, st
     assert fsm.clear_autocal_fail()["was_failed"] and not fsm.state["autocal"]["failed"], "плашку можно сбросить"
     assert fsm.state["autocal"]["result"] == "не удалось", "сброс плашки итог не трогает"
     fsm, pl = mk()                                                   # неустоявшийся датчик на отводе: 1-й замер врёт, 2-й чистый
@@ -1212,9 +1217,9 @@ def _autocal():
     fsm.set_autocal(count=7)
 
     def drop(t, f, p):
-        p.status["connected"] = not 30 <= t < 80
+        p.status["connected"] = not 40 <= t < 70
     st = run(fsm, pl, hook=drop)
-    assert st["result"] == "прервано (нет связи)" and st["count"] == 7 and n(pl, "steps") == 1, st
+    assert st["result"] == "прервано (нет связи)" and st["count"] == 7 and n(pl, "stop") == 1 and n(pl, "steps") == 1, st
 
     fsm, pl = mk()                                                   # проба поверх калибровки — нельзя
     fsm.start_autocal()

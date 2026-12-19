@@ -1096,6 +1096,7 @@ class MicroscopeFSM:
         self._cal_retry_zero = False
         self._cal_zero_first = None
         self._cal_already_back = False
+        self._cal_encoder_offset = 0
         self._cal_stop_tries = 0
         self._cal_saved = self._save_zero("hold")
         self._cal_deadline = time.monotonic() + 3 * (self._ac_timeout_s + self._step_timeout_ticks / 10 + 60)
@@ -1274,6 +1275,7 @@ class MicroscopeFSM:
             self._cal_retry_zero = False
             self._cal_zero_first = None
             self._cal_already_back = False
+            self._cal_encoder_offset = 0
             self._cal_after1 = None
             self._cal_anchor = None
             self._cal_slip_buf.clear()
@@ -1317,6 +1319,15 @@ class MicroscopeFSM:
                     self._cal_go("at_zero", "перепроверяю ноль М1")
                 else:
                     self._cal_retry_zero = gap > CAL_FAR_TOL_UM
+                    # Прошивка обнулила энкодер раньше времени. Только для повторного поиска
+                    # сверяем его ХОД от места остановки. Итоговый отвод всегда абсолютный.
+                    if (self._cal_retry_zero and got["enc"] == 0
+                            and CAL_FAR_TOL_UM < got["calc"] < min(1000, self._retract_pos - CAL_FAR_TOL_UM)
+                            and abs(got["sensor"] - got["calc"]) <= CAL_FAR_TOL_UM
+                            and self._cal_zero_first["enc"] == 0
+                            and self._cal_zero_first["calc"] == got["calc"]
+                            and abs(self._cal_zero_first["sensor"] - got["calc"]) <= CAL_FAR_TOL_UM):
+                        self._cal_encoder_offset = got["calc"]
                     self._cal_already_back = (self._cal_retry_zero
                                               and self._cal_gap(got, self._retract_pos) <= CAL_FAR_TOL_UM)
                     self._cal_go("unflag", "проверка нуля завершена — отвожу")
@@ -1371,9 +1382,13 @@ class MicroscopeFSM:
         elif ph == "retract":
             self.m1_sp = self._retract_pos
             self._cal_wait -= 1
-            if self._cal_wait <= 0 and not self._reached_retract(pos_enc, self._retract_pos):
+            travel = self._retract_pos - self._cal_encoder_offset
+            arrived = (self._reached_retract(pos_enc, travel)
+                       or (abs(pos1 - self._retract_pos) <= CAL_FAR_TOL_UM
+                           and abs(pos1_ai - self._retract_pos) <= CAL_FAR_TOL_UM))
+            if self._cal_wait <= 0 and not arrived:
                 return self._cal_abort("истекло время отвода М1")
-            if self._reached_retract(pos_enc, self._retract_pos):
+            if arrived:
                 self._cal_wait = 60                        # замер на отводе — не дольше 6 с
                 self._cal_go("after", "сверяю датчик с энкодером на отводе")
             else:
@@ -1387,8 +1402,10 @@ class MicroscopeFSM:
             self.m1_sp = self._retract_pos
             self._cal_wait -= 1
             got = self._cal_measure(pos1, pos_enc, pos1_ai) if still else None
-            if got and not self._cal_reason and self._far_gap(got) > CAL_FAR_TOL_UM:
-                gap = self._far_gap(got)
+            gap = self._far_gap(got) if got else None
+            if got and self._cal_retry_zero and self._cal_encoder_offset:
+                gap = self._far_gap(dict(got, enc=got["enc"] + self._cal_encoder_offset))
+            if got and not self._cal_reason and gap > CAL_FAR_TOL_UM:
                 if self._cal_after1 is None:
                     # замер мог попасть на неустоявшийся датчик — меряем ещё раз через CAL_RECHECK_TICKS
                     self._cal_after1 = got
@@ -1789,7 +1806,11 @@ class MicroscopeFSM:
                         self._cal_stop_pending = self._cal_unflag_pending = True
                         self._cal_anchor = None
                     log_event("microscope_fsm", "Автокалибровка прервана: " + why, "warn")
-                    cal_done = self._cal_finish("прервано (%s)" % why)
+                    if why == "нет свежих показаний М1":
+                        self._cal_reason = "нет свежих показаний датчика или энкодера М1"
+                        cal_done = self._cal_finish("не удалось")
+                    else:
+                        cal_done = self._cal_finish("прервано (%s)" % why)
 
             if self._cal_active and fresh:
                 cal_done = self._cal_tick(pos1, pos_enc, pos1_ai)

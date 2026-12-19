@@ -283,7 +283,7 @@ function renderMotionDock() {
   const camKey = all
     ? cams.map((c) => c.id + (c.enabled ? '1' : '0') + c.zones.length + '/' + (c.groups || []).length + (mdSndGroup(c) ? 's' : '')).join(',')
     : (cam ? [cam.enabled ? 1 : 0, cam.zones.length, (cam.groups || []).length, mdSndGroup(cam) ? 's' : ''].join('/') : 'x');
-  const key = [mode, source ? source.serial : '', MD.tab, MV.online, ro, camKey, MD.editGrp ? MD.editGrp.uid : 0,   // набор в редакторе панель не перерисовывает
+  const key = [mode, source ? source.serial : '', MD.tab, MV.online, MV.canSugarGallery, ro, camKey, MD.editGrp ? MD.editGrp.uid : 0,   // набор в редакторе панель не перерисовывает
     ((MV.cfg && MV.cfg.scenarios) || []).length, state.cameras.length, cams.length,
     MD.tab === 'plc' && typeof pbKey === 'function' ? pbKey() : ''].join('|');
 
@@ -474,25 +474,37 @@ function mdPaintColor(k, zc, zl, alive) {
 }
 function mdSugarSamples(cam, z) {
   const a = `data-md="z" data-cam="${escapeHtml(cam.id)}" data-i="${cam.zones.indexOf(z)}"`;
-  const sample = (field, label, ref) => `<div>
-    <button type="button" class="btn-secondary md-x" data-kip ${a} data-f="${field}">${label}</button>
-    ${ref ? mdEmptyShotHtml(ref, '', null, label) : '<small>Нет образца</small>'}</div>`;
-  return `<div class="md-sugar-samples">${sample('takeempty', 'Сейчас пусто', z.empty)}
-    ${sample('takewhite', 'Сейчас белый сахар', z.sugar.white)}</div>`;
+  if (!MV.canSugarGallery) return '<small>Для галереи обновите Motion.</small>';
+  const gallery = sgList(z);
+  const sample = (kind, label) => {
+    const rows = gallery[kind], active = sgActive(rows), ref = active.at(-1)?.sample;
+    const disabled = rows.length >= 10 ? 'disabled' : '';
+    return `<div>
+      <button type="button" class="btn-secondary md-x" data-kip ${a} data-f="take${kind}" ${disabled}>${label}</button>
+      ${ref ? mdEmptyShotHtml(ref, '', null, label) : '<small>Нет активных фото</small>'}
+      <small>${rows.length}/10 · в расчёте ${active.length}</small>
+      <button type="button" class="btn-secondary md-x sg-load" data-kip ${a} data-f="load${kind}" ${disabled}>Загрузить фото</button></div>`;
+  };
+  return `<div class="md-sugar-samples">${sample('empty', 'Сейчас пусто')}
+    ${sample('white', 'Сейчас белый сахар')}
+    <button type="button" class="btn-secondary md-x sg-open" data-kip ${a} data-f="gallery">Галерея эталонов</button></div>`;
 }
 
 async function mdSugarSample(cam, z, white) {
   if (mvReadOnly() || !z.sugar) return;
   const prompt = white ? 'Лоток заполнен белым сахаром без комков?' : 'Лоток сейчас пустой?';
   if (!confirm(z.name + ' · ' + prompt + ' Запомнить текущий кадр?')) return;
-  const points = JSON.stringify(z.points);
+  const initial = sgKey(z);
   const r = await mvJson('/api/motion/window_sample', { camera: cam.id, what: white ? 'sugar_white' : 'sugar_empty',
     points: z.points, frame_size: cam.frame_size });
   const ref = white ? r?.white : r?.empty;
   if (!ref) { alert('Образец не снят. ' + (r?.detail || r?.error || 'Нет ответа')); return; }
   const now = mvCam(cam.id)?.zones.find(q => q.id === z.id);
-  if (!now?.sugar || JSON.stringify(now.points) !== points || mvReadOnly()) return;
-  mdEdit(() => { if (white) now.sugar.white = ref; else now.empty = ref; }, true);
+  if (!now?.sugar || sgKey(now) !== initial || mvReadOnly()) { alert('Зона изменилась. Повторите съёмку.'); return; }
+  const gallery = structuredClone(sgList(now));
+  try {
+    if (sgAccept(white ? gallery.white : gallery.empty, ref)) mdEdit(() => sgApply(now, gallery), true);
+  } catch (e) { alert(e.message); }
 }
 
 async function mdTakeEmpty(cam, z) {
@@ -952,6 +964,9 @@ function mdOnZone(t, cam) {
   if (mdOnLearn(t, cam, z) || mdOnBright(t, cam, z) || mdOnColorLearn(t, cam, z)) return;
   if (ggIs(z) && ggOnZone(t, cam, z)) return;
   if (z.type === 'belt' && blOnZone(t, cam, z)) return;
+  if (z.sugar && ['gallery','loadwhite','loadempty'].includes(f)) {
+    sgOpen(cam, z, f === 'gallery' ? null : f.slice(4)); return;
+  }
   if (z.sugar && (f === 'takewhite' || f === 'takeempty')) { mdSugarSample(cam, z, f === 'takewhite'); return; }
   if (t.dataset.f === 'takeempty') { mdTakeEmpty(cam, z); return; }
   if (['ctol', 'con', 'coff', 'ckind', 'caddr'].includes(t.dataset.f) && z.color) {

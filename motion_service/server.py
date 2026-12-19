@@ -62,6 +62,7 @@ sys.path.insert(0, str(HERE))
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
 
 import motion_engine as engine  # noqa: E402
+import sugar_gallery  # noqa: E402
 import motion_lvldec  # noqa: E402
 import motion_records  # noqa: E402
 import motion_sound  # noqa: E402
@@ -363,6 +364,7 @@ class Manager:
             same_mb = _mb_conn(new["modbus"]) == _mb_conn(self.cfg["modbus"])
             if save:
                 self._save(new)
+                sugar_gallery.keep_saved(self.dir, self.cfg, new)
             self.cfg = new
             keep = {}
             for c in new["cameras"]:
@@ -611,7 +613,7 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
     def health():
         sts = [w.state() for w in mgr.workers.values()]
         alive = sum(1 for s in sts if s["result"] and s["result"]["alive"])
-        return {"ok": True, "service": "motion", "version": SERVICE_VERSION, "clear_camera_history": True, "learn_flow": True, "clear_status": dict(clear_status), "cameras": len(sts), "alive": alive}
+        return {"ok": True, "service": "motion", "version": SERVICE_VERSION, "clear_camera_history": True, "learn_flow": True, "sugar_gallery": True, "clear_status": dict(clear_status), "cameras": len(sts), "alive": alive}
 
     @app.get("/perf")
     def perf():
@@ -909,10 +911,12 @@ def create_app(data_dir: Optional[Path] = None, capture_factory: Callable = open
         pts = req.get("points") or []
         what = str(req.get("what") or "")
         try:
+            if len(pts) >= 3 and what in ("sugar_file_white", "sugar_file_empty"):
+                return sugar_gallery.upload(mgr.dir, cid, req)
             if len(pts) < 3 or what not in ("color", "empty", "preview", "sugar_white", "sugar_empty"):
                 raise ValueError("нужны what = color | empty | preview | sugar_white | sugar_empty и не меньше трёх точек")
             res = mgr.worker(cid).window_sample([[float(p[0]), float(p[1])] for p in pts], req.get("frame_size"), what,
-                                                **engine.preview_args(req))
+                                                archive_sugar=True, **engine.preview_args(req))
         except (ValueError, TypeError, IndexError) as e:
             raise HTTPException(400, str(e))
         if not res:

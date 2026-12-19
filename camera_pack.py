@@ -45,6 +45,39 @@ class CameraPack(data_pack.Collector):
             return reader._build(None, *args)
         return self._launch(args)
 
+    def _sugar_photos(self, motion, files):
+        # The current calibration is relevant even if it predates the selected interval.
+        config = motion / "motion_config.json"
+        if not config.is_file():
+            return []
+        try:
+            cameras = json.loads(config.read_text(encoding="utf-8-sig"))["cameras"]
+        except (OSError, ValueError, KeyError, TypeError):
+            self._warn("Не удалось прочитать галерею эталонов")
+            return []
+        base = motion / "sugar_refs" / hashlib.sha256(self.camera.encode()).hexdigest()[:24]
+        rows = []
+        for cam in cameras:
+            if cam.get("id") != self.camera:
+                continue
+            for z in cam.get("zones", []):
+                gallery = (z.get("sugar") or {}).get("gallery", {})
+                for kind in ("empty", "white"):
+                    for r in gallery.get(kind, []):
+                        s = r["sample"]
+                        name = s.get("photo", "")
+                        photo = None
+                        if re.fullmatch(r"[a-f0-9]{64}\.(?:jpg|png)", name):
+                            path = base / name
+                            if path.is_file() and path.resolve().is_relative_to(motion.resolve()):
+                                photo = "sugar_refs/" + name
+                                files[photo] = path
+                            else:
+                                self._warn("Нет исходного фото эталона " + name)
+                        rows.append(dict(zone=z["id"], points=z["points"], frame_size=cam.get("frame_size"),
+                                         kind=kind, enabled=r["enabled"], ts=s.get("ts"), photo=photo))
+        return rows
+
     def _build(self, target, start, end, selection):
         groups, label, daily_dir = selection
         motion = location(self.data_dir, "motion_service/data")
@@ -123,6 +156,11 @@ class CameraPack(data_pack.Collector):
                 db.commit()
 
             if "photos" in groups:
+                refs = self._sugar_photos(motion, files)
+                if refs:
+                    index = Path(tmp) / "gallery.json"
+                    index.write_text(json.dumps(refs, ensure_ascii=False, indent=1), encoding="utf-8")
+                    files["sugar_refs/gallery.json"] = index
                 if daily_dir is None:
                     self._warn("Суточные кадры пропущены: папка общая для нескольких камер")
                 else:

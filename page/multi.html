@@ -528,7 +528,9 @@
               <div class="mk-row"><span>Сетка</span><input id="mmSugarCols" type="number" min="2" max="40" value="5"> × <input id="mmSugarRows" type="number" min="2" max="40" value="3"></div>
               <div class="mk-row"><span>Жёлтый от b*</span><input id="mmYellow" type="number" min="1" max="50" step="0.5" value="5"></div>
               <div class="mk-row"><button type="button" class="btn-secondary md-x" id="mmWhite">Сейчас белый сахар</button>
-                <button type="button" class="btn-secondary md-x" id="mmWhiteClear">Сбросить</button></div>
+                <button type="button" class="btn-secondary md-x" id="mmWhitePhoto">Фото сахара</button>
+                <input type="file" id="mmWhiteFile" accept="image/jpeg,image/png" multiple hidden>
+                <button type="button" class="btn-secondary md-x" id="mmWhiteClear">Отключить все</button></div>
               <p class="net-hint" id="mmWhiteState"></p>
               <label class="mk-row" title="До 25% устойчивых остатков в течение 5 секунд считаются нулём"><input type="checkbox" id="mmAutoZero" checked>Автоноль остатков · 5 с</label>
               <p class="net-hint" id="mmTrayHint">Можно сохранить без пустого лотка. Для заполнения снимите пустой лоток или загрузите полный кадр с этой камеры.</p>
@@ -560,8 +562,8 @@
               <div class="mk-row" id="mmEmptyRow"><button type="button" class="btn-secondary md-x" id="mmEmpty">сейчас пусто</button><span id="mmEmptyState"></span></div>
               <div id="mmPhotoRow" class="mk-row" hidden>
                 <button type="button" id="mmPhoto" class="btn-secondary md-x">Фото пустого лотка</button>
-                <input type="file" id="mmFile" accept="image/jpeg,image/png" hidden>
-                <button type="button" class="btn-secondary md-x" id="mmClearTray">Убрать</button>
+                <input type="file" id="mmFile" accept="image/jpeg,image/png" multiple hidden>
+                <button type="button" class="btn-secondary md-x" id="mmClearTray">Отключить все</button>
               </div>
               <div id="mmEmptyShot" hidden></div>
               <p class="net-hint" id="mmSignHelp"></p>
@@ -642,6 +644,7 @@
   <script src="/static/js/multi/08-region-info.js"></script>
   <script src="/static/js/multi/10-motion.js"></script>
   <script src="/static/js/multi/camera-pack.js"></script>
+  <script src="/static/js/multi/sugar-gallery.js"></script>
   <script src="/static/js/multi/11-motion-dock.js"></script>
   <script src="/static/js/multi/15-level.js"></script>
   <script src="/static/js/multi/16-shafts.js"></script>

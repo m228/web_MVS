@@ -44,6 +44,7 @@ async function mvRefreshConfig() {
   if (MV.dirty) return;
   const h = await mvApi('/api/motion/health');
   MV.online = !!(h && h.online);
+  MV.canSugarGallery = MV.online && h.service?.sugar_gallery === true;
   MV.canLearnFlow = MV.online && h.service?.learn_flow === true;
   if (!MV.online) return;
   MV.canClearHistory = !!h.service?.clear_camera_history;

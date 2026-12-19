@@ -58,6 +58,12 @@ def get_config(service_url: str) -> dict:
 
 
 def put_config(service_url: str, cfg: dict) -> dict:
+    if any("gallery" in (z.get("sugar") or {}) for cam in cfg.get("cameras", []) for z in cam.get("zones", [])):
+        info = health(service_url)
+        if info is None:
+            return {"error": "сервис движения не отвечает", "transportError": True}
+        if not info.get("sugar_gallery"):
+            return {"error": "Галерея не сохранена. Проверьте связь и обновите Motion."}
     return _call(service_url, "/config", cfg, method="PUT", timeout=15.0)
 
 
@@ -120,9 +126,11 @@ def mirror_table(service_url: str, cam: str, group: str) -> dict:
     return _call(service_url, "/cameras/%s/mirror_table" % urllib.parse.quote(cam, safe=""), {"group": str(group)}, timeout=10.0)
 
 
-def window_sample(service_url: str, cam: str, points: list, frame_size, what: str, color=None, empty=None) -> dict:
+def window_sample(service_url: str, cam: str, points: list, frame_size, what: str, color=None, empty=None, photo=None, photo_ts=None) -> dict:
     """Замер по последнему кадру для окна разметки: цвет пипеткой, снимок пустого окна или предпросмотр (с color / empty из окна)."""
     body = {"points": points, "frame_size": frame_size, "what": what, **({"color": color} if color else {}), **({"empty": empty} if empty else {})}
+    if photo is not None:
+        body.update(photo=photo, photo_ts=photo_ts)
     return _call(service_url, "/cameras/%s/window_sample" % urllib.parse.quote(cam, safe=""), body, timeout=10.0)
 
 

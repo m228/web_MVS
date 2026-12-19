@@ -330,6 +330,56 @@ def _empty_cfg(v, where: str) -> Optional[dict]:
     return out
 
 
+def _white_cfg(raw, where):
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or any(not isinstance(raw.get(k), list) or
+            len(raw[k]) != motion_color.EMPTY_N ** 2 for k in ("g", "b")):
+        raise ValueError(where + ": неверный образец белого сахара")
+    white = {k: [_num(v, where + ".white", lo, hi) for v in raw[k]]
+             for k, lo, hi in (("g", 0, 255), ("b", -128, 128))}
+    if not all(np.isfinite(white[k]).all() for k in white):
+        raise ValueError(where + ": неверное значение эталона")
+    meta = _empty_cfg(raw, where + ".white")
+    white.update({k: meta[k] for k in ("thumb", "ts") if k in meta})
+    return white
+
+
+def _sugar_gallery(raw, where):
+    if not isinstance(raw, dict):
+        raise ValueError(where + ": неверная галерея")
+    result = {}
+    for kind in ("empty", "white"):
+        rows = raw.get(kind, [])
+        if not isinstance(rows, list) or len(rows) > 10:
+            raise ValueError(where + ": до 10 эталонов каждого вида")
+        result[kind] = []
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("sample"), dict):
+                raise ValueError(where + ": неверный образец")
+            src = row["sample"]
+            sample = (_white_cfg if kind == "white" else _empty_cfg)(src, where)
+            if not sample:
+                raise ValueError(where + ": неверный размер эталона")
+            if re.fullmatch(r"[a-f0-9]{64}\.(?:jpg|png)", str(src.get("photo", ""))):
+                sample["photo"] = src["photo"]
+            result[kind].append({"enabled": bool(row.get("enabled", True)), "sample": sample})
+    return result
+
+
+def _sugar_median(rows, fields):
+    """Combine spatial profiles only when loading configuration, never per frame."""
+    active = [r["sample"] for r in rows if r["enabled"]]
+    if not active:
+        return None
+    if len(active) == 1:
+        return active[0].copy()
+    out = {k: np.median([s[k] for s in active], axis=0).tolist() for k in fields}
+    if "b" not in fields:
+        out["ring"] = None
+    return out
+
+
 def preview_args(req: dict) -> dict:
     """Пробные настройки окна разметки для замера preview: образцы цвета с допуском и снимок пустого — проверенные так же, как в конфиге."""
     out = {}
@@ -403,18 +453,15 @@ def _norm_zone(z: dict, cam_id: str) -> dict:
         if not 0 <= fill["fill_off"] < fill["fill_on"] <= 100:
             raise ValueError(where + ": пороги заполнения должны быть от 0 до 100, верхний больше нижнего")
         fill["fill_invert"] = False
-        white = sugar.get("white")
-        if white is not None:
-            if not isinstance(white, dict) or any(not isinstance(white.get(k), list) or
-                    len(white[k]) != motion_color.EMPTY_N ** 2 for k in ("g", "b")):
-                raise ValueError(where + ": неверный образец белого сахара")
-            meta = _empty_cfg(white, where + ".white")
-            white = {k: [_num(v, where + ".white", lo, hi) for v in white[k]]
-                     for k, lo, hi in (("g", 0, 255), ("b", -128, 128))}
-            if not all(np.isfinite(white[k]).all() for k in white):
-                raise ValueError(where + ": неверное значение эталона")
-            white.update({k: meta[k] for k in ("thumb", "ts") if k in meta})
-        sugar = {"presence": "percent", "auto_zero": bool(sugar.get("auto_zero", True)),
+        gallery = sugar.get("gallery")
+        if gallery is None:
+            white = _white_cfg(sugar.get("white"), where)
+        else:
+            gallery = _sugar_gallery(gallery, where)
+            empty = _sugar_median(gallery["empty"], ("g",))
+            white = _sugar_median(gallery["white"], ("g", "b"))
+        sugar = {**({"gallery": gallery} if gallery is not None else {}),
+                 "presence": "percent", "auto_zero": bool(sugar.get("auto_zero", True)),
                  **({"white": white} if white else {}),
                  "cols": _num(sugar.get("cols", 5), where + ".sugar.cols", 2, 40, True),
                  "rows": _num(sugar.get("rows", 3), where + ".sugar.rows", 2, 40, True),

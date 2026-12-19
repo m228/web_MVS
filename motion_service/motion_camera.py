@@ -28,6 +28,7 @@ import cv2
 import numpy as np
 
 import juice_base
+import sugar_gallery
 from perf_stats import PERF
 import motion_belt
 import motion_color
@@ -552,7 +553,7 @@ class CameraWorker(threading.Thread):
         """Цвет кругов-прозрачности за последние seconds секунд (медиана) — для калибровки «чистый» / «грязный»; сохраняет интерфейс."""
         return self.engine.clarity_sample(list(zone_ids or []), max(2.0, min(float(seconds), 600.0)))
 
-    def window_sample(self, points: list, frame_size, what: str, color: Optional[dict] = None, empty: Optional[dict] = None) -> Optional[dict]:
+    def window_sample(self, points: list, frame_size, what: str, color: Optional[dict] = None, empty: Optional[dict] = None, archive_sugar=False) -> Optional[dict]:
         """Замер по последнему кадру для окна разметки: what = "color" — медиана цвета (Lab) внутри points; "empty" — снимок пустого окна
         и пороги к нему; "preview" — что окно показывает сейчас: значения признаков, а с color — доля и подсветка точек того цвета,
         с empty — разница с этим снимком. points — в пикселях кадра frame_size. None — кадра ещё нет. Конфиг не меняет."""
@@ -568,8 +569,15 @@ class CameraWorker(threading.Thread):
         bbox, mask, pts = motion_color.crop_mask(scale_points(points, frame_size, (w, h)), (w, h))
         x, y, bw, bh = bbox
         sq = f[y:y + bh, x:x + bw]
+        photo = {}
+        if archive_sugar and what in ("sugar_empty", "sugar_white"):
+            ok, jpg = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            if not ok:
+                raise ValueError("Не удалось сохранить кадр")
+            photo["photo"] = sugar_gallery.store(self.data_dir, self.id, jpg.tobytes())
         if what == "sugar_white":
-            return {"white": dict(motion_color.sugar_white(sq, mask), thumb=motion_color.jpeg_b64(sq), ts=round(time.time(), 1))}
+            return {"white": dict(motion_color.sugar_white(sq, mask), thumb=motion_color.jpeg_b64(sq, 300),
+                                  ts=round(time.time(), 1), **photo)}
         if what == "color":
             if f.ndim != 3:
                 raise ValueError("в кадре нет цвета")
@@ -599,7 +607,7 @@ class CameraWorker(threading.Thread):
             return out
         patch = motion_color.small_patch(cur)
         snap = {"g": [int(v) for v in np.clip(np.round(patch), 0, 255).ravel()], "ring": ring, "ts": round(time.time(), 1),
-                "thumb": motion_color.jpeg_b64(sq)}
+                "thumb": motion_color.jpeg_b64(sq, 300 if photo else motion_color.THUMB_MAX), **photo}
         ir = motion_color.is_ir(sq)
         if ir is not None:
             snap["ir"] = ir
